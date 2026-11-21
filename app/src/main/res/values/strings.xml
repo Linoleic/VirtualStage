@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PhantomStage</string>
+    <string name="module_description">Run apps in an isolated virtual display while locked or with the physical screen powered off — no target app hooks needed.</string>
+    <string name="tile_blackout_label">Screen Blackout</string>
+    <string name="tile_stage_label">Quick Stage</string>
+
+    <string name="tile_state_blackout_on">Display OFF</string>
+    <string name="tile_state_staged_count">%1$d running</string>
+    <string name="tile_state_ready">Standby</string>
+    <string name="tile_stage_tap_unstage">%1$d staged · Tap to return</string>
+    <string name="tile_stage_tap_stage">Tap to stage front app</string>
+
+    <string name="tab_console">Console</string>
+    <string name="tab_apps">Whitelist</string>
+    <string name="tab_rules">Rules</string>
+
+    <string name="status_ready_lockstage">Ready · Lock-Screen Keep-Alive</string>
+    <string name="status_ready_blackout">Ready · Screen Blackout Mode</string>
+    <string name="status_blackout_active">Physical Display Powered Off</string>
+    <string name="status_daemon_down">Background Service Stopped</string>
+    <string name="status_hook_self_only">System Hook Not Loaded — Reboot Required</string>
+    <string name="status_hook_inactive">Not Active in LSPosed</string>
+    <string name="status_no_root">Root Access Required</string>
+    <string name="status_build_mismatch">Version mismatch: system_server is on “%1$s” while app is “%2$s”. Reboot to sync.</string>
+    <string name="hero_front_app">Front app: %1$s</string>
+
+    <string name="pill_root_ok">Root Granted</string>
+    <string name="pill_root_no">No Root</string>
+    <string name="pill_root_checking">Checking Root…</string>
+    <string name="pill_sys_active">System Hook Active</string>
+    <string name="pill_sys_inactive">System Hook Inactive</string>
+    <string name="pill_daemon_up">Service Running</string>
+    <string name="pill_daemon_down">Service Offline</string>
+    <string name="pill_lock_hooks">Lock Guards (%1$d)</string>
+    <string name="pill_oem_hooks">Anti-Freeze (%1$d)</string>
+    <string name="pill_battery">Battery %1$d%%</string>
+
+    <string name="action_start_daemon">Start Service</string>
+    <string name="action_starting_daemon">Starting…</string>
+    <string name="action_exit_blackout">Turn Display Back On</string>
+    <string name="action_test_blackout_5s">5s Screen-Off Test</string>
+    <string name="action_testing_blackout_countdown">Restoring in %1$ds…</string>
+    <string name="action_toggle_blackout">Toggle Screen Blackout</string>
+    <string name="action_create_vd">Pre-create Display</string>
+    <string name="action_release_vd">Clear Idle Displays</string>
+
+    <string name="section_staged_tasks">Staged in Background (%1$d)</string>
+    <string name="action_unstage_all">Return All</string>
+    <string name="action_unstage_one">Return</string>
+    <string name="action_preview">Preview</string>
+    <string name="preview_title">Virtual Display #%1$d</string>
+    <string name="preview_meta_live">%1$d×%2$d · %3$d fps · Frame #%4$d</string>
+    <string name="preview_meta_idle">%1$d×%2$d · Idle · Frame #%3$d</string>
+    <string name="preview_waiting">Waiting for rendered frame…</string>
+    <string name="preview_paused_badge">Paused</string>
+    <string name="preview_closed">Virtual display closed or task returned.</string>
+    <string name="preview_pause">Pause</string>
+    <string name="preview_resume">Resume</string>
+    <string name="preview_close">Close</string>
+    <string name="empty_staged_title">No apps staged yet</string>
+    <string name="empty_staged_desc">Open a whitelisted app and press Power to lock and keep it running, or stage an active app from the list below.</string>
+    <string name="badge_display_frames">Virtual Display #%1$d · %2$d frames</string>
+    <string name="badge_running">Active</string>
+    <string name="badge_user_profile">Profile U%1$d</string>
+
+    <string name="section_display0_tasks">Active Apps on Main Screen</string>
+    <string name="empty_display0_tasks">No eligible foreground apps running on the main screen.</string>
+    <string name="badge_whitelisted">Whitelisted</string>
+    <string name="action_stage_task">Stage</string>
+
+    <string name="section_diagnostics">Diagnostics &amp; Advanced Controls</string>
+    <string name="diag_sys_waiting">Waiting for system_server beacon. Make sure System Framework is checked in LSPosed and reboot.</string>
+
+    <string name="apps_title_count">App Whitelist (%1$d selected)</string>
+    <string name="apps_search_hint">Search by app name or package</string>
+    <string name="apps_clear_search">Clear search</string>
+    <string name="apps_filter_all">All (%1$d)</string>
+    <string name="apps_filter_selected">Selected (%1$d)</string>
+    <string name="apps_filter_system">System &amp; Hidden</string>
+    <string name="apps_action_clear_all">Clear All</string>
+    <string name="apps_clear_confirm_title">Clear Whitelist?</string>
+    <string name="apps_clear_confirm_desc">Remove all %1$d selected apps from the keep-alive whitelist?</string>
+    <string name="apps_loading">Loading installed apps…</string>
+    <string name="apps_empty_match">No apps match your search or filter.</string>
+    <string name="badge_staged_now">Running</string>
+
+    <string name="rules_section_power_lock">Lock Screen &amp; Background Keep-Alive</string>
+    <string name="rule_lock_keep_alive_title">Keep Running While Locked</string>
+    <string name="rule_lock_keep_alive_desc">Allow isolated virtual displays to stay awake, render frames, and retain Doze/network exemptions even while the main screen sleeps and locks.</string>
+    <string name="rule_power_stage_lock_title">Power Key Auto-Stage &amp; Lock</string>
+    <string name="rule_power_stage_lock_desc">When a whitelisted app is in front, pressing Power moves it to a virtual display first, then lets the main screen sleep and lock.</string>
+    <string name="rule_auto_leave_title">Auto-Stage When Leaving App</string>
+    <string name="rule_auto_leave_desc">Automatically move a whitelisted app to the background virtual display when you return Home or switch apps.</string>
+
+    <string name="rules_section_blackout">Screen-Off Only (Compatibility Mode)</string>
+    <string name="rules_blackout_overridden_hint">Disabled while “Power Key Auto-Stage &amp; Lock” is active above.</string>
+    <string name="rule_blackout_staged_title">Turn Off Panel When Staged</string>
+    <string name="rule_blackout_staged_desc">When locked keep-alive is disabled and tasks are staged, pressing Power cuts panel power without triggering lock screen.</string>
+    <string name="rule_blackout_front_title">Turn Off Panel for Front Whitelisted App</string>
+    <string name="rule_blackout_front_desc">When locked keep-alive is disabled and a whitelisted app is on screen, pressing Power cuts only panel power.</string>
+
+    <string name="rules_section_safety">Safety Guards</string>
+    <string name="rule_timeout_title">Screen Blackout Time Limit</string>
+    <string name="rule_timeout_desc">Automatically restore the physical display after the selected duration in blackout mode.</string>
+    <string name="timeout_minutes">%1$d min</string>
+    <string name="rule_battery_title">Low-Battery Display Restore</string>
+    <string name="rule_battery_on">Restore screen at ≤ %1$d%%</string>
+    <string name="rule_battery_off">Disabled (0%)</string>
+
+    <string name="rules_section_vd">Virtual Display Size &amp; Density</string>
+    <string name="rule_vd_desc">Takes effect on newly created virtual displays (current: %1$d×%2$d, %3$d DPI).</string>
+    <string name="vd_preset_compact">720×1280 · Eco Phone</string>
+    <string name="vd_preset_phone_hd">1080×2400 · HD Phone</string>
+    <string name="vd_preset_tablet_land">1920×1200 · Tablet Wide</string>
+    <string name="vd_preset_tablet_port">1200×1920 · Tablet Tall</string>
+
+    <string name="action_reset_defaults">Reset Rules to Defaults</string>
+    <string name="reset_confirm_title">Reset Rule Settings?</string>
+    <string name="reset_confirm_desc">Restore switches, safety limits, and virtual display profile to defaults. Your whitelisted apps will be preserved.</string>
+    <string name="dialog_confirm">Confirm</string>
+    <string name="dialog_cancel">Cancel</string>
+
+    <string name="msg_config_saved">Settings saved</string>
+    <string name="msg_config_failed">Failed to save settings (check Root access)</string>
+    <string name="msg_daemon_started">Background service started</string>
+    <string name="msg_daemon_failed">Could not start service (check Root permission)</string>
+    <string name="msg_vd_created">Virtual display ready</string>
+    <string name="msg_vd_released">Cleared idle virtual displays</string>
+    <string name="msg_task_staged">Moved app to background virtual display</string>
+    <string name="msg_task_unstaged">Returned app to main screen</string>
+    <string name="msg_all_unstaged">Returned all staged apps to main screen</string>
+    <string name="msg_blackout_5s_start">Display powered off for 5 seconds…</string>
+    <string name="msg_blackout_5s_done">Display restored</string>
+    <string name="msg_blackout_toggled">Toggled physical display blackout</string>
+    <string name="msg_rules_reset">Rules restored to defaults</string>
+</resources>

@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PhantomStage</string>
+    <string name="module_description">无需 Hook 目标应用，在锁屏或熄灭物理屏幕状态下于隔离虚拟屏持续运行。</string>
+    <string name="tile_blackout_label">物理息屏</string>
+    <string name="tile_stage_label">一键挂机</string>
+
+    <string name="tile_state_blackout_on">屏幕已熄灭</string>
+    <string name="tile_state_staged_count">%1$d 个挂机中</string>
+    <string name="tile_state_ready">待命</string>
+    <string name="tile_stage_tap_unstage">%1$d 个运行中 · 点击归还</string>
+    <string name="tile_stage_tap_stage">点击挂起当前应用</string>
+
+    <string name="tab_console">控制台</string>
+    <string name="tab_apps">白名单</string>
+    <string name="tab_rules">规则设置</string>
+
+    <string name="status_ready_lockstage">已就绪 · 锁屏持续挂机</string>
+    <string name="status_ready_blackout">已就绪 · 仅熄屏兼容模式</string>
+    <string name="status_blackout_active">物理屏幕已熄灭</string>
+    <string name="status_daemon_down">后台服务尚未启动</string>
+    <string name="status_hook_self_only">系统框架尚未生效 — 请重启设备</string>
+    <string name="status_hook_inactive">模块未在 LSPosed 中启用</string>
+    <string name="status_no_root">尚未授予 Root 权限</string>
+    <string name="status_build_mismatch">系统插件版本不一致（系统端为“%1$s”，当前为“%2$s”），请重启设备后同步。</string>
+    <string name="hero_front_app">当前前台：%1$s</string>
+
+    <string name="pill_root_ok">Root 已授权</string>
+    <string name="pill_root_no">未获 Root</string>
+    <string name="pill_root_checking">检测权限中…</string>
+    <string name="pill_sys_active">框架已注入</string>
+    <string name="pill_sys_inactive">框架未加载</string>
+    <string name="pill_daemon_up">后台服务正常</string>
+    <string name="pill_daemon_down">后台服务离线</string>
+    <string name="pill_lock_hooks">锁屏保护 %1$d 项</string>
+    <string name="pill_oem_hooks">防冻结保护 %1$d 项</string>
+    <string name="pill_battery">电量 %1$d%%</string>
+
+    <string name="action_start_daemon">启动后台服务</string>
+    <string name="action_starting_daemon">启动中…</string>
+    <string name="action_exit_blackout">点亮物理屏幕</string>
+    <string name="action_test_blackout_5s">5 秒息屏测试</string>
+    <string name="action_testing_blackout_countdown">恢复亮屏 %1$ds</string>
+    <string name="action_toggle_blackout">仅熄灭物理屏</string>
+    <string name="action_create_vd">预建虚拟屏</string>
+    <string name="action_release_vd">清理空闲屏</string>
+
+    <string name="section_staged_tasks">后台挂机中 (%1$d)</string>
+    <string name="action_unstage_all">全部归还</string>
+    <string name="action_unstage_one">归还主屏</string>
+    <string name="action_preview">预览</string>
+    <string name="preview_title">虚拟屏 #%1$d 预览</string>
+    <string name="preview_meta_live">%1$d×%2$d · %3$d fps · 第 %4$d 帧</string>
+    <string name="preview_meta_idle">%1$d×%2$d · 画面静止 · 第 %3$d 帧</string>
+    <string name="preview_waiting">正在等待首帧渲染…</string>
+    <string name="preview_paused_badge">已暂停</string>
+    <string name="preview_closed">虚拟屏已关闭，或应用已返回主屏。</string>
+    <string name="preview_pause">暂停</string>
+    <string name="preview_resume">继续</string>
+    <string name="preview_close">关闭</string>
+    <string name="empty_staged_title">暂无后台挂机中的应用</string>
+    <string name="empty_staged_desc">将应用加入白名单并停留在前台时，按电源键锁屏即可转入后台继续运行；也可以从下方主屏列表中手动挂起。</string>
+    <string name="badge_display_frames">虚拟屏 #%1$d · %2$d 帧</string>
+    <string name="badge_running">运行中</string>
+    <string name="badge_user_profile">分身 U%1$d</string>
+
+    <string name="section_display0_tasks">主屏正在运行</string>
+    <string name="empty_display0_tasks">主屏当前没有可挂起的其他应用。</string>
+    <string name="badge_whitelisted">白名单</string>
+    <string name="action_stage_task">挂起后台</string>
+
+    <string name="section_diagnostics">系统诊断与高级控制</string>
+    <string name="diag_sys_waiting">等待 system_server 状态信标：请确认已在 LSPosed 中勾选「系统框架」作用域并重启设备。</string>
+
+    <string name="apps_title_count">应用白名单（已选 %1$d 个）</string>
+    <string name="apps_search_hint">搜索应用名称或包名</string>
+    <string name="apps_clear_search">清除搜索</string>
+    <string name="apps_filter_all">全部 (%1$d)</string>
+    <string name="apps_filter_selected">已选 (%1$d)</string>
+    <string name="apps_filter_system">系统与隐藏组件</string>
+    <string name="apps_action_clear_all">清空已选</string>
+    <string name="apps_clear_confirm_title">清空应用白名单？</string>
+    <string name="apps_clear_confirm_desc">确认从白名单中移除全部 %1$d 个已选应用吗？</string>
+    <string name="apps_loading">正在读取应用列表…</string>
+    <string name="apps_empty_match">没有找到符合条件的应用。</string>
+    <string name="badge_staged_now">运行中</string>
+
+    <string name="rules_section_power_lock">锁屏与后台保活</string>
+    <string name="rule_lock_keep_alive_title">锁屏后保持后台运行</string>
+    <string name="rule_lock_keep_alive_desc">主屏正常熄屏并锁屏时，保持后台虚拟屏持续渲染，并自动豁免系统休眠（Doze）与后台断网限制。</string>
+    <string name="rule_power_stage_lock_title">按电源键自动挂起并锁屏</string>
+    <string name="rule_power_stage_lock_desc">白名单应用位于主屏前台时按下电源键，自动先将其转入后台虚拟屏，随后主屏正常熄屏上锁。</string>
+    <string name="rule_auto_leave_title">切换应用时自动挂起</string>
+    <string name="rule_auto_leave_desc">从白名单应用返回桌面或切往其他应用时，自动将其保留在后台虚拟屏继续运行。</string>
+
+    <string name="rules_section_blackout">仅熄灭屏幕（兼容模式）</string>
+    <string name="rules_blackout_overridden_hint">上方已开启「按电源键自动挂起并锁屏」，以下兼容项暂不生效。</string>
+    <string name="rule_blackout_staged_title">存在后台任务时按电源键仅熄屏</string>
+    <string name="rule_blackout_staged_desc">关闭锁屏保活后，若已有后台任务，按电源键仅关闭主屏显示面板供电，不触发系统锁屏。</string>
+    <string name="rule_blackout_front_title">白名单在前台时按电源键仅熄屏</string>
+    <string name="rule_blackout_front_desc">关闭锁屏保活后，白名单应用位于前台时按电源键直接熄灭物理屏幕显示。</string>
+
+    <string name="rules_section_safety">安全保护</string>
+    <string name="rule_timeout_title">单次息屏超时保护</string>
+    <string name="rule_timeout_desc">在仅熄屏兼容模式下，达到设定时长后自动恢复亮屏，避免长时间忘记退出。</string>
+    <string name="timeout_minutes">%1$d 分钟</string>
+    <string name="rule_battery_title">低电量自动亮屏</string>
+    <string name="rule_battery_on">电量 ≤ %1$d%% 时自动恢复</string>
+    <string name="rule_battery_off">已关闭保护（0%）</string>
+
+    <string name="rules_section_vd">虚拟屏画质与尺寸</string>
+    <string name="rule_vd_desc">修改后将在下次新建虚拟屏时生效（当前：%1$d × %2$d，%3$d DPI）。</string>
+    <string name="vd_preset_compact">720×1280 · 省电竖屏</string>
+    <string name="vd_preset_phone_hd">1080×2400 · 高清竖屏</string>
+    <string name="vd_preset_tablet_land">1920×1200 · 平板横屏</string>
+    <string name="vd_preset_tablet_port">1200×1920 · 平板竖屏</string>
+
+    <string name="action_reset_defaults">恢复默认规则</string>
+    <string name="reset_confirm_title">恢复默认规则？</string>
+    <string name="reset_confirm_desc">将开关策略、安全保护与虚拟屏尺寸恢复为默认配置，已选中的白名单应用会保留。</string>
+    <string name="dialog_confirm">确认</string>
+    <string name="dialog_cancel">取消</string>
+
+    <string name="msg_config_saved">设置已保存</string>
+    <string name="msg_config_failed">设置保存失败，请检查 Root 授权</string>
+    <string name="msg_daemon_started">后台服务已启动</string>
+    <string name="msg_daemon_failed">后台服务启动失败，请检查 Root 权限</string>
+    <string name="msg_vd_created">虚拟屏已创建</string>
+    <string name="msg_vd_released">已清理全部空闲虚拟屏</string>
+    <string name="msg_task_staged">已转入后台虚拟屏运行</string>
+    <string name="msg_task_unstaged">已恢复至主屏显示</string>
+    <string name="msg_all_unstaged">已将全部挂机应用恢复至主屏</string>
+    <string name="msg_blackout_5s_start">物理屏幕已熄灭，将在 5 秒后恢复…</string>
+    <string name="msg_blackout_5s_done">物理屏幕已恢复显示</string>
+    <string name="msg_blackout_toggled">已切换物理屏幕显示状态</string>
+    <string name="msg_rules_reset">已恢复默认规则设置</string>
+</resources>
