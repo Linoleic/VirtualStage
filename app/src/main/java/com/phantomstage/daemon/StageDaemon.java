@@ -5,81 +5,72 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
-import android.graphics.Bitmap;
-import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
-import android.hardware.display.VirtualDisplay;
-import android.hardware.display.VirtualDisplayConfig;
-import android.media.Image;
-import android.media.ImageReader;
 import android.net.Credentials;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
+import android.net.LocalSocketAddress;
 import android.os.BatteryManager;
-import android.os.Handler;
-import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Process;
 import android.provider.Settings;
 import android.util.Log;
-import com.phantomstage.model.PreviewPacketCodec;
 import com.phantomstage.model.StageConfig;
 import com.phantomstage.model.StageConstants;
 import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
-import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.lang.reflect.Method;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Root app_process daemon managing VirtualDisplay lifecycle, ImageReader consumer,
- * task staging (moveRootTaskToDisplay), PARTIAL_WAKE_LOCK, and battery/timeout watchdogs.
+ * Root app_process daemon orchestrating VirtualDisplayPool, task staging
+ * (moveRootTaskToDisplay), PARTIAL_WAKE_LOCK, binary preview streaming,
+ * and battery/slot watchdogs.
  */
 @SuppressLint("PrivateApi")
 public final class StageDaemon {
     private static final String TAG = StageConstants.DAEMON_TAG;
     private static final String APP_PACKAGE = "io.github.linoleic.phantomstage";
     private static final int FLAG_RECEIVER_INCLUDE_BACKGROUND = 0x01000000;
+    private static final int MAX_CLIENT_THREADS = 16;
 
     private final Context systemContext;
-    private final DisplayManager displayManager;
     private final PowerManager powerManager;
     private final Object atm;
     private final Method moveRootTaskMethod;
     private final Method getTasksOnDisplayMethod;
 
-    private final HandlerThread frameThread = new HandlerThread("PhantomStage-Frames");
-    private final Handler frameHandler;
-    private final Object vdLock = new Object();
-    private final java.util.LinkedHashMap<Integer, StageSlot> slots = new java.util.LinkedHashMap<>();
-    private final AtomicLong slotSeq = new AtomicLong(0L);
-    private PowerManager.WakeLock wakeLock;
-
-    private final AtomicLong frameCount = new AtomicLong(0L);
-    private final AtomicLong lastFrameMs = new AtomicLong(0L);
     private final AtomicBoolean running = new AtomicBoolean(true);
+    private final VirtualDisplayPool displayPool;
+    private final FrameCaptureService captureService;
+    private final VirtualDisplayPool.TaskQuery taskQuery = this::queryTasksOnDisplay;
 
+    private volatile LocalServerSocket serverSocket;
+    private PowerManager.WakeLock wakeLock;
     private int cachedAppUid = -1;
 
     private StageDaemon(Context ctx) throws Exception {
         this.systemContext = ctx;
-        this.displayManager = ctx.getSystemService(DisplayManager.class);
+        DisplayManager displayManager = ctx.getSystemService(DisplayManager.class);
         this.powerManager = ctx.getSystemService(PowerManager.class);
 
         Class<?> atmClass = Class.forName("android.app.ActivityTaskManager");
@@ -87,9 +78,27 @@ public final class StageDaemon {
         this.moveRootTaskMethod = atm.getClass().getMethod("moveRootTaskToDisplay", int.class, int.class);
         this.getTasksOnDisplayMethod = atm.getClass().getMethod("getAllRootTaskInfosOnDisplay", int.class);
 
-        this.frameThread.start();
-        this.frameHandler = new Handler(frameThread.getLooper());
+        this.displayPool = new VirtualDisplayPool(displayManager, powerManager);
+        this.captureService = new FrameCaptureService(displayPool, running);
         refreshAppUid();
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (args != null && args.length > 0 && !"--serve".equals(args[0])) {
+            String cmd = "--cmd".equals(args[0]) && args.length > 1
+                    ? String.join(" ", Arrays.copyOfRange(args, 1, args.length))
+                    : String.join(" ", args);
+            System.out.println(sendLocalCommand(cmd));
+            return;
+        }
+        Looper.prepareMainLooper();
+        Class<?> atClass = Class.forName("android.app.ActivityThread");
+        Object at = atClass.getMethod("systemMain").invoke(null);
+        Context ctx = (Context) atClass.getMethod("getSystemContext").invoke(at);
+
+        StageDaemon daemon = new StageDaemon(ctx);
+        daemon.startWatchdog();
+        daemon.serveLoop();
     }
 
     private void refreshAppUid() {
@@ -108,29 +117,11 @@ public final class StageDaemon {
         return cachedAppUid > 0 && uid == cachedAppUid;
     }
 
-    public static void main(String[] args) throws Exception {
-        if (args != null && args.length > 0 && !"--serve".equals(args[0])) {
-            String cmd = "--cmd".equals(args[0]) && args.length > 1
-                    ? String.join(" ", java.util.Arrays.copyOfRange(args, 1, args.length))
-                    : String.join(" ", args);
-            System.out.println(sendLocalCommand(cmd));
-            return;
-        }
-        Looper.prepareMainLooper();
-        Class<?> atClass = Class.forName("android.app.ActivityThread");
-        Object at = atClass.getMethod("systemMain").invoke(null);
-        Context ctx = (Context) atClass.getMethod("getSystemContext").invoke(at);
-
-        StageDaemon daemon = new StageDaemon(ctx);
-        daemon.startWatchdog();
-        daemon.serveLoop();
-    }
-
     private static String sendLocalCommand(String cmd) {
         try (LocalSocket sock = new LocalSocket()) {
-            sock.connect(new android.net.LocalSocketAddress(
+            sock.connect(new LocalSocketAddress(
                     StageConstants.DAEMON_SOCKET_NAME,
-                    android.net.LocalSocketAddress.Namespace.ABSTRACT));
+                    LocalSocketAddress.Namespace.ABSTRACT));
             sock.setSoTimeout(3000);
             BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(sock.getOutputStream(), StandardCharsets.UTF_8));
             BufferedReader reader = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
@@ -149,6 +140,7 @@ public final class StageDaemon {
             while (running.get()) {
                 try {
                     Thread.sleep(5000L);
+                    if (!running.get()) break;
                     StageConfig cfg = readConfig();
                     int pct = readBatteryPercent();
                     if (pct >= 0 && cfg.getMinBatteryPercent() > 0 && pct <= cfg.getMinBatteryPercent()) {
@@ -157,7 +149,7 @@ public final class StageDaemon {
                             sendSystemBroadcast(StageConstants.ACTION_BLACKOUT_OFF, "low_battery");
                         }
                     }
-                    reapDeadSlots();
+                    displayPool.reapDeadSlots(taskQuery);
                     syncWakeLock();
                 } catch (InterruptedException e) {
                     break;
@@ -209,13 +201,60 @@ public final class StageDaemon {
     }
 
     private void serveLoop() throws Exception {
+        ThreadPoolExecutor clientPool = new ThreadPoolExecutor(
+                2,
+                MAX_CLIENT_THREADS,
+                30L,
+                TimeUnit.SECONDS,
+                new SynchronousQueue<>(),
+                new ThreadFactory() {
+                    private final AtomicInteger tid = new AtomicInteger(1);
+
+                    @Override
+                    public Thread newThread(Runnable r) {
+                        Thread t = new Thread(r, "PhantomStage-Client-" + tid.getAndIncrement());
+                        t.setDaemon(true);
+                        return t;
+                    }
+                }
+        );
+
         LocalServerSocket server = new LocalServerSocket(StageConstants.DAEMON_SOCKET_NAME);
+        this.serverSocket = server;
         Log.i(TAG, "StageDaemon listening on @" + StageConstants.DAEMON_SOCKET_NAME + " pid=" + Process.myPid());
-        while (running.get()) {
-            LocalSocket client = server.accept();
-            new Thread(() -> handleClient(client), "PhantomStage-Client").start();
+        try {
+            while (running.get()) {
+                final LocalSocket client;
+                try {
+                    client = server.accept();
+                } catch (IOException e) {
+                    if (!running.get()) break;
+                    throw e;
+                }
+                try {
+                    clientPool.execute(() -> handleClient(client));
+                } catch (RejectedExecutionException full) {
+                    Log.w(TAG, "Client pool saturated (max=" + MAX_CLIENT_THREADS + "), dropping connection");
+                    try {
+                        client.close();
+                    } catch (IOException ignored) {
+                    }
+                }
+            }
+        } finally {
+            closeServerQuietly(server);
+            clientPool.shutdownNow();
+            releaseWakeLock();
+            displayPool.shutdown();
         }
-        server.close();
+    }
+
+    private void closeServerQuietly(LocalServerSocket server) {
+        if (server == null) return;
+        try {
+            server.close();
+        } catch (IOException ignored) {
+        }
     }
 
     private void handleClient(LocalSocket client) {
@@ -228,15 +267,15 @@ public final class StageDaemon {
             }
             InputStream rawIn = new BufferedInputStream(s.getInputStream());
             OutputStream rawOut = s.getOutputStream();
-            String line = readAsciiLine(rawIn, 4096);
+            String line = DaemonCommandParser.readAsciiLine(rawIn, 4096);
             String trimmed = line == null ? "" : line.trim();
             String upper = trimmed.toUpperCase();
             if (upper.startsWith("SNAPSHOT_BIN")) {
-                handleSnapshotBinCommand(trimmed, rawOut);
+                captureService.handleSnapshotBin(trimmed, rawOut);
                 return;
             }
             if (upper.startsWith("PREVIEW_STREAM")) {
-                handlePreviewStreamCommand(trimmed, rawOut);
+                captureService.handlePreviewStream(trimmed, rawOut);
                 return;
             }
             String resp = handleCommand(trimmed);
@@ -246,19 +285,6 @@ public final class StageDaemon {
         } catch (Throwable t) {
             Log.w(TAG, "Client error: " + t.getMessage());
         }
-    }
-
-    private static String readAsciiLine(InputStream in, int maxBytes) throws IOException {
-        ByteArrayOutputStream buf = new ByteArrayOutputStream(64);
-        int b;
-        while ((b = in.read()) != -1) {
-            if (b == '\n') break;
-            if (b != '\r' && buf.size() < maxBytes) {
-                buf.write(b);
-            }
-        }
-        if (b == -1 && buf.size() == 0) return null;
-        return new String(buf.toByteArray(), StandardCharsets.UTF_8);
     }
 
     private String handleCommand(String cmdLine) {
@@ -273,12 +299,13 @@ public final class StageDaemon {
                     return buildStatusJson().toString();
                 case "ENSURE_VD": {
                     StageConfig cfg = readConfig();
-                    int id = ensureVirtualDisplay(cfg.getVirtualWidth(), cfg.getVirtualHeight(), cfg.getVirtualDpi());
+                    int id = displayPool.ensureVirtualDisplay(cfg.getVirtualWidth(), cfg.getVirtualHeight(), cfg.getVirtualDpi(), taskQuery);
                     return buildStatusJson().put("vdId", id).toString();
                 }
                 case "RELEASE_VD":
                     unstageAllTasks();
-                    releaseVirtualDisplay();
+                    displayPool.releaseAll();
+                    releaseWakeLock();
                     return buildStatusJson().toString();
                 case "STAGE_TOP": {
                     int id = stageTopTaskOnDisplay0();
@@ -306,7 +333,8 @@ public final class StageDaemon {
                     return buildStatusJson().toString();
                 case "REAP": {
                     int tid = parts.length >= 2 ? Integer.parseInt(parts[1]) : -1;
-                    reapReturnedTaskSlot(tid);
+                    displayPool.reapReturnedTaskSlot(tid, taskQuery);
+                    syncWakeLock();
                     return buildStatusJson().toString();
                 }
                 case "BLACKOUT": {
@@ -321,8 +349,10 @@ public final class StageDaemon {
                     return buildPreviewJson().toString();
                 case "SHUTDOWN":
                     unstageAllTasks();
-                    releaseVirtualDisplay();
+                    displayPool.releaseAll();
+                    releaseWakeLock();
                     running.set(false);
+                    closeServerQuietly(serverSocket);
                     return new JSONObject().put("ok", true).toString();
                 default:
                     return errorJson("unknown command: " + op);
@@ -330,415 +360,6 @@ public final class StageDaemon {
         } catch (Throwable t) {
             Log.e(TAG, "Command failed: " + cmdLine, t);
             return errorJson(t.getClass().getSimpleName() + ": " + t.getMessage());
-        }
-    }
-
-    private int ensureVirtualDisplay(int w, int h, int dpi) {
-        reapDeadSlots();
-        synchronized (vdLock) {
-            for (StageSlot slot : slots.values()) {
-                if (slot.width == w && slot.height == h && slot.dpi == dpi && slot.ownerTaskId <= 0) {
-                    return slot.displayId;
-                }
-            }
-            return createSlotLocked(w, h, dpi).displayId;
-        }
-    }
-
-    private StageSlot createSlotLocked(int w, int h, int dpi) {
-        long seq = slotSeq.incrementAndGet();
-        ImageReader reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 4);
-        AtomicLong slotFrames = new AtomicLong(0L);
-        AtomicLong slotLastMs = new AtomicLong(0L);
-        FrameHolder frameHolder = new FrameHolder();
-        reader.setOnImageAvailableListener(r -> {
-            synchronized (frameHolder.lock) {
-                if (frameHolder.released) {
-                    try (Image ignored = r.acquireLatestImage()) {
-                    } catch (Throwable ignored2) {
-                    }
-                    return;
-                }
-                Image next = null;
-                try {
-                    next = r.acquireLatestImage();
-                } catch (Throwable t) {
-                    if (frameHolder.heldImage != null) {
-                        try { frameHolder.heldImage.close(); } catch (Throwable ignored) {}
-                        frameHolder.heldImage = null;
-                    }
-                    try {
-                        next = r.acquireLatestImage();
-                    } catch (Throwable ignored) {
-                    }
-                }
-                if (next != null) {
-                    if (frameHolder.heldImage != null) {
-                        try { frameHolder.heldImage.close(); } catch (Throwable ignored) {}
-                    }
-                    frameHolder.heldImage = next;
-                    long now = System.currentTimeMillis();
-                    long slotSeqNum = slotFrames.incrementAndGet();
-                    frameHolder.heldFrameSeq = slotSeqNum;
-                    slotLastMs.set(now);
-                    frameCount.incrementAndGet();
-                    lastFrameMs.set(now);
-                    frameHolder.lock.notifyAll();
-                }
-            }
-        }, frameHandler);
-
-        int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
-                | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
-                | (1 << 6)   // SUPPORTS_TOUCH
-                | (1 << 10)  // TRUSTED
-                | (1 << 11)  // OWN_DISPLAY_GROUP
-                | (1 << 12)  // ALWAYS_UNLOCKED
-                | (1 << 14)  // OWN_FOCUS
-                | (1 << 16); // STEAL_TOP_FOCUS_DISABLED
-
-        VirtualDisplayConfig.Builder builder = new VirtualDisplayConfig.Builder("PhantomStage-" + seq, w, h, dpi)
-                .setFlags(flags)
-                .setSurface(reader.getSurface());
-        try {
-            VirtualDisplayConfig.Builder.class
-                    .getMethod("setIgnoreActivitySizeRestrictions", boolean.class)
-                    .invoke(builder, true);
-        } catch (Throwable ignored) {
-        }
-
-        VirtualDisplay vd = displayManager.createVirtualDisplay(
-                builder.build(),
-                frameHandler,
-                new VirtualDisplay.Callback() {
-                    @Override public void onPaused() { Log.i(TAG, "VirtualDisplay #" + seq + " paused"); }
-                    @Override public void onResumed() { Log.i(TAG, "VirtualDisplay #" + seq + " resumed"); }
-                    @Override public void onStopped() { Log.i(TAG, "VirtualDisplay #" + seq + " stopped"); }
-                }
-        );
-        int id = vd.getDisplay().getDisplayId();
-        PowerManager.WakeLock displayWakeLock = acquireDisplayWakeLockIfIsolated(vd.getDisplay());
-        StageSlot slot = new StageSlot(id, vd, reader, frameHolder, displayWakeLock, w, h, dpi, slotFrames, slotLastMs);
-        slots.put(id, slot);
-        Log.i(TAG, "Created VirtualDisplay slot #" + seq + " id=" + id + " (" + w + "x" + h + "@" + dpi + ") dispWL=" + (displayWakeLock != null));
-        return slot;
-    }
-
-    @SuppressWarnings("deprecation")
-    private PowerManager.WakeLock acquireDisplayWakeLockIfIsolated(android.view.Display display) {
-        if (powerManager == null || display == null) return null;
-        try {
-            Class<?> diClass = Class.forName("android.view.DisplayInfo");
-            Object info = diClass.getConstructor().newInstance();
-            display.getClass().getMethod("getDisplayInfo", diClass).invoke(display, info);
-            int groupId = diClass.getField("displayGroupId").getInt(info);
-            if (groupId <= 0) {
-                Log.i(TAG, "Display " + display.getDisplayId() + " shares group 0, skipping screen wakeLock");
-                return null;
-            }
-            Method newWl = PowerManager.class.getMethod("newWakeLock", int.class, String.class, int.class);
-            PowerManager.WakeLock wl = (PowerManager.WakeLock) newWl.invoke(
-                    powerManager,
-                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK,
-                    "PhantomStage:VD-" + display.getDisplayId(),
-                    display.getDisplayId()
-            );
-            if (wl != null) {
-                wl.setReferenceCounted(false);
-                wl.acquire();
-            }
-            return wl;
-        } catch (Throwable t) {
-            Log.w(TAG, "Per-display wakeLock unavailable: " + t.getMessage());
-            return null;
-        }
-    }
-
-    private void releaseVirtualDisplay() {
-        synchronized (vdLock) {
-            for (StageSlot slot : new ArrayList<>(slots.values())) {
-                releaseSlotLocked(slot);
-            }
-            slots.clear();
-            releaseWakeLock();
-        }
-    }
-
-    private void releaseSlotLocked(StageSlot slot) {
-        slots.remove(slot.displayId);
-        synchronized (slot.frameHolder.lock) {
-            slot.frameHolder.released = true;
-            if (slot.frameHolder.heldImage != null) {
-                try { slot.frameHolder.heldImage.close(); } catch (Throwable ignored) {}
-                slot.frameHolder.heldImage = null;
-            }
-            slot.frameHolder.lock.notifyAll();
-        }
-        if (slot.displayWakeLock != null) {
-            try {
-                if (slot.displayWakeLock.isHeld()) slot.displayWakeLock.release();
-            } catch (Throwable ignored) {}
-        }
-        try { slot.virtualDisplay.release(); } catch (Throwable ignored) {}
-        try { slot.imageReader.close(); } catch (Throwable ignored) {}
-        Log.i(TAG, "Released VirtualDisplay id=" + slot.displayId);
-    }
-
-    private StageSlot findSlotByDisplayId(int displayId) {
-        synchronized (vdLock) {
-            return slots.get(displayId);
-        }
-    }
-
-    private void handleSnapshotBinCommand(String cmdLine, OutputStream rawOut) throws IOException {
-        String[] parts = cmdLine.split("\\s+");
-        int displayId = parseIntOrDefault(parts, 1, -1);
-        int maxEdge = clampInt(parseIntOrDefault(parts, 2, 320), 64, 2160);
-        int quality = clampInt(parseIntOrDefault(parts, 3, 70), 20, 95);
-        long knownSeq = parseLongOrDefault(parts, 4, -1L);
-
-        DataOutputStream out = new DataOutputStream(new BufferedOutputStream(rawOut));
-        StageSlot slot = findSlotByDisplayId(displayId);
-        if (slot == null) {
-            PreviewPacketCodec.writePacket(out, StageConstants.PREVIEW_STATUS_UNAVAILABLE, 0, 0, 0L, null);
-            out.flush();
-            return;
-        }
-        CaptureResult res = captureSlotJpeg(slot, maxEdge, quality, knownSeq);
-        PreviewPacketCodec.writePacket(out, res.status, res.width, res.height, res.frameSeq, res.jpeg);
-        out.flush();
-    }
-
-    private void handlePreviewStreamCommand(String cmdLine, OutputStream rawOut) throws IOException {
-        String[] parts = cmdLine.split("\\s+");
-        int displayId = parseIntOrDefault(parts, 1, -1);
-        int maxEdge = clampInt(parseIntOrDefault(parts, 2, 880), 160, 2160);
-        int quality = clampInt(parseIntOrDefault(parts, 3, 78), 25, 95);
-        int targetFps = clampInt(parseIntOrDefault(parts, 4, 15), 1, 24);
-        long minIntervalMs = Math.max(40L, 1000L / targetFps);
-
-        DataOutputStream out = new DataOutputStream(new BufferedOutputStream(rawOut));
-        long lastSentSeq = -1L;
-        long lastPushMs = 0L;
-        long lastHeartbeatMs = 0L;
-
-        while (running.get()) {
-            StageSlot slot = findSlotByDisplayId(displayId);
-            if (slot == null || slot.frameHolder.released) {
-                PreviewPacketCodec.writePacket(out, StageConstants.PREVIEW_STATUS_CLOSED, 0, 0, Math.max(0L, lastSentSeq), null);
-                out.flush();
-                break;
-            }
-            long now = System.currentTimeMillis();
-            long elapsedSincePush = now - lastPushMs;
-            if (lastSentSeq < 0 || elapsedSincePush >= minIntervalMs) {
-                CaptureResult res = captureSlotJpeg(slot, maxEdge, quality, lastSentSeq);
-                if (res.status == StageConstants.PREVIEW_STATUS_FRAME && res.jpeg != null) {
-                    PreviewPacketCodec.writePacket(out, StageConstants.PREVIEW_STATUS_FRAME, res.width, res.height, res.frameSeq, res.jpeg);
-                    out.flush();
-                    lastSentSeq = res.frameSeq;
-                    lastPushMs = System.currentTimeMillis();
-                    lastHeartbeatMs = lastPushMs;
-                    continue;
-                }
-            }
-
-            if (System.currentTimeMillis() - lastHeartbeatMs >= 650L) {
-                PreviewPacketCodec.writePacket(out, StageConstants.PREVIEW_STATUS_UNCHANGED, slot.width, slot.height, Math.max(0L, lastSentSeq), null);
-                out.flush();
-                lastHeartbeatMs = System.currentTimeMillis();
-            }
-
-            long waitMs = (lastSentSeq >= 0 && System.currentTimeMillis() - lastPushMs < minIntervalMs)
-                    ? Math.max(15L, minIntervalMs - (System.currentTimeMillis() - lastPushMs))
-                    : 300L;
-            synchronized (slot.frameHolder.lock) {
-                if (slot.frameHolder.released) continue;
-                if (slot.frameHolder.heldFrameSeq == lastSentSeq || waitMs < minIntervalMs) {
-                    try {
-                        slot.frameHolder.lock.wait(waitMs);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    private CaptureResult captureSlotJpeg(StageSlot slot, int maxEdge, int quality, long knownSeq) {
-        Bitmap copiedBmp = null;
-        int imgW = 0;
-        int imgH = 0;
-        long seq = 0L;
-        synchronized (slot.frameHolder.lock) {
-            if (slot.frameHolder.released || slot.frameHolder.heldImage == null) {
-                return new CaptureResult(StageConstants.PREVIEW_STATUS_UNAVAILABLE, slot.width, slot.height, slot.frameHolder.heldFrameSeq, null);
-            }
-            seq = slot.frameHolder.heldFrameSeq;
-            if (knownSeq >= 0 && seq == knownSeq) {
-                return new CaptureResult(StageConstants.PREVIEW_STATUS_UNCHANGED, slot.width, slot.height, seq, null);
-            }
-            Image img = slot.frameHolder.heldImage;
-            Image.Plane[] planes = img.getPlanes();
-            if (planes == null || planes.length == 0) {
-                return new CaptureResult(StageConstants.PREVIEW_STATUS_UNAVAILABLE, slot.width, slot.height, seq, null);
-            }
-            imgW = img.getWidth();
-            imgH = img.getHeight();
-            Image.Plane plane = planes[0];
-            ByteBuffer buf = plane.getBuffer();
-            int pixelStride = plane.getPixelStride();
-            int rowStride = plane.getRowStride();
-            buf.rewind();
-            if (pixelStride == 4 && rowStride >= imgW * 4 && rowStride % 4 == 0) {
-                int stridePixels = rowStride / 4;
-                copiedBmp = Bitmap.createBitmap(stridePixels, imgH, Bitmap.Config.ARGB_8888);
-                copiedBmp.copyPixelsFromBuffer(buf);
-            } else {
-                byte[] tight = new byte[imgW * imgH * 4];
-                byte[] rowBuf = new byte[rowStride];
-                int dstOff = 0;
-                for (int y = 0; y < imgH; y++) {
-                    int remaining = Math.min(rowStride, buf.remaining());
-                    buf.get(rowBuf, 0, remaining);
-                    if (pixelStride == 4) {
-                        System.arraycopy(rowBuf, 0, tight, dstOff, imgW * 4);
-                        dstOff += imgW * 4;
-                    } else {
-                        for (int x = 0; x < imgW; x++) {
-                            int srcOff = x * pixelStride;
-                            tight[dstOff++] = rowBuf[srcOff];
-                            tight[dstOff++] = rowBuf[srcOff + 1];
-                            tight[dstOff++] = rowBuf[srcOff + 2];
-                            tight[dstOff++] = rowBuf[srcOff + 3];
-                        }
-                    }
-                }
-                copiedBmp = Bitmap.createBitmap(imgW, imgH, Bitmap.Config.ARGB_8888);
-                copiedBmp.copyPixelsFromBuffer(ByteBuffer.wrap(tight));
-            }
-        }
-
-        Bitmap cropped = null;
-        Bitmap scaled = null;
-        try {
-            Bitmap active = copiedBmp;
-            if (active.getWidth() != imgW || active.getHeight() != imgH) {
-                cropped = Bitmap.createBitmap(active, 0, 0, imgW, imgH);
-                active = cropped;
-            }
-            int longest = Math.max(imgW, imgH);
-            if (maxEdge > 0 && longest > maxEdge) {
-                float scale = (float) maxEdge / (float) longest;
-                int tw = Math.max(1, Math.round(imgW * scale));
-                int th = Math.max(1, Math.round(imgH * scale));
-                scaled = Bitmap.createScaledBitmap(active, tw, th, true);
-                active = scaled;
-            }
-            ByteArrayOutputStream baos = new ByteArrayOutputStream(32 * 1024);
-            active.compress(Bitmap.CompressFormat.JPEG, quality, baos);
-            return new CaptureResult(StageConstants.PREVIEW_STATUS_FRAME, imgW, imgH, seq, baos.toByteArray());
-        } catch (Throwable t) {
-            Log.w(TAG, "captureSlotJpeg failed on D#" + slot.displayId + ": " + t.getMessage());
-            return new CaptureResult(StageConstants.PREVIEW_STATUS_UNAVAILABLE, imgW, imgH, seq, null);
-        } finally {
-            if (scaled != null && !scaled.isRecycled()) scaled.recycle();
-            if (cropped != null && !cropped.isRecycled()) cropped.recycle();
-            if (copiedBmp != null && !copiedBmp.isRecycled()) copiedBmp.recycle();
-        }
-    }
-
-    private static int parseIntOrDefault(String[] parts, int idx, int def) {
-        if (parts == null || idx >= parts.length) return def;
-        try { return Integer.parseInt(parts[idx]); } catch (Throwable ignored) { return def; }
-    }
-
-    private static long parseLongOrDefault(String[] parts, int idx, long def) {
-        if (parts == null || idx >= parts.length) return def;
-        try { return Long.parseLong(parts[idx]); } catch (Throwable ignored) { return def; }
-    }
-
-    private static int clampInt(int v, int min, int max) {
-        return Math.max(min, Math.min(max, v));
-    }
-
-    private List<StageSlot> snapshotSlots() {
-        synchronized (vdLock) {
-            return new ArrayList<>(slots.values());
-        }
-    }
-
-    private void reapReturnedTaskSlot(int taskId) {
-        if (taskId > 0) {
-            synchronized (vdLock) {
-                for (StageSlot slot : snapshotSlots()) {
-                    if (slot.ownerTaskId == taskId) {
-                        slot.stagingDeadlineMs = 0L;
-                    }
-                }
-            }
-        }
-        reapDeadSlots();
-        syncWakeLock();
-    }
-
-    private void reapDeadSlots() {
-        long now = System.currentTimeMillis();
-        for (StageSlot slot : snapshotSlots()) {
-            if (slot.ownerTaskId <= 0 || now < slot.stagingDeadlineMs) continue;
-            try {
-                if (queryTasksOnDisplay(slot.displayId).isEmpty()) {
-                    synchronized (vdLock) {
-                        if (slots.containsKey(slot.displayId) && System.currentTimeMillis() >= slot.stagingDeadlineMs) {
-                            releaseSlotLocked(slot);
-                        }
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
-    private int allocateSlotForTask(int taskId, StageConfig cfg) {
-        long deadline = System.currentTimeMillis() + 3000L;
-        for (StageSlot slot : snapshotSlots()) {
-            if (slot.ownerTaskId == taskId) {
-                slot.stagingDeadlineMs = deadline;
-                return slot.displayId;
-            }
-            try {
-                for (TaskSummary t : queryTasksOnDisplay(slot.displayId)) {
-                    if (t.taskId == taskId) {
-                        slot.ownerTaskId = taskId;
-                        slot.stagingDeadlineMs = deadline;
-                        return slot.displayId;
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-        reapDeadSlots();
-        synchronized (vdLock) {
-            int w = cfg.getVirtualWidth();
-            int h = cfg.getVirtualHeight();
-            int dpi = cfg.getVirtualDpi();
-            for (StageSlot slot : slots.values()) {
-                if (slot.ownerTaskId <= 0 && slot.width == w && slot.height == h && slot.dpi == dpi) {
-                    try {
-                        if (queryTasksOnDisplay(slot.displayId).isEmpty()) {
-                            slot.ownerTaskId = taskId;
-                            slot.stagingDeadlineMs = deadline;
-                            return slot.displayId;
-                        }
-                    } catch (Throwable ignored) {
-                    }
-                }
-            }
-            StageSlot created = createSlotLocked(w, h, dpi);
-            created.ownerTaskId = taskId;
-            created.stagingDeadlineMs = deadline;
-            return created.displayId;
         }
     }
 
@@ -759,8 +380,7 @@ public final class StageDaemon {
                 return stageTask(t.taskId);
             }
         }
-        // Check if already staged in any slot
-        for (StageSlot slot : snapshotSlots()) {
+        for (VirtualDisplayPool.StageSlot slot : displayPool.snapshotSlots()) {
             for (TaskSummary t : queryTasksOnDisplay(slot.displayId)) {
                 if (pkg.equals(t.packageName)) {
                     syncWakeLock();
@@ -773,27 +393,23 @@ public final class StageDaemon {
 
     private int stageTask(int taskId) throws Exception {
         StageConfig cfg = readConfig();
-        int targetVd = allocateSlotForTask(taskId, cfg);
+        int targetVd = displayPool.allocateSlotForTask(taskId, cfg, taskQuery);
         moveRootTaskMethod.invoke(atm, taskId, targetVd);
         syncWakeLock();
-        Log.i(TAG, "Staged task #" + taskId + " -> D#" + targetVd + " (active VDs=" + snapshotSlots().size() + ")");
+        Log.i(TAG, "Staged task #" + taskId + " -> D#" + targetVd + " (active VDs=" + displayPool.snapshotSlots().size() + ")");
         return taskId;
     }
 
     private void unstageTask(int taskId) throws Exception {
         moveRootTaskMethod.invoke(atm, taskId, 0);
-        for (StageSlot slot : snapshotSlots()) {
+        for (VirtualDisplayPool.StageSlot slot : displayPool.snapshotSlots()) {
             boolean empty = false;
             try {
                 empty = queryTasksOnDisplay(slot.displayId).isEmpty();
             } catch (Throwable ignored) {
             }
             if (slot.ownerTaskId == taskId || (slot.ownerTaskId > 0 && empty)) {
-                synchronized (vdLock) {
-                    if (slots.containsKey(slot.displayId)) {
-                        releaseSlotLocked(slot);
-                    }
-                }
+                displayPool.releaseSlotIfPresent(slot.displayId);
             }
         }
         syncWakeLock();
@@ -801,7 +417,7 @@ public final class StageDaemon {
     }
 
     private void unstageAllTasks() {
-        for (StageSlot slot : snapshotSlots()) {
+        for (VirtualDisplayPool.StageSlot slot : displayPool.snapshotSlots()) {
             try {
                 List<TaskSummary> staged = queryTasksOnDisplay(slot.displayId);
                 for (TaskSummary t : staged) {
@@ -814,18 +430,14 @@ public final class StageDaemon {
             } catch (Throwable t) {
                 Log.w(TAG, "unstageAllTasks err on D#" + slot.displayId + ": " + t.getMessage());
             }
-            synchronized (vdLock) {
-                if (slots.containsKey(slot.displayId)) {
-                    releaseSlotLocked(slot);
-                }
-            }
+            displayPool.releaseSlotIfPresent(slot.displayId);
         }
         syncWakeLock();
     }
 
     private void syncWakeLock() {
         boolean need = false;
-        for (StageSlot slot : snapshotSlots()) {
+        for (VirtualDisplayPool.StageSlot slot : displayPool.snapshotSlots()) {
             try {
                 if (!queryTasksOnDisplay(slot.displayId).isEmpty()) {
                     need = true;
@@ -856,10 +468,14 @@ public final class StageDaemon {
 
     private synchronized void releaseWakeLock() {
         if (wakeLock != null && wakeLock.isHeld()) {
-            try { wakeLock.release(); } catch (Throwable ignored) {}
+            try {
+                wakeLock.release();
+            } catch (Throwable ignored) {
+            }
         }
     }
 
+    @SuppressLint("WrongConstant")
     private void sendSystemBroadcast(String action, String reason) {
         Intent intent = new Intent(action);
         intent.putExtra(StageConstants.EXTRA_REASON, reason);
@@ -873,12 +489,12 @@ public final class StageDaemon {
     }
 
     private JSONObject buildStatusJson() throws Exception {
-        reapDeadSlots();
-        List<StageSlot> activeSlots = snapshotSlots();
+        displayPool.reapDeadSlots(taskQuery);
+        List<VirtualDisplayPool.StageSlot> activeSlots = displayPool.snapshotSlots();
         JSONArray vdIdsArr = new JSONArray();
         List<TaskSummary> staged = new ArrayList<>();
         int primaryVd = -1;
-        for (StageSlot slot : activeSlots) {
+        for (VirtualDisplayPool.StageSlot slot : activeSlots) {
             if (primaryVd < 0) primaryVd = slot.displayId;
             vdIdsArr.put(slot.displayId);
             long sf = slot.frameCount.get();
@@ -894,8 +510,8 @@ public final class StageDaemon {
                 .put("vdId", primaryVd)
                 .put("vdIds", vdIdsArr)
                 .put("vdCount", activeSlots.size())
-                .put("frameCount", frameCount.get())
-                .put("lastFrameMs", lastFrameMs.get())
+                .put("frameCount", displayPool.getTotalFrameCount())
+                .put("lastFrameMs", displayPool.getLastFrameMs())
                 .put("wakeLockHeld", wakeLock != null && wakeLock.isHeld())
                 .put("batteryPercent", readBatteryPercent())
                 .put("stagedTasks", toJsonArray(staged))
@@ -903,13 +519,13 @@ public final class StageDaemon {
     }
 
     private JSONObject buildPreviewJson() throws Exception {
-        List<StageSlot> activeSlots = snapshotSlots();
+        List<VirtualDisplayPool.StageSlot> activeSlots = displayPool.snapshotSlots();
         int primaryVd = activeSlots.isEmpty() ? -1 : activeSlots.get(0).displayId;
         return new JSONObject()
                 .put("ok", true)
                 .put("vdId", primaryVd)
                 .put("vdCount", activeSlots.size())
-                .put("frameCount", frameCount.get());
+                .put("frameCount", displayPool.getTotalFrameCount());
     }
 
     private JSONArray toJsonArray(List<TaskSummary> tasks) throws Exception {
@@ -937,7 +553,10 @@ public final class StageDaemon {
             int taskId = c.getField("taskId").getInt(obj);
             int dId = c.getField("displayId").getInt(obj);
             int userId = 0;
-            try { userId = c.getField("userId").getInt(obj); } catch (Throwable ignored) {}
+            try {
+                userId = c.getField("userId").getInt(obj);
+            } catch (Throwable ignored) {
+            }
             boolean visible = c.getField("visible").getBoolean(obj);
             boolean isRunning = c.getField("isRunning").getBoolean(obj);
             Object top = c.getField("topActivity").get(obj);
@@ -952,7 +571,8 @@ public final class StageDaemon {
                 Object winCfg = cfg.getClass().getField("windowConfiguration").get(cfg);
                 int actType = (int) winCfg.getClass().getMethod("getActivityType").invoke(winCfg);
                 isHome = (actType == 2 || actType == 3); // ACTIVITY_TYPE_HOME or RECENTS
-            } catch (Throwable ignored) {}
+            } catch (Throwable ignored) {
+            }
             if (!pkg.isEmpty()) {
                 out.add(new TaskSummary(taskId, pkg, topStr, dId, userId, visible, isRunning, isHome));
             }
@@ -968,60 +588,7 @@ public final class StageDaemon {
         }
     }
 
-    private static final class FrameHolder {
-        final Object lock = new Object();
-        Image heldImage = null;
-        long heldFrameSeq = 0L;
-        volatile boolean released = false;
-    }
-
-    private static final class CaptureResult {
-        final int status;
-        final int width;
-        final int height;
-        final long frameSeq;
-        final byte[] jpeg;
-
-        CaptureResult(int status, int width, int height, long frameSeq, byte[] jpeg) {
-            this.status = status;
-            this.width = width;
-            this.height = height;
-            this.frameSeq = frameSeq;
-            this.jpeg = jpeg;
-        }
-    }
-
-    private static final class StageSlot {
-        final int displayId;
-        final VirtualDisplay virtualDisplay;
-        final ImageReader imageReader;
-        final FrameHolder frameHolder;
-        final PowerManager.WakeLock displayWakeLock;
-        final int width;
-        final int height;
-        final int dpi;
-        final AtomicLong frameCount;
-        final AtomicLong lastFrameMs;
-        volatile int ownerTaskId = -1;
-        volatile long stagingDeadlineMs = 0L;
-
-        StageSlot(int displayId, VirtualDisplay virtualDisplay, ImageReader imageReader,
-                  FrameHolder frameHolder, PowerManager.WakeLock displayWakeLock,
-                  int width, int height, int dpi, AtomicLong frameCount, AtomicLong lastFrameMs) {
-            this.displayId = displayId;
-            this.virtualDisplay = virtualDisplay;
-            this.imageReader = imageReader;
-            this.frameHolder = frameHolder;
-            this.displayWakeLock = displayWakeLock;
-            this.width = width;
-            this.height = height;
-            this.dpi = dpi;
-            this.frameCount = frameCount;
-            this.lastFrameMs = lastFrameMs;
-        }
-    }
-
-    private static final class TaskSummary {
+    static final class TaskSummary {
         final int taskId;
         final String packageName;
         final String topActivity;
