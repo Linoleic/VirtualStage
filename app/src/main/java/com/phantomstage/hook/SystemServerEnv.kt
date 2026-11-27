@@ -46,6 +46,7 @@ internal object SystemServerEnv {
                 systemPid = Process.myPid(),
                 moduleVersionCode = BuildConfig.VERSION_CODE.toLong(),
                 buildId = BuildConfig.HOOK_BUILD_ID,
+                hookHash = BuildConfig.HOOK_CONTENT_HASH,
                 stage = stage,
                 powerKeyHooked = powerKeyHooked,
                 goToSleepHooked = goToSleepHooked,

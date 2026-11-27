@@ -1,5 +1,6 @@
 package com.phantomstage.hook
 
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -15,15 +16,18 @@ import android.util.Log
 import com.phantomstage.BuildConfig
 import com.phantomstage.model.StageConfig
 import com.phantomstage.model.StageConstants
+import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.lang.reflect.Field
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class PhantomStageModule : XposedModule() {
@@ -42,28 +46,42 @@ class PhantomStageModule : XposedModule() {
     @Volatile private var prevDisplay0TaskId = -1
     @Volatile private var stagedCount = 0
 
-    private val stagedUids = ConcurrentHashMap.newKeySet<Int>()
-    private val stagedDisplayIds = ConcurrentHashMap.newKeySet<Int>()
-    private val stagedPackages = ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var stagedUids: Set<Int> = emptySet()
+    @Volatile private var stagedPackages: Set<String> = emptySet()
     private val stagedTaskDisplays = ConcurrentHashMap<Int, Int>()
     private val phantomDisplayToGroup = ConcurrentHashMap<Int, Int>()
     private val receiverRegistered = AtomicBoolean(false)
     private val taskListenerRegistered = AtomicBoolean(false)
     private val displayListenerRegistered = AtomicBoolean(false)
+    private val selfHooked = AtomicBoolean(false)
 
     @Volatile private var cachedConfig = StageConfig()
+    @Volatile private var whitelistUids: Set<Int> = emptySet()
+    @Volatile private var whitelistAppIds: Set<Int> = emptySet()
+    @Volatile private var resolvedWhitelistPackages: Set<String> = emptySet()
+    @Volatile private var lastWhitelistResolveMs: Long = 0L
+
+    @Volatile private var procUidField: Field? = null
+    @Volatile private var procInfoField: Field? = null
+    @Volatile private var appInfoPkgField: Field? = null
 
     override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
         super.onModuleLoaded(param)
-        if (param.processName == BuildConfig.APPLICATION_ID) {
-            hookSelfActive(null, "onModuleLoaded")
+        if (param.isSystemServer) {
+            log(
+                Log.INFO,
+                StageConstants.HOOK_TAG,
+                "Loaded in system_server via $frameworkName $frameworkVersion (api=$apiVersion)"
+            )
         }
     }
 
     override fun onPackageLoaded(param: XposedModuleInterface.PackageLoadedParam) {
         super.onPackageLoaded(param)
-        if (param.packageName == BuildConfig.APPLICATION_ID) {
-            hookSelfActive(param.defaultClassLoader, "onPackageLoaded")
+        if (param.isFirstPackage && param.packageName == BuildConfig.APPLICATION_ID && selfHooked.compareAndSet(false, true)) {
+            if (!hookSelfActive(param.defaultClassLoader, "onPackageLoaded")) {
+                selfHooked.set(false)
+            }
         }
     }
 
@@ -93,7 +111,7 @@ class PhantomStageModule : XposedModule() {
         TaskReturnHooks.install(
             xposed = this,
             cl = cl,
-            hasPhantomDisplays = { stagedDisplayIds.isNotEmpty() || phantomDisplayToGroup.isNotEmpty() },
+            hasPhantomDisplays = { phantomDisplayToGroup.isNotEmpty() },
             isPhantomDisplay = ::isPhantomDisplayActive,
             lookupCachedTaskDisplay = { taskId -> stagedTaskDisplays[taskId] ?: -1 },
             onTaskReturned = ::onTaskReturnedToDisplay0
@@ -101,8 +119,8 @@ class PhantomStageModule : XposedModule() {
         startWatchdog()
     }
 
-    private fun hookSelfActive(cl: ClassLoader?, source: String) {
-        try {
+    private fun hookSelfActive(cl: ClassLoader?, source: String): Boolean {
+        return try {
             val helper = if (cl != null) {
                 Class.forName("com.phantomstage.util.SuHelper", false, cl)
             } else {
@@ -110,10 +128,14 @@ class PhantomStageModule : XposedModule() {
             }
             val method = helper.getDeclaredMethod("isModuleActiveInLSPosed")
             deoptimize(method)
-            hook(method).intercept { true }
+            hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept { true }
             log(Log.INFO, StageConstants.HOOK_TAG, "Hooked SuHelper.isModuleActiveInLSPosed in $source")
+            true
         } catch (t: Throwable) {
             log(Log.WARN, StageConstants.HOOK_TAG, "Failed to hook SuHelper in $source: ${t.message}")
+            false
         }
     }
 
@@ -125,7 +147,9 @@ class PhantomStageModule : XposedModule() {
             } ?: return
             method.isAccessible = true
             deoptimize(method)
-            hook(method).intercept { chain ->
+            hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept { chain ->
                 val ctrl = blackoutController
                 if (ctrl != null) {
                     refreshRuntimeState()
@@ -166,7 +190,9 @@ class PhantomStageModule : XposedModule() {
             } ?: return
             method.isAccessible = true
             deoptimize(method)
-            hook(method).intercept { chain ->
+            hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept { chain ->
                 val ctrl = blackoutController
                 if (ctrl != null && ctrl.isBlackoutActive()) {
                     val reason = (chain.args.getOrNull(2) as? Number)?.toInt() ?: -1
@@ -195,7 +221,9 @@ class PhantomStageModule : XposedModule() {
             } ?: return
             method.isAccessible = true
             deoptimize(method)
-            hook(method).intercept { chain ->
+            hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept { chain ->
                 val proc = chain.args.firstOrNull()
                 if (proc != null && shouldExemptProcessFromFreeze(proc)) {
                     return@intercept null
@@ -210,29 +238,28 @@ class PhantomStageModule : XposedModule() {
     }
 
     private fun isUidExempt(uid: Int): Boolean {
-        if (uid <= 0) return false
-        if (stagedUids.contains(uid)) return true
-        if (blackoutController?.isBlackoutActive() == true) {
-            val wl = cachedConfig.whitelistPackages
-            if (wl.isNotEmpty()) {
-                val pkgs = runCatching {
-                    SystemServerEnv.systemContext()?.packageManager?.getPackagesForUid(uid)
-                }.getOrNull()
-                if (pkgs != null && pkgs.any { it in wl }) return true
-            }
-        }
-        return false
+        return HookExemptionPolicy.isUidExempt(
+            uid = uid,
+            stagedUids = stagedUids,
+            blackoutActive = blackoutController?.isBlackoutActive() == true,
+            whitelistUids = whitelistUids,
+            whitelistAppIds = whitelistAppIds
+        )
     }
 
     private fun shouldExemptProcessFromFreeze(proc: Any): Boolean {
         return try {
-            val uidField = proc.javaClass.getField("uid")
+            val uidField = procUidField ?: proc.javaClass.getField("uid").also { procUidField = it }
             val uid = uidField.getInt(proc)
             if (isUidExempt(uid)) return true
             if (blackoutController?.isBlackoutActive() == true) {
-                val info = proc.javaClass.getField("info").get(proc)
-                val pkg = info?.javaClass?.getField("packageName")?.get(info) as? String
-                if (pkg != null && pkg in cachedConfig.whitelistPackages) return true
+                val infoField = procInfoField ?: proc.javaClass.getField("info").also { procInfoField = it }
+                val info = infoField.get(proc)
+                if (info != null) {
+                    val pkgField = appInfoPkgField ?: info.javaClass.getField("packageName").also { appInfoPkgField = it }
+                    val pkg = pkgField.get(info) as? String
+                    if (pkg != null && pkg in cachedConfig.whitelistPackages) return true
+                }
             }
             false
         } catch (_: Throwable) {
@@ -247,8 +274,7 @@ class PhantomStageModule : XposedModule() {
     }
 
     private fun isPhantomDisplayActive(displayId: Int): Boolean {
-        if (displayId <= 0) return false
-        return phantomDisplayToGroup.containsKey(displayId) || stagedDisplayIds.contains(displayId)
+        return HookExemptionPolicy.isPhantomDisplay(displayId, phantomDisplayToGroup.keys)
     }
 
     private fun isPhantomGroupActive(groupId: Int): Boolean {
@@ -263,13 +289,48 @@ class PhantomStageModule : XposedModule() {
         return false
     }
 
-    private fun refreshRuntimeState() {
+    private fun refreshRuntimeState(forceWhitelistRefresh: Boolean = false) {
         cachedConfig = SystemServerEnv.readConfig(null)
+        syncWhitelistUids(force = forceWhitelistRefresh)
         refreshTaskStateSnapshot()
+    }
+
+    private fun syncWhitelistUids(force: Boolean = false) {
+        val pkgs = cachedConfig.whitelistPackages
+        val now = System.currentTimeMillis()
+        if (!force && pkgs == resolvedWhitelistPackages && (pkgs.isEmpty() || now - lastWhitelistResolveMs < 60_000L)) {
+            return
+        }
+        if (pkgs.isEmpty()) {
+            whitelistUids = emptySet()
+            whitelistAppIds = emptySet()
+            resolvedWhitelistPackages = emptySet()
+            lastWhitelistResolveMs = now
+            return
+        }
+        val pm = SystemServerEnv.systemContext()?.packageManager ?: return
+        val newUids = HashSet<Int>(pkgs.size)
+        val newAppIds = HashSet<Int>(pkgs.size)
+        for (pkg in pkgs) {
+            val uid = runCatching { pm.getPackageUid(pkg, 0) }.getOrNull()
+                ?: runCatching { pm.getPackageUid(pkg, 0x00400000 /* MATCH_ANY_USER */) }.getOrNull()
+            if (uid != null && uid > 0) {
+                newUids.add(uid)
+                if (uid >= HookExemptionPolicy.FIRST_APPLICATION_UID) {
+                    newAppIds.add(uid % HookExemptionPolicy.PER_USER_RANGE)
+                }
+            }
+        }
+        whitelistUids = newUids
+        whitelistAppIds = newAppIds
+        resolvedWhitelistPackages = pkgs
+        lastWhitelistResolveMs = now
     }
 
     private fun refreshTaskStateSnapshot() {
         try {
+            syncPhantomDisplays()
+            val phantomIds = phantomDisplayToGroup.keys.toHashSet()
             val atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null) ?: return
             val getAll = atm.javaClass.getMethod("getAllRootTaskInfos")
             val all = getAll.invoke(atm) as? List<*> ?: return
@@ -278,7 +339,6 @@ class PhantomStageModule : XposedModule() {
             var newTopD0TaskId = -1
             var newStagedCount = 0
             val newStagedUids = HashSet<Int>()
-            val newStagedDisplayIds = HashSet<Int>()
             val newStagedPackages = HashSet<String>()
             val newStagedTaskDisplays = HashMap<Int, Int>()
             val ctx = SystemServerEnv.systemContext()
@@ -295,9 +355,8 @@ class PhantomStageModule : XposedModule() {
                 if (dId == 0 && visible && newTopD0.isEmpty()) {
                     newTopD0 = pkg
                     newTopD0TaskId = taskId
-                } else if (dId > 0) {
+                } else if (HookExemptionPolicy.isPhantomDisplay(dId, phantomIds)) {
                     newStagedCount++
-                    newStagedDisplayIds.add(dId)
                     newStagedPackages.add(pkg)
                     newStagedTaskDisplays[taskId] = dId
                     if (pm != null) {
@@ -319,13 +378,9 @@ class PhantomStageModule : XposedModule() {
                 handleAutoStageOnLeave(prevDisplay0TaskId, prevDisplay0Package, newTopD0)
             }
             stagedCount = newStagedCount
-            stagedUids.clear()
-            stagedUids.addAll(newStagedUids)
-            stagedDisplayIds.clear()
-            stagedDisplayIds.addAll(newStagedDisplayIds)
-            stagedPackages.clear()
-            stagedPackages.addAll(newStagedPackages)
-            stagedTaskDisplays.clear()
+            stagedUids = newStagedUids
+            stagedPackages = newStagedPackages
+            stagedTaskDisplays.keys.retainAll(newStagedTaskDisplays.keys)
             stagedTaskDisplays.putAll(newStagedTaskDisplays)
         } catch (_: Throwable) {
         }
@@ -333,7 +388,7 @@ class PhantomStageModule : XposedModule() {
 
     private fun onTaskReturnedToDisplay0(taskId: Int, reason: String) {
         stagedTaskDisplays.remove(taskId)
-        stateWorker.execute {
+        stateExecutor.execute {
             sendDaemonSocketCommand("REAP $taskId", timeoutMs = 400)
             syncPhantomDisplays()
             refreshTaskStateSnapshot()
@@ -410,10 +465,15 @@ class PhantomStageModule : XposedModule() {
         dm.registerDisplayListener(object : DisplayManager.DisplayListener {
             override fun onDisplayAdded(displayId: Int) {
                 updatePhantomDisplayEntry(dm, displayId)
+                if (phantomDisplayToGroup.containsKey(displayId)) {
+                    refreshScheduler.request("display_added")
+                }
             }
 
             override fun onDisplayRemoved(displayId: Int) {
-                phantomDisplayToGroup.remove(displayId)
+                if (phantomDisplayToGroup.remove(displayId) != null) {
+                    refreshScheduler.request("display_removed")
+                }
             }
 
             override fun onDisplayChanged(displayId: Int) {
@@ -502,7 +562,7 @@ class PhantomStageModule : XposedModule() {
                         return
                     }
 
-                    refreshRuntimeState()
+                    refreshRuntimeState(forceWhitelistRefresh = intent?.action == StageConstants.ACTION_CONFIG_UPDATED)
                     val ctrl = blackoutController ?: return
                     val reason = intent?.getStringExtra(StageConstants.EXTRA_REASON) ?: "broadcast"
                     when (intent?.action) {
@@ -538,40 +598,66 @@ class PhantomStageModule : XposedModule() {
         }
     }
 
-    private val stateWorker = Executors.newSingleThreadExecutor { r ->
+    private val stateExecutor = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "PhantomStage-StateWorker").apply { isDaemon = true }
     }
-    @Volatile private var lastRefreshMs = 0L
+    private val refreshScheduler = CoalescingRefreshScheduler(
+        minIntervalMs = 200L,
+        scheduleDelayed = { delayMs, runnable ->
+            stateExecutor.schedule(runnable, delayMs, TimeUnit.MILLISECONDS)
+        },
+        onRefresh = { reason ->
+            refreshRuntimeState()
+            publishCurrentBeacon(reason)
+        }
+    )
 
     private fun registerTaskListener() {
         if (!taskListenerRegistered.compareAndSet(false, true)) return
         val cl = sysClassLoader ?: return
         try {
             val tcClass = Class.forName("com.android.server.wm.TaskChangeNotificationController", false, cl)
-            val method = tcClass.declaredMethods.firstOrNull {
+            var hooked = 0
+            tcClass.declaredMethods.firstOrNull {
                 it.name == "notifyTaskStackChanged" && it.parameterTypes.isEmpty()
-            } ?: return
-            method.isAccessible = true
-            deoptimize(method)
-            hook(method).intercept { chain ->
-                val res = chain.proceed()
-                val now = System.currentTimeMillis()
-                if (now - lastRefreshMs > 250L) {
-                    lastRefreshMs = now
-                    stateWorker.execute {
-                        refreshRuntimeState()
-                        publishCurrentBeacon("task_changed")
-                    }
+            }?.let { method ->
+                method.isAccessible = true
+                deoptimize(method)
+                hook(method)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                    val res = chain.proceed()
+                    refreshScheduler.request("task_changed")
+                    res
                 }
-                res
+                hooked++
             }
-            log(Log.INFO, StageConstants.HOOK_TAG, "Hooked TaskChangeNotificationController.notifyTaskStackChanged")
+            tcClass.declaredMethods.firstOrNull {
+                it.name == "notifyTaskDisplayChanged" && it.parameterTypes.size == 2
+            }?.let { method ->
+                method.isAccessible = true
+                deoptimize(method)
+                hook(method)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                    val res = chain.proceed()
+                    refreshScheduler.request("task_display_changed")
+                    res
+                }
+                hooked++
+            }
+            if (hooked > 0) {
+                log(Log.INFO, StageConstants.HOOK_TAG, "Hooked TaskChangeNotificationController ($hooked methods)")
+            } else {
+                taskListenerRegistered.set(false)
+            }
         } catch (t: Throwable) {
             taskListenerRegistered.set(false)
             log(Log.WARN, StageConstants.HOOK_TAG, "TaskChangeNotificationController hook skipped: ${t.message}")
         }
     }
 
+    @SuppressLint("WrongConstant")
     private fun wakeDaemonOnBoot() {
         val ctx = SystemServerEnv.systemContext() ?: return
         runCatching {

@@ -4,10 +4,12 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.IOException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -38,6 +40,7 @@ class StageModelsTest {
             systemPid = 1790,
             moduleVersionCode = 1L,
             buildId = "dev-dirty",
+            hookHash = "abc123def456",
             stage = "ready",
             powerKeyHooked = true,
             goToSleepHooked = true,
@@ -53,6 +56,17 @@ class StageModelsTest {
         val parsed = StageBeacon.fromJson(beacon.toJson())
         assertNotNull(parsed)
         assertEquals(beacon, parsed)
+    }
+
+    @Test
+    fun stageBeacon_buildMismatchPrefersHookHashAndFallsBackToBuildId() {
+        val withHash = StageBeacon(buildId = "fe84415-dirty", hookHash = "111122223333")
+        assertTrue(withHash.isBuildMismatched("fe84415-dirty", "aaaabbbbcccc"))
+        assertFalse(withHash.isBuildMismatched("other-dirty", "111122223333"))
+
+        val legacy = StageBeacon(buildId = "dev", hookHash = "")
+        assertTrue(legacy.isBuildMismatched("fe84415-dirty", "aaaabbbbcccc"))
+        assertFalse(legacy.isBuildMismatched("dev", "aaaabbbbcccc"))
     }
 
     @Test
@@ -119,6 +133,75 @@ class StageModelsTest {
             val p3 = PreviewPacketCodec.readPacket(input)
             assertEquals(StageConstants.PREVIEW_STATUS_CLOSED, p3.status)
             assertEquals(0, p3.jpegBytes.size)
+        }
+    }
+
+    @Test
+    fun stageConfigFromJson_clampsAndHandlesMalformed() {
+        assertEquals(StageConfig(), StageConfig.fromJson(null))
+        assertEquals(StageConfig(), StageConfig.fromJson("{not json"))
+
+        val extreme = """
+            {
+              "blackoutTimeoutMinutes": 99999,
+              "minBatteryPercent": -5,
+              "virtualWidth": 100,
+              "virtualHeight": 9999,
+              "virtualDpi": 50
+            }
+        """.trimIndent()
+        val parsed = StageConfig.fromJson(extreme)
+        assertEquals(1440, parsed.blackoutTimeoutMinutes)
+        assertEquals(0, parsed.minBatteryPercent)
+        assertEquals(360, parsed.virtualWidth)
+        assertEquals(3840, parsed.virtualHeight)
+        assertEquals(160, parsed.virtualDpi)
+    }
+
+    @Test
+    fun daemonStatusFromJson_legacyVdFallbackAndMalformed() {
+        val bad = DaemonStatus.fromJson("not-json")
+        assertFalse(bad.connected)
+        assertTrue(bad.error.isNotEmpty())
+
+        val legacy = """{"ok": true, "pid": 99, "vdId": 7}"""
+        val status = DaemonStatus.fromJson(legacy)
+        assertTrue(status.connected)
+        assertEquals(7, status.virtualDisplayId)
+        assertEquals(listOf(7), status.vdIds)
+        assertEquals(1, status.vdCount)
+    }
+
+    @Test
+    fun previewPacketCodec_rejectsBadMagicAndInvalidLength() {
+        val badMagic = ByteArrayOutputStream().also { out ->
+            DataOutputStream(out).apply {
+                writeInt(0x12345678)
+                writeByte(1)
+                writeInt(720)
+                writeInt(1280)
+                writeLong(1L)
+                writeInt(0)
+                flush()
+            }
+        }.toByteArray()
+        assertThrows(IOException::class.java) {
+            PreviewPacketCodec.readPacket(DataInputStream(ByteArrayInputStream(badMagic)))
+        }
+
+        val badLen = ByteArrayOutputStream().also { out ->
+            DataOutputStream(out).apply {
+                writeInt(StageConstants.PREVIEW_MAGIC)
+                writeByte(1)
+                writeInt(720)
+                writeInt(1280)
+                writeLong(1L)
+                writeInt(-5)
+                flush()
+            }
+        }.toByteArray()
+        assertThrows(IOException::class.java) {
+            PreviewPacketCodec.readPacket(DataInputStream(ByteArrayInputStream(badLen)))
         }
     }
 }

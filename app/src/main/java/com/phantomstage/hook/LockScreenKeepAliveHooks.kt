@@ -47,7 +47,9 @@ internal object LockScreenKeepAliveHooks {
         return try {
             method.isAccessible = true
             xposed.deoptimize(method)
-            xposed.hook(method).intercept { chain -> block(chain) }
+            xposed.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept { chain -> block(chain) }
             true
         } catch (t: Throwable) {
             xposed.log(Log.WARN, StageConstants.HOOK_TAG, "[LockStage] Failed to hook ${method.declaringClass.simpleName}.${method.name}: ${t.message}")

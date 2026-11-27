@@ -24,6 +24,12 @@ internal object TaskReturnHooks {
     @Volatile private var starterServiceField: Field? = null
     @Volatile private var starterSourceField: Field? = null
     @Volatile private var starterOptionsField: Field? = null
+    @Volatile private var starterRootWcField: Field? = null
+    @Volatile private var starterPreferredTdaField: Field? = null
+    @Volatile private var starterLaunchParamsField: Field? = null
+    @Volatile private var starterTargetRootTaskField: Field? = null
+    @Volatile private var getDefaultTdaMethod: Method? = null
+    @Volatile private var launchParamsPreferredTdaField: Field? = null
 
     fun install(
         xposed: XposedInterface,
@@ -116,7 +122,57 @@ internal object TaskReturnHooks {
             starterServiceField = runCatching { starterClass.getDeclaredField("mService").apply { isAccessible = true } }.getOrNull()
             starterSourceField = runCatching { starterClass.getDeclaredField("mSourceRecord").apply { isAccessible = true } }.getOrNull()
             starterOptionsField = runCatching { starterClass.getDeclaredField("mOptions").apply { isAccessible = true } }.getOrNull()
+            starterRootWcField = runCatching { starterClass.getDeclaredField("mRootWindowContainer").apply { isAccessible = true } }.getOrNull()
+            starterPreferredTdaField = runCatching { starterClass.getDeclaredField("mPreferredTaskDisplayArea").apply { isAccessible = true } }.getOrNull()
+            starterLaunchParamsField = runCatching { starterClass.getDeclaredField("mLaunchParams").apply { isAccessible = true } }.getOrNull()
+            starterTargetRootTaskField = runCatching { starterClass.getDeclaredField("mTargetRootTask").apply { isAccessible = true } }.getOrNull()
 
+            runCatching {
+                val rwcClass = Class.forName("com.android.server.wm.RootWindowContainer", false, cl)
+                getDefaultTdaMethod = rwcClass.getDeclaredMethod("getDefaultTaskDisplayArea").apply { isAccessible = true }
+            }
+            runCatching {
+                val lpClass = Class.forName("com.android.server.wm.LaunchParamsController\$LaunchParams", false, cl)
+                launchParamsPreferredTdaField = lpClass.getDeclaredField("mPreferredTaskDisplayArea").apply { isAccessible = true }
+            }
+
+            // 3A. Redirect preferred TaskDisplayArea back to D#0 when computeLaunchParams targets a phantom VD
+            starterClass.declaredMethods.firstOrNull { m ->
+                m.name == "computeLaunchParams" &&
+                    m.parameterTypes.size == 3 &&
+                    taskClass.isAssignableFrom(m.parameterTypes[2])
+            }?.let { m ->
+                if (hookMethodSafe(xposed, m) { chain ->
+                        val res = chain.proceed()
+                        if (!hasPhantomDisplays()) return@hookMethodSafe res
+                        val preferredTda = runCatching { starterPreferredTdaField?.get(chain.thisObject) }.getOrNull()
+                        val preferredDisplayId = if (preferredTda != null) readDisplayId(preferredTda) else -1
+                        if (isPhantomDisplay(preferredDisplayId)) {
+                            val sourceRecord = chain.args.getOrNull(1)
+                                ?: runCatching { starterSourceField?.get(chain.thisObject) }.getOrNull()
+                            val sourceDisplay = if (sourceRecord != null) readDisplayId(sourceRecord) else -1
+                            val options = runCatching { starterOptionsField?.get(chain.thisObject) as? ActivityOptions }.getOrNull()
+                            val requestedDisplay = readLaunchDisplayId(options)
+                            if (!isPhantomDisplay(sourceDisplay) && !isPhantomDisplay(requestedDisplay)) {
+                                if (redirectStarterToDefaultDisplay(chain.thisObject, isPhantomDisplay)) {
+                                    if (requestedDisplay > 0) {
+                                        runCatching { options?.setLaunchDisplayId(Display.DEFAULT_DISPLAY) }
+                                    }
+                                    xposed.log(
+                                        Log.INFO,
+                                        StageConstants.HOOK_TAG,
+                                        "[TaskReturn] Redirected computeLaunchParams from D#$preferredDisplayId -> D#0"
+                                    )
+                                }
+                            }
+                        }
+                        res
+                    }) {
+                    count++
+                }
+            }
+
+            // 3B. Home launcher icon / notification tap reusing an existing staged Task
             starterClass.declaredMethods.firstOrNull { m ->
                 m.name == "recycleTask" &&
                     m.parameterTypes.isNotEmpty() &&
@@ -136,6 +192,15 @@ internal object TaskReturnHooks {
                                 val atms = runCatching { starterServiceField?.get(chain.thisObject) }.getOrNull()
                                 if (taskId > 0 && atms != null) {
                                     pullTaskToDisplay0(xposed, atms, taskId, taskDisplay, "launcher_reuse", onTaskReturned)
+                                    redirectStarterToDefaultDisplay(chain.thisObject, isPhantomDisplay)
+                                    val postMoveDisplay = readDisplayId(targetTask)
+                                    if (postMoveDisplay != Display.DEFAULT_DISPLAY) {
+                                        xposed.log(
+                                            Log.WARN,
+                                            StageConstants.HOOK_TAG,
+                                            "[TaskReturn] Task #$taskId still on D#$postMoveDisplay after pullTaskToDisplay0"
+                                        )
+                                    }
                                     if (requestedDisplay > 0) {
                                         runCatching { options?.setLaunchDisplayId(Display.DEFAULT_DISPLAY) }
                                     }
@@ -161,7 +226,9 @@ internal object TaskReturnHooks {
         return try {
             method.isAccessible = true
             xposed.deoptimize(method)
-            xposed.hook(method).intercept { chain -> block(chain) }
+            xposed.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept { chain -> block(chain) }
             true
         } catch (t: Throwable) {
             xposed.log(Log.WARN, StageConstants.HOOK_TAG, "[TaskReturn] Failed to hook ${method.declaringClass.simpleName}.${method.name}: ${t.message}")
@@ -212,6 +279,26 @@ internal object TaskReturnHooks {
         return Bundle(bOptions).apply {
             putInt(KEY_LAUNCH_DISPLAY_ID, Display.DEFAULT_DISPLAY)
         }
+    }
+
+    private fun redirectStarterToDefaultDisplay(
+        starter: Any,
+        isPhantomDisplay: (Int) -> Boolean
+    ): Boolean {
+        return runCatching {
+            val rootWc = starterRootWcField?.get(starter) ?: return false
+            val defaultTda = getDefaultTdaMethod?.invoke(rootWc) ?: return false
+            starterPreferredTdaField?.set(starter, defaultTda)
+            val lp = starterLaunchParamsField?.get(starter)
+            if (lp != null) {
+                launchParamsPreferredTdaField?.set(lp, defaultTda)
+            }
+            val targetRoot = starterTargetRootTaskField?.get(starter)
+            if (targetRoot != null && isPhantomDisplay(readDisplayId(targetRoot))) {
+                starterTargetRootTaskField?.set(starter, null)
+            }
+            true
+        }.getOrDefault(false)
     }
 
     private fun pullTaskToDisplay0(

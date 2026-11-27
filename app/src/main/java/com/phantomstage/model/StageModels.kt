@@ -99,6 +99,7 @@ data class StageBeacon(
     val systemPid: Int = -1,
     val moduleVersionCode: Long = -1L,
     val buildId: String = "",
+    val hookHash: String = "",
     val stage: String = "",
     val powerKeyHooked: Boolean = false,
     val goToSleepHooked: Boolean = false,
@@ -111,10 +112,18 @@ data class StageBeacon(
     val stagedCount: Int = 0,
     val writtenAtMs: Long = 0L
 ) {
+    fun isBuildMismatched(expectedBuildId: String, expectedHookHash: String): Boolean {
+        if (hookHash.isNotEmpty() && expectedHookHash.isNotEmpty()) {
+            return hookHash != expectedHookHash
+        }
+        return buildId.isNotEmpty() && buildId != expectedBuildId
+    }
+
     fun toJson(): String = JSONObject().apply {
         put("systemPid", systemPid)
         put("moduleVersionCode", moduleVersionCode)
         put("buildId", buildId)
+        put("hookHash", hookHash)
         put("stage", stage)
         put("powerKeyHooked", powerKeyHooked)
         put("goToSleepHooked", goToSleepHooked)
@@ -137,6 +146,7 @@ data class StageBeacon(
                     systemPid = obj.optInt("systemPid", -1),
                     moduleVersionCode = obj.optLong("moduleVersionCode", -1L),
                     buildId = obj.optString("buildId", ""),
+                    hookHash = obj.optString("hookHash", ""),
                     stage = obj.optString("stage", ""),
                     powerKeyHooked = obj.optBoolean("powerKeyHooked", false),
                     goToSleepHooked = obj.optBoolean("goToSleepHooked", false),

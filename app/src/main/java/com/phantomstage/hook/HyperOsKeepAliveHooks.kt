@@ -4,7 +4,6 @@ import android.util.Log
 import com.phantomstage.model.StageConstants
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Method
-import java.util.Collections
 
 /**
  * HyperOS / MIUI specific keep-alive hooks inside system_server.
@@ -30,19 +29,34 @@ internal object HyperOsKeepAliveHooks {
         return count
     }
 
-    private fun hookUidGuardVoidOrBool(
+    private fun resolveExemptReturn(xposed: XposedInterface, method: Method): HookExemptionPolicy.ExemptReturnResult? {
+        val result = HookExemptionPolicy.defaultExemptReturnValue(method.returnType)
+        if (!result.supported) {
+            xposed.log(
+                Log.WARN,
+                StageConstants.HOOK_TAG,
+                "Skipped ${method.declaringClass.simpleName}.${method.name}: unsupported return type ${method.returnType.name}"
+            )
+            return null
+        }
+        return result
+    }
+
+    private fun hookUidGuard(
         xposed: XposedInterface,
         method: Method,
-        isUidExempt: (Int) -> Boolean,
-        exemptResult: Any?
+        isUidExempt: (Int) -> Boolean
     ): Boolean {
+        val exemptRet = resolveExemptReturn(xposed, method) ?: return false
         return try {
             method.isAccessible = true
             xposed.deoptimize(method)
-            xposed.hook(method).intercept { chain ->
+            xposed.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept { chain ->
                 val uid = (chain.args.firstOrNull() as? Number)?.toInt() ?: -1
                 if (isUidExempt(uid)) {
-                    return@intercept exemptResult
+                    return@intercept exemptRet.value
                 }
                 chain.proceed()
             }
@@ -66,69 +80,79 @@ internal object HyperOsKeepAliveHooks {
         greezeClass.declaredMethods.firstOrNull {
             it.name == "freezeUid" && it.parameterTypes.isNotEmpty() && it.parameterTypes[0] == Int::class.javaPrimitiveType
         }?.let { m ->
-            if (hookUidGuardVoidOrBool(xposed, m, isUidExempt, "PhantomStage exempt")) hooked++
+            if (hookUidGuard(xposed, m, isUidExempt)) hooked++
         }
 
         greezeClass.declaredMethods.firstOrNull {
             it.name == "freezeUids" && it.parameterTypes.isNotEmpty() && it.parameterTypes[0] == IntArray::class.java
         }?.let { m ->
-            val ok = runCatching {
-                m.isAccessible = true
-                xposed.deoptimize(m)
-                xposed.hook(m).intercept { chain ->
-                    val rawUids = chain.args.firstOrNull() as? IntArray
-                    if (rawUids != null && rawUids.isNotEmpty()) {
-                        var hasExempt = false
-                        for (u in rawUids) {
-                            if (isUidExempt(u)) {
-                                hasExempt = true
-                                break
+            val exemptRet = resolveExemptReturn(xposed, m)
+            if (exemptRet != null) {
+                val ok = runCatching {
+                    m.isAccessible = true
+                    xposed.deoptimize(m)
+                    xposed.hook(m)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept { chain ->
+                        val rawUids = chain.args.firstOrNull() as? IntArray
+                        if (rawUids != null && rawUids.isNotEmpty()) {
+                            var hasExempt = false
+                            for (u in rawUids) {
+                                if (isUidExempt(u)) {
+                                    hasExempt = true
+                                    break
+                                }
+                            }
+                            if (hasExempt) {
+                                val filtered = rawUids.filterNot(isUidExempt).toIntArray()
+                                if (filtered.isEmpty()) {
+                                    return@intercept exemptRet.value
+                                }
+                                val args = chain.args
+                                val newArgs = Array<Any?>(args.size) { idx ->
+                                    if (idx == 0) filtered else args[idx]
+                                }
+                                return@intercept chain.proceed(newArgs)
                             }
                         }
-                        if (hasExempt) {
-                            val filtered = rawUids.filterNot(isUidExempt).toIntArray()
-                            if (filtered.isEmpty()) {
-                                return@intercept Collections.emptyList<Any>()
-                            }
-                            val args = chain.args
-                            val newArgs = Array<Any?>(args.size) { idx ->
-                                if (idx == 0) filtered else args[idx]
-                            }
-                            return@intercept chain.proceed(newArgs)
-                        }
+                        chain.proceed()
                     }
-                    chain.proceed()
+                    true
+                }.getOrElse { t ->
+                    xposed.log(Log.WARN, StageConstants.HOOK_TAG, "GreezeManagerService.freezeUids hook failed: ${t.message}")
+                    false
                 }
-                true
-            }.getOrElse { t ->
-                xposed.log(Log.WARN, StageConstants.HOOK_TAG, "GreezeManagerService.freezeUids hook failed: ${t.message}")
-                false
+                if (ok) hooked++
             }
-            if (ok) hooked++
         }
 
         greezeClass.declaredMethods.firstOrNull {
             it.name == "freezeProcess" && it.parameterTypes.isNotEmpty()
         }?.let { m ->
-            val ok = runCatching {
-                m.isAccessible = true
-                xposed.deoptimize(m)
-                xposed.hook(m).intercept { chain ->
-                    val proc = chain.args.firstOrNull()
-                    if (proc != null) {
-                        val uid = runCatching { proc.javaClass.getField("uid").getInt(proc) }.getOrDefault(-1)
-                        if (isUidExempt(uid)) {
-                            return@intercept false
+            val exemptRet = resolveExemptReturn(xposed, m)
+            if (exemptRet != null) {
+                val ok = runCatching {
+                    m.isAccessible = true
+                    xposed.deoptimize(m)
+                    xposed.hook(m)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept { chain ->
+                        val proc = chain.args.firstOrNull()
+                        if (proc != null) {
+                            val uid = runCatching { proc.javaClass.getField("uid").getInt(proc) }.getOrDefault(-1)
+                            if (isUidExempt(uid)) {
+                                return@intercept exemptRet.value
+                            }
                         }
+                        chain.proceed()
                     }
-                    chain.proceed()
+                    true
+                }.getOrElse { t ->
+                    xposed.log(Log.WARN, StageConstants.HOOK_TAG, "GreezeManagerService.freezeProcess hook failed: ${t.message}")
+                    false
                 }
-                true
-            }.getOrElse { t ->
-                xposed.log(Log.WARN, StageConstants.HOOK_TAG, "GreezeManagerService.freezeProcess hook failed: ${t.message}")
-                false
+                if (ok) hooked++
             }
-            if (ok) hooked++
         }
 
         if (hooked > 0) {
@@ -150,13 +174,13 @@ internal object HyperOsKeepAliveHooks {
         pfClass.declaredMethods.filter {
             it.name == "frozenProcess" && it.parameterTypes.isNotEmpty() && it.parameterTypes[0] == Int::class.javaPrimitiveType
         }.forEach { m ->
-            if (hookUidGuardVoidOrBool(xposed, m, isUidExempt, false)) hooked++
+            if (hookUidGuard(xposed, m, isUidExempt)) hooked++
         }
 
         pfClass.declaredMethods.filter {
             it.name == "addFrozenPid" && it.parameterTypes.isNotEmpty() && it.parameterTypes[0] == Int::class.javaPrimitiveType
         }.forEach { m ->
-            if (hookUidGuardVoidOrBool(xposed, m, isUidExempt, null)) hooked++
+            if (hookUidGuard(xposed, m, isUidExempt)) hooked++
         }
 
         if (hooked > 0) {
@@ -180,7 +204,7 @@ internal object HyperOsKeepAliveHooks {
                 it.parameterTypes.isNotEmpty() &&
                 it.parameterTypes[0] == Int::class.javaPrimitiveType
         }.forEach { m ->
-            if (hookUidGuardVoidOrBool(xposed, m, isUidExempt, null)) hooked++
+            if (hookUidGuard(xposed, m, isUidExempt)) hooked++
         }
 
         if (hooked > 0) {
@@ -202,22 +226,27 @@ internal object HyperOsKeepAliveHooks {
         pkClass.declaredMethods.firstOrNull {
             it.name == "killBackgroundApplication" && it.parameterTypes.size == 2
         }?.let { m ->
-            val ok = runCatching {
-                m.isAccessible = true
-                xposed.deoptimize(m)
-                xposed.hook(m).intercept { chain ->
-                    val proc = chain.args.firstOrNull()
-                    if (proc != null && isProcessExempt(proc)) {
-                        return@intercept null
+            val exemptRet = resolveExemptReturn(xposed, m)
+            if (exemptRet != null) {
+                val ok = runCatching {
+                    m.isAccessible = true
+                    xposed.deoptimize(m)
+                    xposed.hook(m)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept { chain ->
+                        val proc = chain.args.firstOrNull()
+                        if (proc != null && isProcessExempt(proc)) {
+                            return@intercept exemptRet.value
+                        }
+                        chain.proceed()
                     }
-                    chain.proceed()
+                    true
+                }.getOrElse { t ->
+                    xposed.log(Log.WARN, StageConstants.HOOK_TAG, "ProcessKiller.killBackgroundApplication hook failed: ${t.message}")
+                    false
                 }
-                true
-            }.getOrElse { t ->
-                xposed.log(Log.WARN, StageConstants.HOOK_TAG, "ProcessKiller.killBackgroundApplication hook failed: ${t.message}")
-                false
+                if (ok) hooked++
             }
-            if (ok) hooked++
         }
 
         if (hooked > 0) {
