@@ -1,17 +1,23 @@
 package com.phantomstage
 
+import android.content.Context
+import android.database.ContentObserver
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
@@ -20,6 +26,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -33,40 +40,42 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import com.phantomstage.daemon.DaemonClient
-import com.phantomstage.model.DaemonStatus
-import com.phantomstage.model.StageBeacon
-import com.phantomstage.model.StageConfig
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.phantomstage.model.StageConstants
-import com.phantomstage.ui.AppEntry
-import com.phantomstage.ui.AppMetadataCache
 import com.phantomstage.ui.AppsTab
 import com.phantomstage.ui.ConsoleTab
+import com.phantomstage.ui.DiagnosticLogsDialog
+import com.phantomstage.ui.MainViewModel
+import com.phantomstage.ui.ModuleDiagnosticsOverlay
+import com.phantomstage.ui.ModuleStatusButton
 import com.phantomstage.ui.RulesTab
 import com.phantomstage.ui.theme.PhantomStageTheme
-import com.phantomstage.util.SuHelper
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
+import com.phantomstage.ui.theme.StageDimensions
+import com.phantomstage.ui.theme.ThemeSettings
+import com.phantomstage.util.AppLocaleHelper
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.filterNotNull
 
 private enum class MainTab(
     val labelRes: Int,
@@ -77,85 +86,124 @@ private enum class MainTab(
     RULES(R.string.tab_rules, Icons.Rounded.Tune)
 }
 
+private enum class DestinationLayout {
+    StandardRail,
+    CompactRail,
+    BottomBar
+}
+
 class MainActivity : ComponentActivity() {
+
+    override fun attachBaseContext(newBase: Context) {
+        val tag = ThemeSettings.readLanguageTag(newBase)
+        val overrideConfig = AppLocaleHelper.legacyOverrideConfiguration(newBase, tag)
+        super.attachBaseContext(
+            if (overrideConfig != null) newBase.createConfigurationContext(overrideConfig) else newBase
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
+        ThemeSettings.load(this)
+        AppLocaleHelper.syncDefaultLocale(ThemeSettings.languageTag)
         super.onCreate(savedInstanceState)
         setContent {
             PhantomStageTheme {
-                PhantomStageScreen(activity = this)
+                PhantomStageScreen()
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun PhantomStageScreen(activity: ComponentActivity) {
-    val scope = rememberCoroutineScope()
+private fun PhantomStageScreen(vm: MainViewModel = viewModel()) {
+    val context = LocalContext.current
+    val resources = LocalResources.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
-
     var activeTab by rememberSaveable { mutableStateOf(MainTab.CONSOLE) }
-    var lsposedActive by remember { mutableStateOf(SuHelper.isModuleActiveInLSPosed()) }
-    var rootAvailable by remember { mutableStateOf<Boolean?>(null) }
-    var beacon by remember { mutableStateOf<StageBeacon?>(null) }
-    var daemonStatus by remember { mutableStateOf(DaemonStatus()) }
-    var config by remember { mutableStateOf(DaemonClient.readConfig(activity)) }
-    var installedApps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
-    var homePackages by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var isLoadingApps by remember { mutableStateOf(true) }
-    var isStartingDaemon by remember { mutableStateOf(false) }
-    var blackoutCountdownSec by remember { mutableIntStateOf(0) }
+    var showDiagnostics by rememberSaveable { mutableStateOf(false) }
+    var showDiagnosticLogs by rememberSaveable { mutableStateOf(false) }
 
-    fun showToastMessage(resId: Int) {
-        val msg = activity.getString(resId)
-        scope.launch {
+    val state by vm.uiState.collectAsStateWithLifecycle()
+    val latestStagedCount by rememberUpdatedState(state.daemonStatus.stagedTasks.size)
+    val latestBlackout by rememberUpdatedState(state.beacon?.blackoutActive == true)
+
+    val pagerState = rememberPagerState(initialPage = activeTab.ordinal) { MainTab.entries.size }
+    var programmaticTarget by remember { mutableStateOf<Int?>(null) }
+    val latestActiveTab by rememberUpdatedState(activeTab)
+    val tabScrollSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+
+    LaunchedEffect(activeTab) {
+        val target = activeTab.ordinal
+        if (pagerState.currentPage != target) {
+            programmaticTarget = target
+            try {
+                pagerState.animateScrollToPage(page = target, animationSpec = tabScrollSpec)
+            } finally {
+                if (programmaticTarget == target) {
+                    programmaticTarget = null
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow {
+            if (programmaticTarget != null) null else pagerState.currentPage
+        }
+            .filterNotNull()
+            .collect { page ->
+                val tab = MainTab.entries.getOrNull(page) ?: return@collect
+                if (tab != latestActiveTab) {
+                    activeTab = tab
+                }
+            }
+    }
+
+    LaunchedEffect(vm) {
+        vm.toastEvents.collect { resId ->
+            val msg = resources.getString(resId)
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(msg)
         }
     }
 
-    suspend fun refreshAll() {
-        withContext(Dispatchers.IO) {
-            lsposedActive = SuHelper.isModuleActiveInLSPosed()
-            if (rootAvailable == null) {
-                rootAvailable = SuHelper.isRootAvailable()
+    DisposableEffect(context, vm) {
+        val resolver = context.contentResolver
+        val uri = Settings.Global.getUriFor(StageConstants.SETTING_BEACON)
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                vm.triggerRefresh()
             }
-            beacon = DaemonClient.readBeacon(activity)
-            daemonStatus = DaemonClient.queryStatus()
         }
-    }
-
-    LaunchedEffect(Unit) {
-        homePackages = AppMetadataCache.loadHomePackages(activity.packageManager)
-        installedApps = AppMetadataCache.loadInstalledApps(activity.packageManager, activity.packageName)
-        isLoadingApps = false
+        runCatching { resolver.registerContentObserver(uri, false, observer) }
+        onDispose {
+            runCatching { resolver.unregisterContentObserver(observer) }
+        }
     }
 
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                refreshAll()
-                delay(1500L)
+                vm.refreshAll()
+                val intervalMs = if (latestStagedCount > 0 || latestBlackout) 1500L else 3500L
+                delay(intervalMs)
             }
         }
     }
 
-    fun updateConfig(newCfg: StageConfig, feedbackRes: Int = R.string.msg_config_saved) {
-        config = newCfg
-        scope.launch(Dispatchers.IO) {
-            val ok = DaemonClient.saveConfig(activity, newCfg)
-            showToastMessage(if (ok) feedbackRes else R.string.msg_config_failed)
-            refreshAll()
-        }
-    }
-
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val isWide = maxWidth >= 720.dp
-        val stagedCount = daemonStatus.stagedTasks.size
-        val stagedPackages = remember(daemonStatus.stagedTasks) {
-            daemonStatus.stagedTasks.mapTo(mutableSetOf()) { it.packageName }
+        val navigation = when {
+            maxWidth >= StageDimensions.standardRailMinWidth && maxHeight >= 480.dp -> DestinationLayout.StandardRail
+            maxWidth >= StageDimensions.compactRailMinWidth && maxWidth > maxHeight -> DestinationLayout.CompactRail
+            else -> DestinationLayout.BottomBar
+        }
+        val isWide = navigation != DestinationLayout.BottomBar
+        val stagedCount = state.daemonStatus.stagedTasks.size
+        val stagedPackages = remember(state.daemonStatus.stagedTasks) {
+            state.daemonStatus.stagedTasks.mapTo(mutableSetOf()) { it.packageName }
         }
 
         Scaffold(
@@ -183,11 +231,17 @@ private fun PhantomStageScreen(activity: ComponentActivity) {
                                 )
                             }
                         }
+                    },
+                    actions = {
+                        ModuleStatusButton(
+                            state = state,
+                            onClick = { showDiagnostics = true }
+                        )
                     }
                 )
             },
             bottomBar = {
-                if (!isWide) {
+                if (navigation == DestinationLayout.BottomBar) {
                     NavigationBar {
                         MainTab.entries.forEach { tab ->
                             val selected = activeTab == tab
@@ -207,7 +261,7 @@ private fun PhantomStageScreen(activity: ComponentActivity) {
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (isWide) {
+                if (navigation != DestinationLayout.BottomBar) {
                     NavigationRail {
                         MainTab.entries.forEach { tab ->
                             val selected = activeTab == tab
@@ -215,162 +269,92 @@ private fun PhantomStageScreen(activity: ComponentActivity) {
                                 selected = selected,
                                 onClick = { activeTab = tab },
                                 icon = { TabIcon(tab = tab, stagedCount = stagedCount) },
-                                label = { Text(stringResource(tab.labelRes)) }
+                                label = if (navigation == DestinationLayout.StandardRail) {
+                                    { Text(stringResource(tab.labelRes)) }
+                                } else {
+                                    null
+                                }
                             )
                         }
                     }
                     Spacer(Modifier.width(4.dp))
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    when (activeTab) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    beyondViewportPageCount = 1
+                ) { page ->
+                    when (MainTab.entries[page]) {
                         MainTab.CONSOLE -> ConsoleTab(
                             isWide = isWide,
-                            selfPackage = activity.packageName,
-                            homePackages = homePackages,
-                            lsposedActive = lsposedActive,
-                            rootAvailable = rootAvailable,
-                            beacon = beacon,
-                            daemonStatus = daemonStatus,
-                            config = config,
-                            isStartingDaemon = isStartingDaemon,
-                            blackoutCountdownSec = blackoutCountdownSec,
-                            onStartDaemon = {
-                                if (!isStartingDaemon) {
-                                    isStartingDaemon = true
-                                    scope.launch {
-                                        val started = withContext(Dispatchers.IO) {
-                                            DaemonClient.ensureDaemonRunning(activity)
-                                        }
-                                        isStartingDaemon = false
-                                        showToastMessage(
-                                            if (started) R.string.msg_daemon_started else R.string.msg_daemon_failed
-                                        )
-                                        refreshAll()
-                                    }
-                                }
-                            },
-                            onEnsureVd = {
-                                scope.launch(Dispatchers.IO) {
-                                    DaemonClient.ensureDaemonRunning(activity)
-                                    DaemonClient.sendCommand("ENSURE_VD")
-                                    showToastMessage(R.string.msg_vd_created)
-                                    refreshAll()
-                                }
-                            },
-                            onReleaseVd = {
-                                scope.launch(Dispatchers.IO) {
-                                    DaemonClient.sendCommand("RELEASE_VD")
-                                    showToastMessage(R.string.msg_vd_released)
-                                    refreshAll()
-                                }
-                            },
-                            onTestBlackout5s = {
-                                if (blackoutCountdownSec == 0) {
-                                    scope.launch {
-                                        DaemonClient.sendBlackoutBroadcast(
-                                            activity.applicationContext,
-                                            StageConstants.ACTION_BLACKOUT_ON,
-                                            "test_5s"
-                                        )
-                                        showToastMessage(R.string.msg_blackout_5s_start)
-                                        try {
-                                            for (sec in 5 downTo 1) {
-                                                blackoutCountdownSec = sec
-                                                delay(1000L)
-                                            }
-                                        } finally {
-                                            withContext(NonCancellable) {
-                                                DaemonClient.sendBlackoutBroadcast(
-                                                    activity.applicationContext,
-                                                    StageConstants.ACTION_BLACKOUT_OFF,
-                                                    "test_5s_done"
-                                                )
-                                                blackoutCountdownSec = 0
-                                            }
-                                        }
-                                        showToastMessage(R.string.msg_blackout_5s_done)
-                                        refreshAll()
-                                    }
-                                }
-                            },
-                            onToggleBlackout = {
-                                scope.launch {
-                                    DaemonClient.sendBlackoutBroadcast(
-                                        activity.applicationContext,
-                                        StageConstants.ACTION_BLACKOUT_TOGGLE,
-                                        "ui_toggle"
-                                    )
-                                    showToastMessage(R.string.msg_blackout_toggled)
-                                    delay(250L)
-                                    refreshAll()
-                                }
-                            },
-                            onExitBlackout = {
-                                scope.launch {
-                                    DaemonClient.sendBlackoutBroadcast(
-                                        activity.applicationContext,
-                                        StageConstants.ACTION_BLACKOUT_OFF,
-                                        "ui_exit"
-                                    )
-                                    delay(200L)
-                                    refreshAll()
-                                }
-                            },
-                            onStageTask = { taskId ->
-                                scope.launch(Dispatchers.IO) {
-                                    DaemonClient.ensureDaemonRunning(activity)
-                                    DaemonClient.sendCommand("STAGE_TASK $taskId")
-                                    showToastMessage(R.string.msg_task_staged)
-                                    refreshAll()
-                                }
-                            },
-                            onUnstageTask = { taskId ->
-                                scope.launch(Dispatchers.IO) {
-                                    DaemonClient.sendCommand("UNSTAGE $taskId")
-                                    showToastMessage(R.string.msg_task_unstaged)
-                                    refreshAll()
-                                }
-                            },
-                            onUnstageAll = {
-                                scope.launch(Dispatchers.IO) {
-                                    DaemonClient.sendCommand("UNSTAGE_ALL")
-                                    showToastMessage(R.string.msg_all_unstaged)
-                                    refreshAll()
-                                }
-                            }
+                            selfPackage = context.packageName,
+                            homePackages = state.homePackages,
+                            lsposedActive = state.lsposedActive,
+                            rootAvailable = state.rootAvailable,
+                            beacon = state.beacon,
+                            daemonStatus = state.daemonStatus,
+                            config = state.config,
+                            isStartingDaemon = state.isStartingDaemon,
+                            blackoutCountdownSec = state.blackoutCountdownSec,
+                            onStartDaemon = vm::startDaemon,
+                            onEnsureVd = vm::ensureVd,
+                            onReleaseVd = vm::releaseVd,
+                            onTestBlackout5s = vm::testBlackout5s,
+                            onToggleBlackout = vm::toggleBlackout,
+                            onExitBlackout = vm::exitBlackout,
+                            onStageTask = vm::stageTask,
+                            onUnstageTask = vm::unstageTask,
+                            onUnstageAll = vm::unstageAll,
+                            onOpenDiagnostics = { showDiagnostics = true }
                         )
 
                         MainTab.APPS -> AppsTab(
                             isWide = isWide,
-                            installedApps = installedApps,
-                            isLoadingApps = isLoadingApps,
-                            whitelist = config.whitelistPackages,
+                            installedApps = state.installedApps,
+                            isLoadingApps = state.isLoadingApps,
+                            whitelist = state.config.whitelistPackages,
                             stagedPackages = stagedPackages,
-                            onTogglePackage = { pkg, enable ->
-                                val next = config.whitelistPackages.toMutableSet()
-                                if (enable) next.add(pkg) else next.remove(pkg)
-                                updateConfig(config.copy(whitelistPackages = next))
-                            },
-                            onClearWhitelist = {
-                                updateConfig(config.copy(whitelistPackages = emptySet()))
-                            }
+                            onTogglePackage = vm::togglePackage,
+                            onClearWhitelist = vm::clearWhitelist
                         )
 
                         MainTab.RULES -> RulesTab(
                             isWide = isWide,
-                            config = config,
-                            onChange = { updateConfig(it) },
-                            onResetDefaults = {
-                                updateConfig(
-                                    StageConfig(whitelistPackages = config.whitelistPackages),
-                                    feedbackRes = R.string.msg_rules_reset
-                                )
-                            }
+                            config = state.config,
+                            onChange = { vm.updateConfig(it) },
+                            onResetDefaults = vm::resetRules
                         )
                     }
                 }
             }
+        }
+
+        if (showDiagnostics) {
+            ModuleDiagnosticsOverlay(
+                state = state,
+                wide = isWide,
+                onRefresh = vm::triggerRefresh,
+                onStartDaemon = vm::startDaemon,
+                onEnsureVd = vm::ensureVd,
+                onReleaseVd = vm::releaseVd,
+                onOpenLogs = {
+                    showDiagnostics = false
+                    vm.loadDiagnosticLogs()
+                    showDiagnosticLogs = true
+                },
+                onDismiss = { showDiagnostics = false }
+            )
+        }
+
+        if (showDiagnosticLogs) {
+            DiagnosticLogsDialog(
+                logs = state.diagnosticLogs,
+                isLoading = state.isLoadingDiagnostics,
+                onDismiss = { showDiagnosticLogs = false }
+            )
         }
     }
 }

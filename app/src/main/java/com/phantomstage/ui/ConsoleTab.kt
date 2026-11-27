@@ -84,7 +84,8 @@ fun ConsoleTab(
     onExitBlackout: () -> Unit,
     onStageTask: (Int) -> Unit,
     onUnstageTask: (Int) -> Unit,
-    onUnstageAll: () -> Unit
+    onUnstageAll: () -> Unit,
+    onOpenDiagnostics: () -> Unit
 ) {
     var previewTask by remember { mutableStateOf<StagedTaskInfo?>(null) }
     val activePreviewTask = previewTask?.let { target ->
@@ -123,15 +124,11 @@ fun ConsoleTab(
                     )
                 }
                 item {
-                    QuickControlsAndDiagnosticsCard(
-                        beacon = beacon,
-                        daemonStatus = daemonStatus,
+                    QuickControlsCard(
                         blackoutCountdownSec = blackoutCountdownSec,
                         onTestBlackout5s = onTestBlackout5s,
                         onToggleBlackout = onToggleBlackout,
-                        onStartDaemon = onStartDaemon,
-                        onEnsureVd = onEnsureVd,
-                        onReleaseVd = onReleaseVd
+                        onOpenDiagnostics = onOpenDiagnostics
                     )
                 }
             }
@@ -197,15 +194,11 @@ fun ConsoleTab(
                 )
             }
             item {
-                QuickControlsAndDiagnosticsCard(
-                    beacon = beacon,
-                    daemonStatus = daemonStatus,
+                QuickControlsCard(
                     blackoutCountdownSec = blackoutCountdownSec,
                     onTestBlackout5s = onTestBlackout5s,
                     onToggleBlackout = onToggleBlackout,
-                    onStartDaemon = onStartDaemon,
-                    onEnsureVd = onEnsureVd,
-                    onReleaseVd = onReleaseVd
+                    onOpenDiagnostics = onOpenDiagnostics
                 )
             }
             item { Spacer(Modifier.height(12.dp)) }
@@ -226,7 +219,7 @@ private fun HeroStatusCard(
     onExitBlackout: () -> Unit
 ) {
     val statusPalette = LocalStatusPalette.current
-    val buildMismatch = beacon != null && beacon.buildId.isNotEmpty() && beacon.buildId != BuildConfig.HOOK_BUILD_ID
+    val buildMismatch = beacon != null && beacon.isBuildMismatched(BuildConfig.HOOK_BUILD_ID, BuildConfig.HOOK_CONTENT_HASH)
 
     val (headline, containerColor, contentColor, icon) = when {
         beacon?.blackoutActive == true -> Quad(
@@ -322,8 +315,10 @@ private fun HeroStatusCard(
                     color = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer
                 ) {
+                    val loadedLabel = "${beacon.buildId}${if (beacon.hookHash.isNotEmpty()) " (${beacon.hookHash})" else ""}"
+                    val currentLabel = "${BuildConfig.HOOK_BUILD_ID} (${BuildConfig.HOOK_CONTENT_HASH})"
                     Text(
-                        text = stringResource(R.string.status_build_mismatch, beacon.buildId, BuildConfig.HOOK_BUILD_ID),
+                        text = stringResource(R.string.status_build_mismatch, loadedLabel, currentLabel),
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(10.dp)
                     )
@@ -694,18 +689,12 @@ private fun Display0TasksCard(
 }
 
 @Composable
-private fun QuickControlsAndDiagnosticsCard(
-    beacon: StageBeacon?,
-    daemonStatus: DaemonStatus,
+private fun QuickControlsCard(
     blackoutCountdownSec: Int,
     onTestBlackout5s: () -> Unit,
     onToggleBlackout: () -> Unit,
-    onStartDaemon: () -> Unit,
-    onEnsureVd: () -> Unit,
-    onReleaseVd: () -> Unit
+    onOpenDiagnostics: () -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
-
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
@@ -750,64 +739,15 @@ private fun QuickControlsAndDiagnosticsCard(
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { expanded = !expanded }
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            OutlinedButton(
+                onClick = onOpenDiagnostics,
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = stringResource(R.string.section_diagnostics),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = stringResource(R.string.action_open_diagnostics),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Icon(
-                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            AnimatedVisibility(visible = expanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (beacon == null) {
-                        Text(
-                            text = stringResource(R.string.diag_sys_waiting),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    } else {
-                        Text(
-                            text = "SysServer pid=${beacon.systemPid} | build=${beacon.buildId} | stage=${beacon.stage}\n" +
-                                "powerKey=${beacon.powerKeyHooked} sleep=${beacon.goToSleepHooked} freezer=${beacon.freezerHooked} dispCtrl=${beacon.displayControlReady}\n" +
-                                "oemHooks=${beacon.oemHooksCount} lockHooks=${beacon.lockScreenHooksCount} blackout=${beacon.blackoutActive} staged=${beacon.stagedCount}",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    val vdLabel = if (daemonStatus.vdIds.isEmpty()) "-" else daemonStatus.vdIds.joinToString(",")
-                    Text(
-                        text = "Daemon: ${if (daemonStatus.connected) "UP (pid=${daemonStatus.pid})" else "DOWN"} | VDs=${daemonStatus.vdCount} [$vdLabel]\n" +
-                            "Frames=${daemonStatus.frameCount} | WakeLock=${daemonStatus.wakeLockHeld} | Bat=${daemonStatus.batteryPercent}%",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onStartDaemon, modifier = Modifier.weight(1f)) {
-                            Text(stringResource(R.string.action_start_daemon), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        OutlinedButton(onClick = onEnsureVd, modifier = Modifier.weight(1f)) {
-                            Text(stringResource(R.string.action_create_vd), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        OutlinedButton(onClick = onReleaseVd, modifier = Modifier.weight(1f)) {
-                            Text(stringResource(R.string.action_release_vd), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
             }
         }
     }

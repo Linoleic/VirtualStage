@@ -1,0 +1,265 @@
+package com.phantomstage.ui
+
+import android.app.Application
+import androidx.annotation.StringRes
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.phantomstage.R
+import com.phantomstage.daemon.DaemonClient
+import com.phantomstage.model.DaemonStatus
+import com.phantomstage.model.StageBeacon
+import com.phantomstage.model.StageConfig
+import com.phantomstage.model.StageConstants
+import com.phantomstage.util.DiagnosticReportCollector
+import com.phantomstage.util.SuHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class MainUiState(
+    val lsposedActive: Boolean = false,
+    val rootAvailable: Boolean? = null,
+    val beacon: StageBeacon? = null,
+    val daemonStatus: DaemonStatus = DaemonStatus(),
+    val config: StageConfig = StageConfig(),
+    val installedApps: List<AppEntry> = emptyList(),
+    val homePackages: Set<String> = emptySet(),
+    val isLoadingApps: Boolean = true,
+    val isStartingDaemon: Boolean = false,
+    val blackoutCountdownSec: Int = 0,
+    val diagnosticLogs: String = "",
+    val isLoadingDiagnostics: Boolean = false
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val _uiState = MutableStateFlow(
+        MainUiState(
+            lsposedActive = SuHelper.isModuleActiveInLSPosed(),
+            config = DaemonClient.readConfig(application)
+        )
+    )
+    val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+
+    private val toastChannel = Channel<Int>(Channel.BUFFERED)
+    val toastEvents: Flow<Int> = toastChannel.receiveAsFlow()
+
+    init {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val (homes, apps) = withContext(Dispatchers.IO) {
+                val h = AppMetadataCache.loadHomePackages(app.packageManager)
+                val a = AppMetadataCache.loadInstalledApps(app.packageManager, app.packageName)
+                h to a
+            }
+            _uiState.update {
+                it.copy(
+                    homePackages = homes,
+                    installedApps = apps,
+                    isLoadingApps = false
+                )
+            }
+        }
+    }
+
+    fun triggerRefresh() {
+        viewModelScope.launch {
+            refreshAll()
+        }
+    }
+
+    fun loadDiagnosticLogs() {
+        if (_uiState.value.isLoadingDiagnostics) return
+        _uiState.update { it.copy(isLoadingDiagnostics = true) }
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val report = withContext(Dispatchers.IO) {
+                DiagnosticReportCollector.collect(app)
+            }
+            _uiState.update {
+                it.copy(
+                    diagnosticLogs = report,
+                    isLoadingDiagnostics = false
+                )
+            }
+        }
+    }
+
+    suspend fun refreshAll() {
+        val app = getApplication<Application>()
+        val needRootCheck = _uiState.value.rootAvailable == null
+        val (lsposed, root, beacon, status) = withContext(Dispatchers.IO) {
+            val ls = SuHelper.isModuleActiveInLSPosed()
+            val rt = if (needRootCheck) SuHelper.isRootAvailable() else null
+            val bc = DaemonClient.readBeacon(app)
+            val st = DaemonClient.queryStatus()
+            RefreshSnapshot(ls, rt, bc, st)
+        }
+        _uiState.update { prev ->
+            prev.copy(
+                lsposedActive = lsposed,
+                rootAvailable = prev.rootAvailable ?: root,
+                beacon = beacon,
+                daemonStatus = status
+            )
+        }
+    }
+
+    fun startDaemon() {
+        if (_uiState.value.isStartingDaemon) return
+        _uiState.update { it.copy(isStartingDaemon = true) }
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val started = withContext(Dispatchers.IO) {
+                DaemonClient.ensureDaemonRunning(app)
+            }
+            _uiState.update { it.copy(isStartingDaemon = false) }
+            emitToast(if (started) R.string.msg_daemon_started else R.string.msg_daemon_failed)
+            refreshAll()
+        }
+    }
+
+    fun ensureVd() {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                DaemonClient.ensureDaemonRunning(app)
+                DaemonClient.sendCommand("ENSURE_VD")
+            }
+            emitToast(R.string.msg_vd_created)
+            refreshAll()
+        }
+    }
+
+    fun releaseVd() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                DaemonClient.sendCommand("RELEASE_VD")
+            }
+            emitToast(R.string.msg_vd_released)
+            refreshAll()
+        }
+    }
+
+    fun testBlackout5s() {
+        if (_uiState.value.blackoutCountdownSec != 0) return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            DaemonClient.sendBlackoutBroadcast(app, StageConstants.ACTION_BLACKOUT_ON, "test_5s")
+            emitToast(R.string.msg_blackout_5s_start)
+            try {
+                for (sec in 5 downTo 1) {
+                    _uiState.update { it.copy(blackoutCountdownSec = sec) }
+                    delay(1000L)
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    DaemonClient.sendBlackoutBroadcast(app, StageConstants.ACTION_BLACKOUT_OFF, "test_5s_done")
+                    _uiState.update { it.copy(blackoutCountdownSec = 0) }
+                }
+            }
+            emitToast(R.string.msg_blackout_5s_done)
+            refreshAll()
+        }
+    }
+
+    fun toggleBlackout() {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            DaemonClient.sendBlackoutBroadcast(app, StageConstants.ACTION_BLACKOUT_TOGGLE, "ui_toggle")
+            emitToast(R.string.msg_blackout_toggled)
+            delay(250L)
+            refreshAll()
+        }
+    }
+
+    fun exitBlackout() {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            DaemonClient.sendBlackoutBroadcast(app, StageConstants.ACTION_BLACKOUT_OFF, "ui_exit")
+            delay(200L)
+            refreshAll()
+        }
+    }
+
+    fun stageTask(taskId: Int) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                DaemonClient.ensureDaemonRunning(app)
+                DaemonClient.sendCommand("STAGE_TASK $taskId")
+            }
+            emitToast(R.string.msg_task_staged)
+            refreshAll()
+        }
+    }
+
+    fun unstageTask(taskId: Int) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                DaemonClient.sendCommand("UNSTAGE $taskId")
+            }
+            emitToast(R.string.msg_task_unstaged)
+            refreshAll()
+        }
+    }
+
+    fun unstageAll() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                DaemonClient.sendCommand("UNSTAGE_ALL")
+            }
+            emitToast(R.string.msg_all_unstaged)
+            refreshAll()
+        }
+    }
+
+    fun togglePackage(pkg: String, enable: Boolean) {
+        val current = _uiState.value.config
+        val next = current.whitelistPackages.toMutableSet()
+        if (enable) next.add(pkg) else next.remove(pkg)
+        updateConfig(current.copy(whitelistPackages = next))
+    }
+
+    fun clearWhitelist() {
+        updateConfig(_uiState.value.config.copy(whitelistPackages = emptySet()))
+    }
+
+    fun updateConfig(newCfg: StageConfig, @StringRes feedbackRes: Int = R.string.msg_config_saved) {
+        _uiState.update { it.copy(config = newCfg) }
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                DaemonClient.saveConfig(app, newCfg)
+            }
+            emitToast(if (ok) feedbackRes else R.string.msg_config_failed)
+            refreshAll()
+        }
+    }
+
+    fun resetRules() {
+        updateConfig(
+            StageConfig(whitelistPackages = _uiState.value.config.whitelistPackages),
+            feedbackRes = R.string.msg_rules_reset
+        )
+    }
+
+    private fun emitToast(@StringRes resId: Int) {
+        toastChannel.trySend(resId)
+    }
+
+    private data class RefreshSnapshot(
+        val lsposedActive: Boolean,
+        val rootAvailable: Boolean?,
+        val beacon: StageBeacon?,
+        val status: DaemonStatus
+    )
+}

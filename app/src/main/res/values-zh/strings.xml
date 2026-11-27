@@ -134,4 +134,38 @@
     <string name="msg_blackout_5s_done">物理屏幕已恢复显示</string>
     <string name="msg_blackout_toggled">已切换物理屏幕显示状态</string>
     <string name="msg_rules_reset">已恢复默认规则设置</string>
+
+    <string name="module_status_title">系统与服务诊断</string>
+    <string name="module_status_ready">运行正常</string>
+    <string name="module_status_checking">正在检测状态…</string>
+    <string name="module_status_restart">需要重启设备以同步系统 Hook</string>
+    <string name="module_status_daemon_offline">后台服务尚未启动</string>
+    <string name="module_status_error">缺少 Root 权限或模块未激活</string>
+    <string name="module_status_accessibility">模块状态：%1$s</string>
+    <string name="action_open_diagnostics">系统诊断与日志</string>
+    <string name="action_view_logs">查看 / 导出日志</string>
+    <string name="action_refresh">刷新</string>
+
+    <string name="diag_logs_title">运行与诊断日志</string>
+    <string name="diag_logs_loading">正在收集诊断报告…</string>
+    <string name="diag_logs_empty">暂无可显示的诊断信息。</string>
+    <string name="diag_logs_copy">复制</string>
+    <string name="diag_logs_export">导出</string>
+    <string name="diag_logs_share">分享</string>
+    <string name="diag_logs_copied">诊断报告已复制</string>
+    <string name="diag_logs_exported">已导出：%1$s</string>
+    <string name="diag_logs_export_failed">导出失败：%1$s</string>
+    <string name="diag_logs_share_title">分享 PhantomStage 诊断日志</string>
+
+    <string name="rules_section_appearance">外观与语言</string>
+    <string name="appearance_theme_title">主题模式</string>
+    <string name="appearance_theme_system">跟随系统</string>
+    <string name="appearance_theme_light">浅色</string>
+    <string name="appearance_theme_dark">深色</string>
+    <string name="appearance_dynamic_title">动态取色</string>
+    <string name="appearance_dynamic_desc">跟随系统壁纸生成 Material You 配色</string>
+    <string name="appearance_language_title">应用语言</string>
+    <string name="appearance_lang_system">跟随系统</string>
+    <string name="appearance_lang_zh">简体中文</string>
+    <string name="appearance_lang_en">English</string>
 </resources>

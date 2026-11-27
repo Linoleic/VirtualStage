@@ -1,5 +1,7 @@
 package com.phantomstage.ui
 
+import android.app.Activity
+import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,11 +36,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.phantomstage.R
 import com.phantomstage.model.StageConfig
+import com.phantomstage.ui.theme.ThemeSettings
+import com.phantomstage.util.AppLocaleHelper
 import kotlin.math.roundToInt
 
 private data class VdPreset(
@@ -111,6 +116,7 @@ fun RulesTab(
             ) {
                 item { SafetyCard(config = config, onChange = onChange) }
                 item { VirtualDisplayCard(config = config, onChange = onChange) }
+                item { AppearanceCard() }
                 item {
                     OutlinedButton(
                         onClick = { showResetDialog = true },
@@ -133,6 +139,7 @@ fun RulesTab(
             item { BlackoutFallbackCard(config = config, onChange = onChange) }
             item { SafetyCard(config = config, onChange = onChange) }
             item { VirtualDisplayCard(config = config, onChange = onChange) }
+            item { AppearanceCard() }
             item {
                 OutlinedButton(
                     onClick = { showResetDialog = true },
@@ -399,5 +406,93 @@ private fun RuleToggleItem(
             onCheckedChange = onCheckedChange,
             enabled = enabled
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppearanceCard() {
+    val context = LocalContext.current
+    val themeMode = ThemeSettings.mode
+    val dynamicColor = ThemeSettings.dynamicColor
+    val languageTag = ThemeSettings.languageTag
+
+    val themeOptions = listOf(
+        "system" to R.string.appearance_theme_system,
+        "light" to R.string.appearance_theme_light,
+        "dark" to R.string.appearance_theme_dark
+    )
+    val languageOptions = listOf(
+        "" to R.string.appearance_lang_system,
+        "zh-CN" to R.string.appearance_lang_zh,
+        "en" to R.string.appearance_lang_en
+    )
+
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = stringResource(R.string.rules_section_appearance),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+
+            Text(
+                text = stringResource(R.string.appearance_theme_title),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                themeOptions.forEach { (value, labelRes) ->
+                    FilterChip(
+                        selected = themeMode == value,
+                        onClick = { ThemeSettings.setMode(context, value) },
+                        label = { Text(stringResource(labelRes)) }
+                    )
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                HorizontalDivider()
+                RuleToggleItem(
+                    title = stringResource(R.string.appearance_dynamic_title),
+                    description = stringResource(R.string.appearance_dynamic_desc),
+                    checked = dynamicColor,
+                    onCheckedChange = { ThemeSettings.setDynamicColor(context, it) }
+                )
+            }
+
+            HorizontalDivider()
+            Text(
+                text = stringResource(R.string.appearance_language_title),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                languageOptions.forEach { (tag, labelRes) ->
+                    FilterChip(
+                        selected = languageTag == tag,
+                        onClick = {
+                            if (languageTag != tag) {
+                                ThemeSettings.setLanguageTag(context, tag)
+                                AppLocaleHelper.applyLanguage(context, tag)
+                                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                    (context as? Activity)?.recreate()
+                                }
+                            }
+                        },
+                        label = { Text(stringResource(labelRes)) }
+                    )
+                }
+            }
+        }
     }
 }

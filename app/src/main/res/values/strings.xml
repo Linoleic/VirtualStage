@@ -134,4 +134,38 @@
     <string name="msg_blackout_5s_done">Display restored</string>
     <string name="msg_blackout_toggled">Toggled physical display blackout</string>
     <string name="msg_rules_reset">Rules restored to defaults</string>
+
+    <string name="module_status_title">System &amp; Service Diagnostics</string>
+    <string name="module_status_ready">Ready</string>
+    <string name="module_status_checking">Checking module status…</string>
+    <string name="module_status_restart">Reboot required to sync system hook</string>
+    <string name="module_status_daemon_offline">Background service offline</string>
+    <string name="module_status_error">Root or LSPosed unavailable</string>
+    <string name="module_status_accessibility">Status: %1$s</string>
+    <string name="action_open_diagnostics">System Diagnostics &amp; Logs</string>
+    <string name="action_view_logs">View / Export Logs</string>
+    <string name="action_refresh">Refresh</string>
+
+    <string name="diag_logs_title">Diagnostic Logs</string>
+    <string name="diag_logs_loading">Collecting diagnostic report…</string>
+    <string name="diag_logs_empty">No diagnostic data collected.</string>
+    <string name="diag_logs_copy">Copy</string>
+    <string name="diag_logs_export">Export</string>
+    <string name="diag_logs_share">Share</string>
+    <string name="diag_logs_copied">Diagnostic report copied</string>
+    <string name="diag_logs_exported">Exported to %1$s</string>
+    <string name="diag_logs_export_failed">Export failed: %1$s</string>
+    <string name="diag_logs_share_title">Share PhantomStage Diagnostics</string>
+
+    <string name="rules_section_appearance">Appearance &amp; Language</string>
+    <string name="appearance_theme_title">Theme Mode</string>
+    <string name="appearance_theme_system">System</string>
+    <string name="appearance_theme_light">Light</string>
+    <string name="appearance_theme_dark">Dark</string>
+    <string name="appearance_dynamic_title">Dynamic Color</string>
+    <string name="appearance_dynamic_desc">Follow system wallpaper Material You palette</string>
+    <string name="appearance_language_title">Language</string>
+    <string name="appearance_lang_system">System</string>
+    <string name="appearance_lang_zh">简体中文</string>
+    <string name="appearance_lang_en">English</string>
 </resources>
