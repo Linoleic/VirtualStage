@@ -15,5 +15,9 @@
 
 -keep class com.phantomstage.model.** { *; }
 -keep class com.phantomstage.util.SuHelper { *; }
+-keep class com.phantomstage.ui.MainViewModel {
+    public <init>(android.app.Application);
+}
+-keep class com.phantomstage.receiver.BootCompletedReceiver { *; }
 
 -dontwarn androidx.compose.**

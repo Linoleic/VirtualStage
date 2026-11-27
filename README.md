@@ -92,7 +92,7 @@ PhantomStage/
   ./gradlew :app:testDebugUnitTest :app:assembleDebug
   ```
 - **Windows 提示**：若在本机遇到 Gradle Daemon IPv6 锁通信异常，可附加 `-Djava.net.preferIPv4Stack=true` 执行构建。
-- **签名说明**：当前 `release` 构建配置暂复用 `debug` 签名，且仓库尚未附带正式开源许可证文件（`LICENSE`）。
+- **签名与开源协议**：`release` 构建优先读取根目录 `keystore.properties`（模板见 [keystore.properties.example](keystore.properties.example)），未配置时自动回退到 `debug` 签名；项目采用 [GPL-3.0](LICENSE) 开源协议。
 
 ---
 

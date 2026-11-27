@@ -1,4 +1,5 @@
 minApiVersion=101
 targetApiVersion=102
 staticScope=false
-autoHotReload=true
+autoHotReload=false
+updateJson=https://raw.githubusercontent.com/Linoleic/PhantomStage/master/xposed_update.json

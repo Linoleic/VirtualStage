@@ -1,8 +1,74 @@
+import java.io.StringReader
+import java.security.MessageDigest
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
-    alias(libs.plugins.kotlin.serialization)
 }
+
+val keystoreText = providers
+    .fileContents(rootProject.layout.projectDirectory.file("keystore.properties"))
+    .asText
+    .orNull
+val keystoreProperties = Properties()
+keystoreText?.let { keystoreProperties.load(StringReader(it)) }
+val releaseStoreFile = rootProject.file(
+    keystoreProperties.getProperty("storeFile") ?: "phantomstage-release.jks"
+)
+val hasReleaseKeystore = keystoreText != null && releaseStoreFile.exists()
+
+fun latestGitTag(fallback: String): String {
+    val described = try {
+        providers.exec {
+            commandLine("git", "describe", "--tags", "--abbrev=0")
+            isIgnoreExitValue = true
+        }.standardOutput.asText.getOrElse("").trim()
+    } catch (_: Throwable) {
+        ""
+    }
+    return described.ifEmpty { fallback }
+}
+
+fun versionNameFromTag(tag: String): String {
+    val prefix = tag.substringBefore('-', "")
+    return if (prefix.isNotEmpty() && prefix.all { it.isDigit() }) {
+        tag.substringAfter('-')
+    } else {
+        tag.removePrefix("v")
+    }
+}
+
+fun upstreamCommitCount(): Int {
+    val counts = listOf("origin/master", "origin/main", "HEAD").mapNotNull { ref ->
+        try {
+            providers.exec {
+                commandLine("git", "rev-list", "--count", ref)
+                isIgnoreExitValue = true
+            }.standardOutput.asText.getOrElse("").trim().toIntOrNull()?.takeIf { it > 0 }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+    return counts.maxOrNull() ?: 1
+}
+
+fun isWorkTreeDirty(): Boolean = try {
+    providers.exec {
+        commandLine("git", "status", "--porcelain")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.getOrElse("").trim().isNotEmpty()
+} catch (_: Throwable) {
+    false
+}
+
+val versionCodeOffset = 100
+val fallbackVersionName = "0.1.0-alpha"
+val releaseVersionName = versionNameFromTag(latestGitTag(fallbackVersionName))
+val appVersionName = (findProperty("phantomStageVersionName") as String?)?.takeIf { it.isNotBlank() }
+    ?: if (isWorkTreeDirty()) "$releaseVersionName-local" else releaseVersionName
+val appVersionCode = (findProperty("phantomStageVersionCode") as String?)?.toIntOrNull()
+    ?: (versionCodeOffset + upstreamCommitCount())
 
 fun getGitBuildId(): String {
     val sha = try {
@@ -24,17 +90,49 @@ fun getGitBuildId(): String {
     return sha.ifEmpty { "dev" } + if (dirty) "-dirty" else ""
 }
 
+fun computeHookContentHash(): String {
+    val hookDir = file("src/main/java/com/phantomstage/hook")
+    val relPaths = buildList {
+        if (hookDir.exists()) {
+            hookDir.walkTopDown()
+                .filter { it.isFile && (it.extension == "kt" || it.extension == "java") }
+                .forEach { add("src/main/java/com/phantomstage/hook/" + it.relativeTo(hookDir).invariantSeparatorsPath) }
+        }
+        add("src/main/java/com/phantomstage/model/StageModels.kt")
+    }.sorted()
+
+    val md = MessageDigest.getInstance("SHA-256")
+    for (rel in relPaths) {
+        val text = providers.fileContents(layout.projectDirectory.file(rel)).asText.orNull ?: continue
+        md.update(rel.toByteArray(Charsets.UTF_8))
+        md.update(text.toByteArray(Charsets.UTF_8))
+    }
+    return md.digest().joinToString("") { "%02x".format(it) }.take(12)
+}
+
 android {
     namespace = "com.phantomstage"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "io.github.linoleic.phantomstage"
         minSdk = 30
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0-alpha"
+        versionCode = appVersionCode
+        versionName = appVersionName
         buildConfigField("String", "HOOK_BUILD_ID", "\"${getGitBuildId()}\"")
+        buildConfigField("String", "HOOK_CONTENT_HASH", "\"${computeHookContentHash()}\"")
+    }
+
+    signingConfigs {
+        create("release") {
+            if (hasReleaseKeystore) {
+                storeFile = releaseStoreFile
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
@@ -44,7 +142,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            if (hasReleaseKeystore) {
+                signingConfig = signingConfigs.getByName("release")
+            } else {
+                signingConfig = signingConfigs.getByName("debug")
+                logger.warn("Warning: Release keystore not found or not configured! Falling back to debug signing config.")
+            }
         }
     }
 
