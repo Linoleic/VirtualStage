@@ -25,6 +25,7 @@ jobs:
       KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
       KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      LSPOSED_REPO_TOKEN: ${{ secrets.LSPOSED_REPO_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -143,6 +144,30 @@ jobs:
           APK=app/build/outputs/apk/release/app-release.apk
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort | tail -1)
           "$APKSIGNER" verify --print-certs "$APK" | grep -E 'certificate DN|SHA-256 digest' || true
+
+      - name: Verify Xposed mirror token
+        if: env.LSPOSED_REPO_TOKEN != ''
+        run: |
+          set -euo pipefail
+          REPO="Xposed-Modules-Repo/io.github.linoleic.virtualstage"
+          export GH_TOKEN="$LSPOSED_REPO_TOKEN"
+          SCOPES=$(gh api -i "repos/$REPO" | grep -i '^x-oauth-scopes:' | tr -d '\r' || true)
+          PERMS=$(gh api "repos/$REPO" --jq '{full_name: .full_name, push: .permissions.push, maintain: .permissions.maintain}')
+          PUSH_OK=$(gh api "repos/$REPO" --jq '.permissions.push')
+          echo "${SCOPES:-x-oauth-scopes: (fine-grained PAT)}"
+          echo "Target repo permissions: $PERMS"
+          if [ "$PUSH_OK" != "true" ]; then
+            echo "::error title=Invalid LSPOSED_REPO_TOKEN::Token does not have push access to $REPO"
+            exit 1
+          fi
+          if [ -n "$SCOPES" ]; then
+            case "$SCOPES" in
+              *repo*) ;;
+              *) echo "::error title=Invalid LSPOSED_REPO_TOKEN::Classic PAT lacks repo/public_repo scope ($SCOPES)"; exit 1 ;;
+            esac
+          fi
+          gh release list --repo "$REPO" --limit 1 >/dev/null
+          echo "::notice title=Xposed mirror token::Verified push access to $REPO (${SCOPES:-fine-grained PAT})"
 
       - name: Upload APK
         uses: actions/upload-artifact@v7
