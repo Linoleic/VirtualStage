@@ -3,21 +3,21 @@
 -keep class io.github.libxposed.api.** { *; }
 -dontwarn io.github.libxposed.api.**
 
--keep class com.phantomstage.hook.PhantomStageModule {
+-keep class com.virtualstage.hook.VirtualStageModule {
     public <init>(...);
     <methods>;
 }
 
--keep class com.phantomstage.daemon.StageDaemon {
+-keep class com.virtualstage.daemon.StageDaemon {
     public static void main(java.lang.String[]);
     <methods>;
 }
 
--keep class com.phantomstage.model.** { *; }
--keep class com.phantomstage.util.SuHelper { *; }
--keep class com.phantomstage.ui.MainViewModel {
+-keep class com.virtualstage.model.** { *; }
+-keep class com.virtualstage.util.SuHelper { *; }
+-keep class com.virtualstage.ui.MainViewModel {
     public <init>(android.app.Application);
 }
--keep class com.phantomstage.receiver.BootCompletedReceiver { *; }
+-keep class com.virtualstage.receiver.BootCompletedReceiver { *; }
 
 -dontwarn androidx.compose.**

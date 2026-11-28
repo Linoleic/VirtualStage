@@ -30,7 +30,7 @@ plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
 
-rootProject.name = "PhantomStage"
+rootProject.name = "VirtualStage"
 include(":app")
 include(":probe")
 project(":probe").projectDir = file("tools/probe")

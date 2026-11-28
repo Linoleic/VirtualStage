@@ -8,9 +8,9 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim.
 
 **中文**
 
-首个公开测试版本，作为 `PhantomStage` 的功能基线发布：
+首个公开测试版本，作为 `VirtualStage` 的功能基线发布：
 
-- **多路隔离虚拟屏引擎（`StageDaemon` / `VirtualDisplayPool`）**：以 Root `app_process` 常驻并通过校验对端 UID 的 `@phantomstage_daemon_v1` `LocalSocket` 通信；支持独立 `DisplayGroup` / 焦点与防窃取焦点、`ROTATES_WITH_CONTENT` 动态旋转、3 秒迁移宽限、空闲槽位自动回收（`REAP`），以及应用升级且无挂起任务时的守护进程自动热替换。
+- **多路隔离虚拟屏引擎（`StageDaemon` / `VirtualDisplayPool`）**：以 Root `app_process` 常驻并通过校验对端 UID 的 `@virtualstage_daemon_v1` `LocalSocket` 通信；支持独立 `DisplayGroup` / 焦点与防窃取焦点、`ROTATES_WITH_CONTENT` 动态旋转、3 秒迁移宽限、空闲槽位自动回收（`REAP`），以及应用升级且无挂起任务时的守护进程自动热替换。
 - **虚拟屏分辨率与 DPI 策略**：默认跟随主屏原生分辨率与 DPI（避免游戏挂起后渲染分辨率退化），同时提供 3 组常用预设与自定义宽高/DPI 弹窗（内置一键填充主屏 50% 尺寸）。
 - **真实锁屏持续挂机（`LockScreenKeepAliveHooks`）**：修复 Android 16 QPR `LogicalDisplayMapper.assignDisplayGroupIdLocked` 分组，拦截 `PowerGroup`、`DisplayContent` 与 `Keyguard` 休眠状态，自动豁免已挂起应用的 Doze 与后台网络限制；支持「白名单应用在前台时按电源键自动转入虚拟屏并锁屏」与 `autoStageOnLeave`。
 - **防切屏重建保护（`TaskRelaunchGuardHooks`）**：兼容 Android 16（`ActivityRecord.shouldRelaunchLocked`）与 Android 17（`AppCompatRecreateOnConfigChangePolicy.shouldRelaunchLocked`），抑制任务迁入或归还虚拟屏时的破坏性 Activity 重建，避免 Unity 等游戏跨屏切换崩溃或重启。
@@ -20,9 +20,9 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim.
 
 **English**
 
-Initial public beta baseline of `PhantomStage`:
+Initial public beta baseline of `VirtualStage`:
 
-- **Multi-slot isolated VirtualDisplay engine (`StageDaemon` / `VirtualDisplayPool`)**: Root `app_process` daemon communicating over UID-authenticated `@phantomstage_daemon_v1` `LocalSocket`; supports isolated `DisplayGroup` and focus flags, `ROTATES_WITH_CONTENT`, 3s migration grace period, automatic slot reaping (`REAP`), and idle stale-APK daemon hot-upgrade.
+- **Multi-slot isolated VirtualDisplay engine (`StageDaemon` / `VirtualDisplayPool`)**: Root `app_process` daemon communicating over UID-authenticated `@virtualstage_daemon_v1` `LocalSocket`; supports isolated `DisplayGroup` and focus flags, `ROTATES_WITH_CONTENT`, 3s migration grace period, automatic slot reaping (`REAP`), and idle stale-APK daemon hot-upgrade.
 - **VirtualDisplay resolution & DPI policy**: Defaults to matching main display native resolution and DPI (preventing mid-battle resolution degradation in games), with 3 presets and a custom W×H×DPI dialog (including a 50% main-screen shortcut).
 - **True lock-screen keep-alive (`LockScreenKeepAliveHooks`)**: Includes the Android 16 QPR `LogicalDisplayMapper.assignDisplayGroupIdLocked` group fix, `PowerGroup` / `DisplayContent` / `Keyguard` sleep guards, Doze & background network exemptions, power-key auto-stage & lock, and `autoStageOnLeave`.
 - **Activity relaunch guard (`TaskRelaunchGuardHooks`)**: Supports both Android 16 (`ActivityRecord.shouldRelaunchLocked`) and Android 17 (`AppCompatRecreateOnConfigChangePolicy.shouldRelaunchLocked`) to suppress destructive Activity recreation during VirtualDisplay staging and return.

@@ -1,0 +1,845 @@
+package com.virtualstage.ui
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.view.WindowManager
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.virtualstage.BuildConfig
+import com.virtualstage.R
+import com.virtualstage.model.StageConfig
+import com.virtualstage.ui.theme.ThemeSettings
+import com.virtualstage.util.AppLocaleHelper
+import kotlin.math.roundToInt
+
+private data class VdPreset(
+    val width: Int,
+    val height: Int,
+    val dpi: Int,
+    val labelRes: Int
+)
+
+private val VD_PRESETS = listOf(
+    VdPreset(720, 1280, 320, R.string.vd_preset_compact),
+    VdPreset(1080, 2400, 420, R.string.vd_preset_phone_hd),
+    VdPreset(1200, 1920, 320, R.string.vd_preset_tablet)
+)
+
+private val TIMEOUT_PRESETS = listOf(30, 60, 120, 240, 480)
+private const val GITHUB_REPO_URL = "https://github.com/Linoleic/VirtualStage"
+
+@Composable
+fun RulesTab(
+    isWide: Boolean,
+    config: StageConfig,
+    onChange: (StageConfig) -> Unit,
+    onResetDefaults: () -> Unit
+) {
+    var showResetDialog by remember { mutableStateOf(false) }
+
+    if (showResetDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetDialog = false },
+            title = { Text(stringResource(R.string.reset_confirm_title)) },
+            text = { Text(stringResource(R.string.reset_confirm_desc)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showResetDialog = false
+                        onResetDefaults()
+                    }
+                ) {
+                    Text(stringResource(R.string.dialog_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetDialog = false }) {
+                    Text(stringResource(R.string.dialog_cancel))
+                }
+            }
+        )
+    }
+
+    if (isWide) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item { PowerAndLockCard(config = config, onChange = onChange) }
+                item { BlackoutFallbackCard(config = config, onChange = onChange) }
+                item { AboutCard() }
+            }
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item { SafetyCard(config = config, onChange = onChange) }
+                item { VirtualDisplayCard(config = config, onChange = onChange) }
+                item { AppearanceCard() }
+                item {
+                    OutlinedButton(
+                        onClick = { showResetDialog = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.action_reset_defaults))
+                    }
+                }
+            }
+        }
+    } else {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item { PowerAndLockCard(config = config, onChange = onChange) }
+            item { BlackoutFallbackCard(config = config, onChange = onChange) }
+            item { SafetyCard(config = config, onChange = onChange) }
+            item { VirtualDisplayCard(config = config, onChange = onChange) }
+            item { AppearanceCard() }
+            item {
+                OutlinedButton(
+                    onClick = { showResetDialog = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(stringResource(R.string.action_reset_defaults))
+                }
+            }
+            item { AboutCard() }
+            item { Spacer(Modifier.height(12.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun PowerAndLockCard(
+    config: StageConfig,
+    onChange: (StageConfig) -> Unit
+) {
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = stringResource(R.string.rules_section_power_lock),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            RuleToggleItem(
+                title = stringResource(R.string.rule_lock_keep_alive_title),
+                description = stringResource(R.string.rule_lock_keep_alive_desc),
+                checked = config.lockScreenKeepAlive,
+                onCheckedChange = { onChange(config.copy(lockScreenKeepAlive = it)) }
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            RuleToggleItem(
+                title = stringResource(R.string.rule_power_stage_lock_title),
+                description = stringResource(R.string.rule_power_stage_lock_desc),
+                checked = config.powerKeyStageAndLock,
+                enabled = config.lockScreenKeepAlive,
+                onCheckedChange = { onChange(config.copy(powerKeyStageAndLock = it)) }
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            RuleToggleItem(
+                title = stringResource(R.string.rule_auto_leave_title),
+                description = stringResource(R.string.rule_auto_leave_desc),
+                checked = config.autoStageOnLeave,
+                onCheckedChange = { onChange(config.copy(autoStageOnLeave = it)) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun BlackoutFallbackCard(
+    config: StageConfig,
+    onChange: (StageConfig) -> Unit
+) {
+    val planAOverridesPowerKey = config.lockScreenKeepAlive && config.powerKeyStageAndLock
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = stringResource(R.string.rules_section_blackout),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            if (planAOverridesPowerKey) {
+                Text(
+                    text = stringResource(R.string.rules_blackout_overridden_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            RuleToggleItem(
+                title = stringResource(R.string.rule_blackout_staged_title),
+                description = stringResource(R.string.rule_blackout_staged_desc),
+                checked = config.powerKeyBlackoutOnStaged,
+                enabled = !planAOverridesPowerKey,
+                onCheckedChange = { onChange(config.copy(powerKeyBlackoutOnStaged = it)) }
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            RuleToggleItem(
+                title = stringResource(R.string.rule_blackout_front_title),
+                description = stringResource(R.string.rule_blackout_front_desc),
+                checked = config.powerKeyBlackoutOnWhitelistFront,
+                enabled = !planAOverridesPowerKey,
+                onCheckedChange = { onChange(config.copy(powerKeyBlackoutOnWhitelistFront = it)) }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SafetyCard(
+    config: StageConfig,
+    onChange: (StageConfig) -> Unit
+) {
+    var sliderBat by remember { mutableFloatStateOf(config.minBatteryPercent.coerceIn(0, 50).toFloat()) }
+    LaunchedEffect(config.minBatteryPercent) {
+        sliderBat = config.minBatteryPercent.coerceIn(0, 50).toFloat()
+    }
+
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = stringResource(R.string.rules_section_safety),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.rule_timeout_title),
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = stringResource(R.string.rule_timeout_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    TIMEOUT_PRESETS.forEach { minutes ->
+                        FilterChip(
+                            selected = config.blackoutTimeoutMinutes == minutes,
+                            onClick = { onChange(config.copy(blackoutTimeoutMinutes = minutes)) },
+                            label = { Text(stringResource(R.string.timeout_minutes, minutes)) }
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+            Column {
+                val previewBat = ((sliderBat / 5f).roundToInt() * 5).coerceIn(0, 50)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.rule_battery_title),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (previewBat == 0) {
+                            stringResource(R.string.rule_battery_off)
+                        } else {
+                            stringResource(R.string.rule_battery_on, previewBat)
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Slider(
+                    value = sliderBat,
+                    onValueChange = { sliderBat = it },
+                    onValueChangeFinished = {
+                        val snapped = ((sliderBat / 5f).roundToInt() * 5).coerceIn(0, 50)
+                        sliderBat = snapped.toFloat()
+                        if (snapped != config.minBatteryPercent) {
+                            onChange(config.copy(minBatteryPercent = snapped))
+                        }
+                    },
+                    valueRange = 0f..50f,
+                    steps = 9
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VirtualDisplayCard(
+    config: StageConfig,
+    onChange: (StageConfig) -> Unit
+) {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val (mainShort, mainLong, mainDpi) = remember(context, configuration) {
+        val wm = context.getSystemService(WindowManager::class.java)
+        val bounds = wm?.maximumWindowMetrics?.bounds
+        val rawW = bounds?.width() ?: context.resources.displayMetrics.widthPixels
+        val rawH = bounds?.height() ?: context.resources.displayMetrics.heightPixels
+        val dpi = configuration.densityDpi
+            .takeIf { it > 0 }
+            ?: context.resources.displayMetrics.densityDpi
+        Triple(minOf(rawW, rawH), maxOf(rawW, rawH), dpi)
+    }
+    var showCustomDialog by remember { mutableStateOf(false) }
+
+    val matchedPreset = VD_PRESETS.any { preset ->
+        config.virtualWidth == preset.width &&
+            config.virtualHeight == preset.height &&
+            config.virtualDpi == preset.dpi
+    }
+    val isCustomSelected = !config.matchMainDisplay && !matchedPreset
+
+    if (showCustomDialog) {
+        CustomVirtualDisplayDialog(
+            initialWidth = if (config.matchMainDisplay) mainShort else config.virtualWidth,
+            initialHeight = if (config.matchMainDisplay) mainLong else config.virtualHeight,
+            initialDpi = if (config.matchMainDisplay) mainDpi else config.virtualDpi,
+            mainShort = mainShort,
+            mainLong = mainLong,
+            mainDpi = mainDpi,
+            onDismiss = { showCustomDialog = false },
+            onConfirm = { width, height, dpi ->
+                showCustomDialog = false
+                onChange(
+                    config.copy(
+                        matchMainDisplay = false,
+                        virtualWidth = width,
+                        virtualHeight = height,
+                        virtualDpi = dpi
+                    )
+                )
+            }
+        )
+    }
+
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = stringResource(R.string.rules_section_vd),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = if (config.matchMainDisplay) {
+                    stringResource(R.string.rule_vd_desc_native, mainShort, mainLong, mainDpi)
+                } else {
+                    stringResource(R.string.rule_vd_desc_fixed, config.virtualWidth, config.virtualHeight, config.virtualDpi)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                FilterChip(
+                    selected = config.matchMainDisplay,
+                    onClick = { onChange(config.copy(matchMainDisplay = true)) },
+                    label = { Text(stringResource(R.string.vd_preset_native)) }
+                )
+                VD_PRESETS.forEach { preset ->
+                    val selected = !config.matchMainDisplay &&
+                        config.virtualWidth == preset.width &&
+                        config.virtualHeight == preset.height &&
+                        config.virtualDpi == preset.dpi
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            onChange(
+                                config.copy(
+                                    matchMainDisplay = false,
+                                    virtualWidth = preset.width,
+                                    virtualHeight = preset.height,
+                                    virtualDpi = preset.dpi
+                                )
+                            )
+                        },
+                        label = { Text(stringResource(preset.labelRes)) }
+                    )
+                }
+                FilterChip(
+                    selected = isCustomSelected,
+                    onClick = { showCustomDialog = true },
+                    label = {
+                        Text(
+                            if (isCustomSelected) {
+                                stringResource(R.string.vd_preset_custom_value, config.virtualWidth, config.virtualHeight, config.virtualDpi)
+                            } else {
+                                stringResource(R.string.vd_preset_custom)
+                            }
+                        )
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomVirtualDisplayDialog(
+    initialWidth: Int,
+    initialHeight: Int,
+    initialDpi: Int,
+    mainShort: Int,
+    mainLong: Int,
+    mainDpi: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int, Int, Int) -> Unit
+) {
+    var widthText by remember { mutableStateOf(initialWidth.toString()) }
+    var heightText by remember { mutableStateOf(initialHeight.toString()) }
+    var dpiText by remember { mutableStateOf(initialDpi.toString()) }
+    var hasError by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.vd_custom_dialog_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(R.string.vd_custom_dialog_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = widthText,
+                        onValueChange = {
+                            widthText = it.filter(Char::isDigit)
+                            hasError = false
+                        },
+                        label = { Text(stringResource(R.string.vd_custom_width_label)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = heightText,
+                        onValueChange = {
+                            heightText = it.filter(Char::isDigit)
+                            hasError = false
+                        },
+                        label = { Text(stringResource(R.string.vd_custom_height_label)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                OutlinedTextField(
+                    value = dpiText,
+                    onValueChange = {
+                        dpiText = it.filter(Char::isDigit)
+                        hasError = false
+                    },
+                    label = { Text(stringResource(R.string.vd_custom_dpi_label)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextButton(
+                    onClick = {
+                        val halfW = StageConfig.sanitizeDimension(mainShort / 2, StageConfig.MIN_VIRTUAL_WIDTH, StageConfig.MAX_VIRTUAL_WIDTH)
+                        val halfH = StageConfig.sanitizeDimension(mainLong / 2, StageConfig.MIN_VIRTUAL_HEIGHT, StageConfig.MAX_VIRTUAL_HEIGHT)
+                        val halfDpi = (mainDpi / 2).coerceIn(StageConfig.MIN_VIRTUAL_DPI, StageConfig.MAX_VIRTUAL_DPI)
+                        widthText = halfW.toString()
+                        heightText = halfH.toString()
+                        dpiText = halfDpi.toString()
+                        hasError = false
+                    }
+                ) {
+                    Text(stringResource(R.string.vd_custom_fill_half))
+                }
+                if (hasError) {
+                    Text(
+                        text = stringResource(
+                            R.string.vd_custom_invalid_range,
+                            StageConfig.MIN_VIRTUAL_WIDTH,
+                            StageConfig.MAX_VIRTUAL_WIDTH,
+                            StageConfig.MIN_VIRTUAL_DPI,
+                            StageConfig.MAX_VIRTUAL_DPI
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val w = widthText.toIntOrNull()
+                    val h = heightText.toIntOrNull()
+                    val dpi = dpiText.toIntOrNull()
+                    if (w == null || h == null || dpi == null ||
+                        w !in StageConfig.MIN_VIRTUAL_WIDTH..StageConfig.MAX_VIRTUAL_WIDTH ||
+                        h !in StageConfig.MIN_VIRTUAL_HEIGHT..StageConfig.MAX_VIRTUAL_HEIGHT ||
+                        dpi !in StageConfig.MIN_VIRTUAL_DPI..StageConfig.MAX_VIRTUAL_DPI
+                    ) {
+                        hasError = true
+                    } else {
+                        onConfirm(
+                            StageConfig.sanitizeDimension(w, StageConfig.MIN_VIRTUAL_WIDTH, StageConfig.MAX_VIRTUAL_WIDTH),
+                            StageConfig.sanitizeDimension(h, StageConfig.MIN_VIRTUAL_HEIGHT, StageConfig.MAX_VIRTUAL_HEIGHT),
+                            dpi
+                        )
+                    }
+                }
+            ) {
+                Text(stringResource(R.string.dialog_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.dialog_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+private fun RuleToggleItem(
+    title: String,
+    description: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.5f)
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppearanceCard() {
+    val context = LocalContext.current
+    val themeMode = ThemeSettings.mode
+    val dynamicColor = ThemeSettings.dynamicColor
+    val languageTag = ThemeSettings.languageTag
+
+    val themeOptions = listOf(
+        "system" to R.string.appearance_theme_system,
+        "light" to R.string.appearance_theme_light,
+        "dark" to R.string.appearance_theme_dark
+    )
+    val languageOptions = listOf(
+        "" to R.string.appearance_lang_system,
+        "zh-CN" to R.string.appearance_lang_zh,
+        "en" to R.string.appearance_lang_en
+    )
+
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = stringResource(R.string.rules_section_appearance),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+
+            Text(
+                text = stringResource(R.string.appearance_theme_title),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                themeOptions.forEach { (value, labelRes) ->
+                    FilterChip(
+                        selected = themeMode == value,
+                        onClick = { ThemeSettings.setMode(context, value) },
+                        label = { Text(stringResource(labelRes)) }
+                    )
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                HorizontalDivider()
+                RuleToggleItem(
+                    title = stringResource(R.string.appearance_dynamic_title),
+                    description = stringResource(R.string.appearance_dynamic_desc),
+                    checked = dynamicColor,
+                    onCheckedChange = { ThemeSettings.setDynamicColor(context, it) }
+                )
+            }
+
+            HorizontalDivider()
+            Text(
+                text = stringResource(R.string.appearance_language_title),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                languageOptions.forEach { (tag, labelRes) ->
+                    FilterChip(
+                        selected = languageTag == tag,
+                        onClick = {
+                            if (languageTag != tag) {
+                                ThemeSettings.setLanguageTag(context, tag)
+                                AppLocaleHelper.applyLanguage(context, tag)
+                                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                    (context as? Activity)?.recreate()
+                                }
+                            }
+                        },
+                        label = { Text(stringResource(labelRes)) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutCard() {
+    val context = LocalContext.current
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = stringResource(R.string.about_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Text(
+                text = stringResource(R.string.about_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                lineHeight = 18.sp
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.about_version_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.Monospace
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.about_license_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "GNU GPL-3.0",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+            Surface(
+                onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_REPO_URL)))
+                    }
+                },
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Code,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column {
+                            Text(
+                                text = stringResource(R.string.about_github_title),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = "github.com/Linoleic/VirtualStage",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = stringResource(R.string.about_open_link_cd),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}

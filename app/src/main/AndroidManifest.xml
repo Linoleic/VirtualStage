@@ -24,7 +24,7 @@
         android:localeConfig="@xml/locales_config"
         android:description="@string/module_description"
         android:supportsRtl="true"
-        android:theme="@style/Theme.PhantomStage">
+        android:theme="@style/Theme.VirtualStage">
 
         <meta-data
             android:name="xposedmodule"
@@ -76,7 +76,7 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                <action android:name="com.phantomstage.ACTION_PING_SYSTEM" />
+                <action android:name="com.virtualstage.ACTION_PING_SYSTEM" />
             </intent-filter>
         </receiver>
 

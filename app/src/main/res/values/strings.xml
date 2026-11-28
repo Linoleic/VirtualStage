@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PhantomStage</string>
+    <string name="app_name">VirtualStage</string>
     <string name="module_description">Run apps in an isolated virtual display while locked or with the physical screen powered off — no target app hooks needed.</string>
     <string name="tile_blackout_label">Screen Blackout</string>
     <string name="tile_stage_label">Quick Stage</string>
@@ -68,7 +68,7 @@
     <string name="action_stage_task">Stage</string>
 
     <string name="section_diagnostics">Diagnostics &amp; Advanced Controls</string>
-    <string name="diag_sys_waiting">Waiting for System Framework status. Enable PhantomStage in LSPosed, select System Framework, and reboot.</string>
+    <string name="diag_sys_waiting">Waiting for System Framework status. Enable VirtualStage in LSPosed, select System Framework, and reboot.</string>
 
     <string name="apps_title_count">App Whitelist (%1$d selected)</string>
     <string name="apps_search_hint">Search by app name or package</string>
@@ -163,7 +163,7 @@
     <string name="diag_logs_copied">Diagnostic report copied</string>
     <string name="diag_logs_exported">Exported to %1$s</string>
     <string name="diag_logs_export_failed">Export failed: %1$s</string>
-    <string name="diag_logs_share_title">Share PhantomStage Diagnostics</string>
+    <string name="diag_logs_share_title">Share VirtualStage Diagnostics</string>
 
     <string name="rules_section_appearance">Appearance &amp; Language</string>
     <string name="appearance_theme_title">Theme Mode</string>
@@ -177,7 +177,7 @@
     <string name="appearance_lang_zh">简体中文</string>
     <string name="appearance_lang_en">English</string>
 
-    <string name="about_title">About PhantomStage</string>
+    <string name="about_title">About VirtualStage</string>
     <string name="about_desc">Root + LSPosed virtual display keep-alive tool with lock-screen rendering, 60fps live preview, and remote touch — no target app hooks needed.</string>
     <string name="about_version_label">Version</string>
     <string name="about_license_label">License</string>

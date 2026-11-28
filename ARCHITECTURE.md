@@ -1,8 +1,8 @@
-# PhantomStage — Architecture & Technical Reference
+# VirtualStage — Architecture & Technical Reference
 
 [English](ARCHITECTURE.md) | [简体中文](ARCHITECTURE_CN.md) | [← Back to README](README.md)
 
-This document describes PhantomStage's module metadata, three-process coordination model, VirtualDisplay lifecycle, `system_server` hooks, preview and input-injection pipelines, project layout, and manual cleanup commands.
+This document describes VirtualStage's module metadata, three-process coordination model, VirtualDisplay lifecycle, `system_server` hooks, preview and input-injection pipelines, project layout, and manual cleanup commands.
 
 ---
 
@@ -10,13 +10,13 @@ This document describes PhantomStage's module metadata, three-process coordinati
 
 | Field | Value |
 | :--- | :--- |
-| Package name | `io.github.linoleic.phantomstage` |
-| Module name | PhantomStage |
+| Package name | `io.github.linoleic.virtualstage` |
+| Module name | VirtualStage |
 | Xposed API | `minApiVersion 101`, `targetApiVersion 102` (LibXposed) |
 | Scope (`scope.list`) | `system` (System Framework / `system_server`) |
 | `staticScope` | `false` |
 | `autoHotReload` | `false` (reboot required to reload `hook/` changes in `system_server`) |
-| Entry point (`java_init.list`) | `com.phantomstage.hook.PhantomStageModule` |
+| Entry point (`java_init.list`) | `com.virtualstage.hook.VirtualStageModule` |
 | Update manifest | [`xposed_update.json`](xposed_update.json) |
 
 The APK bundles `META-INF/xposed/{module.prop, scope.list, java_init.list}`, allowing LSPosed managers to read scope and entry metadata directly from the package.
@@ -25,24 +25,24 @@ The APK bundles `META-INF/xposed/{module.prop, scope.list, java_init.list}`, all
 
 ## 1. Three-Process Architecture
 
-`PhantomStage` separates framework interception, privileged VirtualDisplay management, and user controls into three isolated processes:
+`VirtualStage` separates framework interception, privileged VirtualDisplay management, and user controls into three isolated processes:
 
 ```mermaid
 flowchart LR
-    App["App UI (Compose M3)<br/>io.github.linoleic.phantomstage"]
-    Daemon["StageDaemon (Root app_process)<br/>@phantomstage_daemon_v1"]
-    Sys["system_server Hook<br/>PhantomStageModule"]
+    App["App UI (Compose M3)<br/>io.github.linoleic.virtualstage"]
+    Daemon["StageDaemon (Root app_process)<br/>@virtualstage_daemon_v1"]
+    Sys["system_server Hook<br/>VirtualStageModule"]
 
     App -- "LocalSocket (PSV1 / PSF1 / INPUT_STREAM / Control)" --> Daemon
-    App -- "Settings.Global (phantomstage_config) + Broadcasts" --> Sys
-    Sys -- "Settings.Global (phantomstage_beacon)" --> App
+    App -- "Settings.Global (virtualstage_config) + Broadcasts" --> Sys
+    Sys -- "Settings.Global (virtualstage_beacon)" --> App
     Sys -- "LocalSocket (STAGE_TASK / REAP)" --> Daemon
 ```
 
 ### Process Boundaries
-- **App UI (`MainActivity` / `MainViewModel`)**: Communicates with the daemon via `DaemonClient`; reads/writes `phantomstage_config` in `Settings.Global` (falling back to `RootShellExecutor` when `WRITE_SECURE_SETTINGS` is unavailable); observes `phantomstage_beacon` published by `system_server`.
-- **Root Daemon (`StageDaemon`)**: Launched via `su` as `CLASSPATH=<apk> /system/bin/app_process /system/bin com.phantomstage.daemon.StageDaemon`, listening on abstract `LocalSocket` `@phantomstage_daemon_v1` with peer-UID verification (allowing only UID `0`, own UID, and target App UID). `PING` reports `apkPath` (`CLASSPATH`), and `DaemonClient.ensureDaemonRunning` automatically shuts down and relaunches a stale idle daemon after APK updates.
-- **`system_server` Module (`PhantomStageModule`)**: Injected into System Framework via `libxposed` (API 101–102) without hooking target apps. All hooks use `ExceptionMode.PROTECTIVE` with ART `deoptimize`, and `BuildConfig.HOOK_CONTENT_HASH` (12-char SHA-256 of `hook/` and `StageModels.kt`) detects system/app build mismatches.
+- **App UI (`MainActivity` / `MainViewModel`)**: Communicates with the daemon via `DaemonClient`; reads/writes `virtualstage_config` in `Settings.Global` (falling back to `RootShellExecutor` when `WRITE_SECURE_SETTINGS` is unavailable); observes `virtualstage_beacon` published by `system_server`.
+- **Root Daemon (`StageDaemon`)**: Launched via `su` as `CLASSPATH=<apk> /system/bin/app_process /system/bin com.virtualstage.daemon.StageDaemon`, listening on abstract `LocalSocket` `@virtualstage_daemon_v1` with peer-UID verification (allowing only UID `0`, own UID, and target App UID). `PING` reports `apkPath` (`CLASSPATH`), and `DaemonClient.ensureDaemonRunning` automatically shuts down and relaunches a stale idle daemon after APK updates.
+- **`system_server` Module (`VirtualStageModule`)**: Injected into System Framework via `libxposed` (API 101–102) without hooking target apps. All hooks use `ExceptionMode.PROTECTIVE` with ART `deoptimize`, and `BuildConfig.HOOK_CONTENT_HASH` (12-char SHA-256 of `hook/` and `StageModels.kt`) detects system/app build mismatches.
 
 ---
 
@@ -63,7 +63,7 @@ flowchart LR
 ## 3. `system_server` Hooks & Cross-Version Adaptation
 
 ### 3.1 Lock-Screen Keep-Alive (`LockScreenKeepAliveHooks`)
-- **`LogicalDisplayMapper.assignDisplayGroupIdLocked`**: Fixes Android 16 QPR display grouping so `PhantomStage-` displays receive dedicated `DisplayGroup` / `PowerGroup` IDs.
+- **`LogicalDisplayMapper.assignDisplayGroupIdLocked`**: Fixes Android 16 QPR display grouping so `VirtualStage-` displays receive dedicated `DisplayGroup` / `PowerGroup` IDs.
 - **`PowerManagerService`**: Intercepts `sleepPowerGroupLocked`, `dozePowerGroupLocked`, and `isBeingKeptAwakeLocked` so staged `PowerGroup`s stay awake while Display 0 sleeps.
 - **`DisplayContent.shouldSleep` & `KeyguardController.updateKeyguardSleepToken`**: Keeps staged displays active behind Keyguard.
 - **`DeviceIdleController` & `NetworkPolicyManagerService`**: Exempts staged tasks (and blackout-mode whitelisted apps) from Doze and background network restrictions.
@@ -103,13 +103,13 @@ flowchart LR
 ## 5. Project Structure & Tests
 
 ```text
-PhantomStage/
+VirtualStage/
 ├── app/
 │   ├── build.gradle.kts                 # Build config, Git versioning, and HOOK_CONTENT_HASH
 │   ├── proguard-rules.pro               # R8 keep rules for Xposed, Daemon, Receiver, and ViewModel
 │   └── src/
 │       ├── main/
-│       │   ├── java/com/phantomstage/
+│       │   ├── java/com/virtualstage/
 │       │   │   ├── MainActivity.kt
 │       │   │   ├── daemon/              # StageDaemon, VirtualDisplayPool, EglSurfaceScaler, H264/JPEG, InputInjection
 │       │   │   ├── hook/                # LockScreenKeepAliveHooks, TaskRelaunchGuardHooks, TaskReturnHooks, HyperOsKeepAliveHooks, etc.
@@ -119,7 +119,7 @@ PhantomStage/
 │       │   │   ├── ui/                  # ConsoleTab, AppsTab, RulesTab, PreviewUi, H264PreviewPlayer, DiagnosticLogsDialog, etc.
 │       │   │   └── util/                # RootShellExecutor, SuHelper, AppLocaleHelper, DiagnosticReportCollector
 │       │   └── resources/META-INF/xposed/
-│       └── test/java/com/phantomstage/  # JVM unit tests (DaemonCommandParserTest, H264StreamCodecTest, PointerTrackerTest,
+│       └── test/java/com/virtualstage/  # JVM unit tests (DaemonCommandParserTest, H264StreamCodecTest, PointerTrackerTest,
 │                                        # VirtualDisplayPoolTest, CoalescingRefreshSchedulerTest, HookExemptionPolicyTest,
 │                                        # RelaunchGuardPolicyTest, StageModelsTest, ModuleStatusIndicatorTest, PreviewInputMapperTest)
 └── tools/probe/                         # Standalone test probe app (ProbeActivity: touch, Back callback, orientation toggle)
@@ -133,17 +133,17 @@ If the app cannot be opened or you need to inspect/clean up `StageDaemon` or `sy
 
 ```bash
 # Inspect system_server beacon and global config
-adb shell settings get global phantomstage_beacon
-adb shell settings get global phantomstage_config
+adb shell settings get global virtualstage_beacon
+adb shell settings get global virtualstage_config
 
 # Check StageDaemon process and logs
 adb shell "su -c 'ps -ef | grep StageDaemon | grep -v grep'"
-adb logcat -d -s PhantomStage-Daemon:V
+adb logcat -d -s VirtualStage-Daemon:V
 
-# Check PhantomStage-Hook output in the latest LSPosed module log
-adb shell "su -c 'ls -t /data/adb/lspd/log/modules_*.log | head -n 1 | xargs grep PhantomStage-Hook'"
+# Check VirtualStage-Hook output in the latest LSPosed module log
+adb shell "su -c 'ls -t /data/adb/lspd/log/modules_*.log | head -n 1 | xargs grep VirtualStage-Hook'"
 
 # Stop daemon or delete Settings.Global keys after uninstalling
-adb shell "su -c 'pkill -f com.phantomstage.daemon.StageDaemon || true'"
-adb shell "su -c 'settings delete global phantomstage_config; settings delete global phantomstage_beacon'"
+adb shell "su -c 'pkill -f com.virtualstage.daemon.StageDaemon || true'"
+adb shell "su -c 'settings delete global virtualstage_config; settings delete global virtualstage_beacon'"
 ```

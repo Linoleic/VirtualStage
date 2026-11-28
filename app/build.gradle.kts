@@ -14,7 +14,7 @@ val keystoreText = providers
 val keystoreProperties = Properties()
 keystoreText?.let { keystoreProperties.load(StringReader(it)) }
 val releaseStoreFile = rootProject.file(
-    keystoreProperties.getProperty("storeFile") ?: "phantomstage-release.jks"
+    keystoreProperties.getProperty("storeFile") ?: "virtualstage-release.jks"
 )
 val hasReleaseKeystore = keystoreText != null && releaseStoreFile.exists()
 
@@ -65,9 +65,9 @@ fun isWorkTreeDirty(): Boolean = try {
 val versionCodeOffset = 100
 val fallbackVersionName = "0.1.0-beta"
 val releaseVersionName = versionNameFromTag(latestGitTag(fallbackVersionName))
-val appVersionName = (findProperty("phantomStageVersionName") as String?)?.takeIf { it.isNotBlank() }
+val appVersionName = (findProperty("virtualStageVersionName") as String?)?.takeIf { it.isNotBlank() }
     ?: if (isWorkTreeDirty()) "$releaseVersionName-local" else releaseVersionName
-val appVersionCode = (findProperty("phantomStageVersionCode") as String?)?.toIntOrNull()
+val appVersionCode = (findProperty("virtualStageVersionCode") as String?)?.toIntOrNull()
     ?: (versionCodeOffset + upstreamCommitCount())
 
 fun getGitBuildId(): String {
@@ -91,14 +91,14 @@ fun getGitBuildId(): String {
 }
 
 fun computeHookContentHash(): String {
-    val hookDir = file("src/main/java/com/phantomstage/hook")
+    val hookDir = file("src/main/java/com/virtualstage/hook")
     val relPaths = buildList {
         if (hookDir.exists()) {
             hookDir.walkTopDown()
                 .filter { it.isFile && (it.extension == "kt" || it.extension == "java") }
-                .forEach { add("src/main/java/com/phantomstage/hook/" + it.relativeTo(hookDir).invariantSeparatorsPath) }
+                .forEach { add("src/main/java/com/virtualstage/hook/" + it.relativeTo(hookDir).invariantSeparatorsPath) }
         }
-        add("src/main/java/com/phantomstage/model/StageModels.kt")
+        add("src/main/java/com/virtualstage/model/StageModels.kt")
     }.sorted()
 
     val md = MessageDigest.getInstance("SHA-256")
@@ -111,11 +111,11 @@ fun computeHookContentHash(): String {
 }
 
 android {
-    namespace = "com.phantomstage"
+    namespace = "com.virtualstage"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "io.github.linoleic.phantomstage"
+        applicationId = "io.github.linoleic.virtualstage"
         minSdk = 30
         targetSdk = 36
         versionCode = appVersionCode

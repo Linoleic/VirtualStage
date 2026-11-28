@@ -47,7 +47,7 @@
 
 ## `tools/probe` 测试探针
 
-[`tools/probe`](tools/probe) 是用于真机调试的独立辅助应用（包名 `com.phantomstage.probe`），包含 `ProbeActivity`，用于测试虚拟屏内的多点触控落点、系统返回回调以及横竖屏动态切换行为，不属于 LSPosed 模块本体。
+[`tools/probe`](tools/probe) 是用于真机调试的独立辅助应用（包名 `com.virtualstage.probe`），包含 `ProbeActivity`，用于测试虚拟屏内的多点触控落点、系统返回回调以及横竖屏动态切换行为，不属于 LSPosed 模块本体。
 
 ---
 
@@ -62,7 +62,7 @@
 可通过 Gradle 属性手动覆写版本字段：
 
 ```bash
-./gradlew :app:assembleRelease -PphantomStageVersionName=0.1.0-beta -PphantomStageVersionCode=111
+./gradlew :app:assembleRelease -PvirtualStageVersionName=0.1.0-beta -PvirtualStageVersionCode=111
 ```
 
 ### 正式发版步骤
@@ -73,4 +73,12 @@
    ```bash
    ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
    ```
-4. 打 Tag 并推送（例如 `<versionCode>-<versionName>`），在 GitHub Releases 上传正式签名后的 `PhantomStage-<versionCode>-<versionName>.apk`。
+4. 打 Tag 并推送（例如 `<versionCode>-<versionName>`），在 GitHub Releases 上传正式签名后的 `VirtualStage-<versionCode>-<versionName>.apk`。
+
+### CI 与自动发版
+
+- **[`.github/workflows/build.yml`](.github/workflows/build.yml)**：在推送到 `main` 分支或提交 Pull Request 时自动运行 `test_release_notes.py`、`:app:testDebugUnitTest`、`:app:lintDebug` 与 `:app:assembleRelease`。
+- **[`.github/workflows/release.yml`](.github/workflows/release.yml)**：推送 `<versionCode>-<versionName>` 格式 Tag 时自动触发，依次校验签名证书、`xposed_update.json`、R8 体积上限与 `CHANGELOG.md` 更新日志，随后发布 GitHub Release。
+- **仓库 Secrets 配置**：
+  - `RELEASE_KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`：用于 CI 自动对 Release APK 进行正式签名。
+  - `LSPOSED_REPO_TOKEN` *（可选）*：具备 `Xposed-Modules-Repo/io.github.linoleic.virtualstage` 写入权限的 Token；配置后，正式版本（非 Pre-release）会自动同步发布到 Xposed 官方模块仓库，Pre-release 仅保留在 GitHub Releases。

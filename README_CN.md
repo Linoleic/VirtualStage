@@ -1,16 +1,16 @@
-# PhantomStage
+# VirtualStage
 
 [English](README.md) | [简体中文](README_CN.md)<br>
 [架构原理](ARCHITECTURE_CN.md) · [构建与发版](BUILDING_CN.md) · [更新日志](CHANGELOG.md)
 
-> 可前往 [GitHub Releases](https://github.com/Linoleic/PhantomStage/releases) 下载安装包（支持通过 [`xposed_update.json`](xposed_update.json) 检查更新）。
+> 可前往 [GitHub Releases](https://github.com/Linoleic/VirtualStage/releases) 下载安装包（支持通过 [`xposed_update.json`](xposed_update.json) 检查更新）。
 
-[![Release](https://img.shields.io/github/v/release/Linoleic/PhantomStage?label=release)](https://github.com/Linoleic/PhantomStage/releases)
+[![Release](https://img.shields.io/github/v/release/Linoleic/VirtualStage?label=release)](https://github.com/Linoleic/VirtualStage/releases)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-11%2B%20%28verified%20on%2016%20%2F%2017%29-green.svg)](https://developer.android.com)
 [![LibXposed API](https://img.shields.io/badge/LibXposed-min%20101%20%C2%B7%20target%20102-orange.svg)](https://github.com/libxposed)
 
-**PhantomStage**（`io.github.linoleic.phantomstage`）是一款基于 **Root + LSPosed（Modern Xposed API / LibXposed）** 的 Android 后台虚拟屏挂机工具。无需 Hook 目标应用，只需将模块作用于**系统框架（`system`）**，即可将运行中的任务转移到隔离虚拟屏继续渲染与运行，同时支持主屏正常锁屏、仅熄灭物理屏、60fps 实时预览以及远程触控与返回键注入。
+**VirtualStage**（`io.github.linoleic.virtualstage`）是一款基于 **Root + LSPosed（Modern Xposed API / LibXposed）** 的 Android 后台虚拟屏挂机工具。无需 Hook 目标应用，只需将模块作用于**系统框架（`system`）**，即可将运行中的任务转移到隔离虚拟屏继续渲染与运行，同时支持主屏正常锁屏、仅熄灭物理屏、60fps 实时预览以及远程触控与返回键注入。
 
 > **前置条件**：需要 **Root 权限**（`KernelSU` / `Magisk` / `APatch`）与 **LSPosed**（LibXposed API 101–102），模块作用域仅需勾选 **系统框架（`system`）**，不提供 Shizuku 降级方案。
 
@@ -48,17 +48,17 @@
 
 ## 安装与快速开始
 
-1. **安装 APK**：从 [Releases](https://github.com/Linoleic/PhantomStage/releases) 下载 `PhantomStage-<VersionCode>-<VersionName>.apk` 并安装。
-2. **在 LSPosed 中启用**：打开 **LSPosed 管理器 → 模块 → PhantomStage**，启用模块并勾选 **系统框架（`system`）** 作用域（支持自动读取安装包内置 `scope.list`）。
+1. **安装 APK**：从 [Releases](https://github.com/Linoleic/VirtualStage/releases) 下载 `VirtualStage-<VersionCode>-<VersionName>.apk` 并安装。
+2. **在 LSPosed 中启用**：打开 **LSPosed 管理器 → 模块 → VirtualStage**，启用模块并勾选 **系统框架（`system`）** 作用域（支持自动读取安装包内置 `scope.list`）。
 3. **重启设备**：重启手机或平板，使 `system_server` 模块加载生效。
-4. **验证状态**：打开 PhantomStage 并授予 Root 权限，确认控制台顶部状态卡显示 **已就绪**；若遇到异常，状态卡会提示具体缺口，也可点击右上角状态图标查看详情与日志。
+4. **验证状态**：打开 VirtualStage 并授予 Root 权限，确认控制台顶部状态卡显示 **已就绪**；若遇到异常，状态卡会提示具体缺口，也可点击右上角状态图标查看详情与日志。
 
 <details>
 <summary>从 Debug 测试包切换至正式签名包</summary>
 
 1. 卸载旧的 `debug` 签名版本（保存在 `Settings.Global` 中的白名单与规则设置会保留）。
 2. 安装正式签名的 `Release` APK。
-3. 在 LSPosed 管理器中重新启用 `PhantomStage`、确认勾选 **系统框架** 后重启一次设备，再打开应用授予 Root 权限。
+3. 在 LSPosed 管理器中重新启用 `VirtualStage`、确认勾选 **系统框架** 后重启一次设备，再打开应用授予 Root 权限。
 
 </details>
 
@@ -66,7 +66,7 @@
 <summary>卸载与清理</summary>
 
 1. 在应用内先将所有后台挂机中的应用点击 **归还主屏**，并确认无运行中的虚拟屏。
-2. 在 LSPosed 管理器中取消勾选或关闭 `PhantomStage` 模块。
+2. 在 LSPosed 管理器中取消勾选或关闭 `VirtualStage` 模块。
 3. 卸载 APK 并重启设备。
 - 若无法打开应用或希望手工清理残留状态，请参阅 [手动清理与排障命令](ARCHITECTURE_CN.md#手动清理与排障命令)。
 
@@ -76,7 +76,7 @@
 
 ## 使用说明
 
-PhantomStage 提供三个主页面（**控制台**、**白名单**、**设置**），窄屏使用底部导航栏，平板宽屏自动切换为侧边导航栏与双栏排版：
+VirtualStage 提供三个主页面（**控制台**、**白名单**、**设置**），窄屏使用底部导航栏，平板宽屏自动切换为侧边导航栏与双栏排版：
 
 ### 1. 控制台
 - **状态与服务控制**：正常就绪时保持精简显示，仅在缺少 Root、框架未加载、后台服务离线、锁屏保护未生效或电量过低时展示具体异常胶囊；支持一键启动后台服务与退出物理熄屏。
@@ -101,7 +101,7 @@ PhantomStage 提供三个主页面（**控制台**、**白名单**、**设置**�
 <details>
 <summary><strong>提示「系统框架尚未生效」或「系统侧模块版本不一致」</strong></summary>
 
-- **系统框架尚未生效**：确认已在 LSPosed 管理器中启用 `PhantomStage` 且作用域勾选了 **系统框架（`system`）**，然后重启设备。
+- **系统框架尚未生效**：确认已在 LSPosed 管理器中启用 `VirtualStage` 且作用域勾选了 **系统框架（`system`）**，然后重启设备。
 - **版本不一致**：更新 APK 后，如果改动了系统侧 Hook 代码，`system_server` 无法在运行中热更新，重启一次设备即可同步；若只改动了界面或守护进程逻辑，且当前无挂起任务时，应用会自动热重启后台服务。
 
 </details>

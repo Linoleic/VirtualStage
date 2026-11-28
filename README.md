@@ -1,16 +1,16 @@
-# PhantomStage
+# VirtualStage
 
 [English](README.md) | [简体中文](README_CN.md)<br>
 [Architecture](ARCHITECTURE.md) · [Building](BUILDING.md) · [Changelog](CHANGELOG.md)
 
-> Download installation packages from [GitHub Releases](https://github.com/Linoleic/PhantomStage/releases) (update checks are backed by [`xposed_update.json`](xposed_update.json)).
+> Download installation packages from [GitHub Releases](https://github.com/Linoleic/VirtualStage/releases) (update checks are backed by [`xposed_update.json`](xposed_update.json)).
 
-[![Release](https://img.shields.io/github/v/release/Linoleic/PhantomStage?label=release)](https://github.com/Linoleic/PhantomStage/releases)
+[![Release](https://img.shields.io/github/v/release/Linoleic/VirtualStage?label=release)](https://github.com/Linoleic/VirtualStage/releases)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-11%2B%20%28verified%20on%2016%20%2F%2017%29-green.svg)](https://developer.android.com)
 [![LibXposed API](https://img.shields.io/badge/LibXposed-min%20101%20%C2%B7%20target%20102-orange.svg)](https://github.com/libxposed)
 
-**PhantomStage** (`io.github.linoleic.phantomstage`) is an Android background virtual-display keep-alive tool powered by **Root + LSPosed (Modern Xposed API / LibXposed)**. Without hooking target apps, the module injects into **System Framework (`system`)** to move running tasks onto isolated virtual displays while allowing the main screen to lock normally, turn off only the physical display panel, stream 60fps live previews, and inject multi-touch and Back events.
+**VirtualStage** (`io.github.linoleic.virtualstage`) is an Android background virtual-display keep-alive tool powered by **Root + LSPosed (Modern Xposed API / LibXposed)**. Without hooking target apps, the module injects into **System Framework (`system`)** to move running tasks onto isolated virtual displays while allowing the main screen to lock normally, turn off only the physical display panel, stream 60fps live previews, and inject multi-touch and Back events.
 
 > **Prerequisites**: Requires **Root** (`KernelSU` / `Magisk` / `APatch`) and **LSPosed** (LibXposed API 101–102), scoped only to **System Framework (`system`)**. No Shizuku fallback is provided.
 
@@ -48,25 +48,25 @@
 
 ## Installation & Getting Started
 
-1. **Install the APK**: Download `PhantomStage-<VersionCode>-<VersionName>.apk` from [Releases](https://github.com/Linoleic/PhantomStage/releases).
-2. **Enable in LSPosed**: Open **LSPosed Manager → Modules → PhantomStage**, enable the module, and check **System Framework (`system`)** (pre-declared in embedded `scope.list`).
+1. **Install the APK**: Download `VirtualStage-<VersionCode>-<VersionName>.apk` from [Releases](https://github.com/Linoleic/VirtualStage/releases).
+2. **Enable in LSPosed**: Open **LSPosed Manager → Modules → VirtualStage**, enable the module, and check **System Framework (`system`)** (pre-declared in embedded `scope.list`).
 3. **Reboot**: Reboot your device so `system_server` loads the module.
-4. **Verify Status**: Open PhantomStage, grant Root permission, and confirm the Console card reports **Ready**. Any missing requirement appears as a specific status pill and in the top-right diagnostics sheet.
+4. **Verify Status**: Open VirtualStage, grant Root permission, and confirm the Console card reports **Ready**. Any missing requirement appears as a specific status pill and in the top-right diagnostics sheet.
 
 <details>
 <summary>Switching from Debug to Release builds</summary>
 
 1. Uninstall the old `debug`-signed APK (your whitelist and rules in `Settings.Global` are preserved).
 2. Install the `release`-signed APK.
-3. Re-enable PhantomStage in LSPosed Manager with **System Framework** checked, reboot once, and grant Root access when opening the app.
+3. Re-enable VirtualStage in LSPosed Manager with **System Framework** checked, reboot once, and grant Root access when opening the app.
 
 </details>
 
 <details>
 <summary>Uninstalling / Cleaning Up</summary>
 
-1. Return all staged apps to the main screen inside PhantomStage so no VirtualDisplay remains active.
-2. Disable PhantomStage in LSPosed Manager.
+1. Return all staged apps to the main screen inside VirtualStage so no VirtualDisplay remains active.
+2. Disable VirtualStage in LSPosed Manager.
 3. Uninstall the APK and reboot.
 - If the app cannot be opened before removal, see [Manual Cleanup and Troubleshooting](ARCHITECTURE.md#manual-cleanup-and-troubleshooting).
 
@@ -76,7 +76,7 @@
 
 ## Usage
 
-PhantomStage provides three main tabs (**Console**, **Whitelist**, and **Settings**), adapting between a bottom navigation bar on phones and a navigation rail with dual-column layouts on tablets:
+VirtualStage provides three main tabs (**Console**, **Whitelist**, and **Settings**), adapting between a bottom navigation bar on phones and a navigation rail with dual-column layouts on tablets:
 
 ### 1. Console
 - **Status & Service Controls**: Keeps the status card minimal when healthy, surfacing specific pills only when Root, System Hook, Background Service, Lock Guards, or Battery thresholds require attention.
@@ -101,7 +101,7 @@ PhantomStage provides three main tabs (**Console**, **Whitelist**, and **Setting
 <details>
 <summary><strong>Status shows "System Hook Not Loaded" or "System module mismatch"</strong></summary>
 
-- **System Hook Not Loaded**: Confirm PhantomStage is enabled in LSPosed Manager with **System Framework (`system`)** checked, then reboot.
+- **System Hook Not Loaded**: Confirm VirtualStage is enabled in LSPosed Manager with **System Framework (`system`)** checked, then reboot.
 - **System module mismatch**: After updating the APK, `system_server` cannot hot-reload framework hooks; reboot once to sync. Changes restricted to the UI or daemon auto-restart the idle `StageDaemon` without a reboot.
 
 </details>

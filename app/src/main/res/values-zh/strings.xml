@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PhantomStage</string>
+    <string name="app_name">VirtualStage</string>
     <string name="module_description">无需 Hook 目标应用，在锁屏或熄灭物理屏幕状态下于隔离虚拟屏持续运行。</string>
     <string name="tile_blackout_label">物理熄屏</string>
     <string name="tile_stage_label">一键挂机</string>
@@ -163,7 +163,7 @@
     <string name="diag_logs_copied">诊断报告已复制</string>
     <string name="diag_logs_exported">已导出：%1$s</string>
     <string name="diag_logs_export_failed">导出失败：%1$s</string>
-    <string name="diag_logs_share_title">分享 PhantomStage 诊断日志</string>
+    <string name="diag_logs_share_title">分享 VirtualStage 诊断日志</string>
 
     <string name="rules_section_appearance">外观与语言</string>
     <string name="appearance_theme_title">主题模式</string>
@@ -177,7 +177,7 @@
     <string name="appearance_lang_zh">简体中文</string>
     <string name="appearance_lang_en">English</string>
 
-    <string name="about_title">关于 PhantomStage</string>
+    <string name="about_title">关于 VirtualStage</string>
     <string name="about_desc">基于 Root 与 LSPosed 的后台虚拟屏挂机工具，无需 Hook 目标应用，支持锁屏持续运行、60fps 实时预览与远程触控。</string>
     <string name="about_version_label">版本</string>
     <string name="about_license_label">开源协议</string>

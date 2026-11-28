@@ -1,0 +1,106 @@
+name: Bug / Compatibility Report（问题与适配反馈）
+description: Report a bug, ROM compatibility issue, or hook failure / 反馈异常、ROM 适配问题或 Hook 失效
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **Prerequisites / 运行前提**
+        > - **Root (`KernelSU` / `Magisk` / `APatch`) + LSPosed (`libxposed` API 101–102)** is required (no Shizuku fallback).
+        > - Officially verified on **AOSP (Pixel)** and **HyperOS**. Other OEM ROMs are untested and may behave differently.
+        > - Please export the **diagnostic report** inside VirtualStage before submitting so we can inspect hook & daemon state.
+
+  - type: input
+    id: version
+    attributes:
+      label: VirtualStage Version（模块版本）
+      description: e.g. `0.1.0-beta (111)`
+      placeholder: 0.1.0-beta (111)
+    validations:
+      required: true
+
+  - type: input
+    id: device_rom
+    attributes:
+      label: Device & ROM（机型与系统 ROM）
+      description: e.g. `Pixel 7 Pro / AOSP`, `Xiaomi Pad / HyperOS 3`
+      placeholder: Pixel 7 Pro / AOSP
+    validations:
+      required: true
+
+  - type: dropdown
+    id: android_version
+    attributes:
+      label: Android Version（Android 版本）
+      options:
+        - Android 17
+        - Android 16
+        - Android 15
+        - Android 14
+        - Android 13
+        - Android 12
+        - Android 11
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: Root & LSPosed Environment（Root 与 LSPosed 环境）
+      description: e.g. `KernelSU + LSPosed 2.2.1 (API 102)` or `Magisk + LSPosed ...`
+      placeholder: KernelSU / Magisk + LSPosed 2.2.1 (API 102)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Issue Category（问题分类）
+      options:
+        - VirtualDisplay staging / crash（虚拟屏启动/迁移异常）
+        - Lock-screen keep-alive / freeze（锁屏保活/后台冻结）
+        - Activity relaunch / game restart（切屏重建/游戏重启）
+        - Live preview / touch injection（实时预览/触控注入）
+        - Display blackout / QS tiles（物理熄屏/快捷磁贴）
+        - UI / other（界面或其他）
+    validations:
+      required: true
+
+  - type: input
+    id: target_app
+    attributes:
+      label: Target App（目标应用，可选）
+      description: App name / package name and version if specific to an app / 若针对特定应用请填写名称、包名或版本
+      placeholder: com.example.game (v1.0.0)
+    validations:
+      required: false
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description & Reproduction Steps（问题描述与复现步骤）
+      description: What happened, what you expected, and exact steps to reproduce / 实际现象、预期行为与复现步骤
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostic Report / Logs（诊断报告或日志，可选）
+      description: Paste the diagnostic report exported from VirtualStage or LSPosed `system_server` logs (you can also drag & drop `.txt` / `.log` files here) / 可粘贴或拖入导出的诊断报告与 LSPosed 日志
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-submission Checklist（提交前确认）
+      options:
+        - label: Enabled **System Framework (`system`)** in LSPosed and rebooted（已在 LSPosed 勾选系统框架并重启）
+          required: true
+        - label: Confirmed LSPosed supports `libxposed` API 101–102, not legacy API 93/100（确认 LSPosed 支持 `libxposed` API 101–102）
+          required: true
+        - label: Granted Root access and tested on the latest release（已授予 Root 权限并在最新版复现）
+          required: true

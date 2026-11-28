@@ -3,13 +3,13 @@ plugins {
 }
 
 // Dependency-free probe app for observing real lifecycle/render/network behavior
-// while hosted on PhantomStage's VirtualDisplay or during FakeScreen blackout.
+// while hosted on VirtualStage's VirtualDisplay or during FakeScreen blackout.
 android {
-    namespace = "com.phantomstage.probe"
+    namespace = "com.virtualstage.probe"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.phantomstage.probe"
+        applicationId = "com.virtualstage.probe"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

@@ -1,4 +1,4 @@
-# Building & Releasing PhantomStage
+# Building & Releasing VirtualStage
 
 [English](BUILDING.md) | [简体中文](BUILDING_CN.md) | [← Back to README](README.md)
 
@@ -47,7 +47,7 @@ Append `--offline` when dependencies are already cached:
 
 ## `tools/probe`
 
-[`tools/probe`](tools/probe) is a standalone diagnostic test app (`com.phantomstage.probe` / `ProbeActivity`) used on-device to verify multi-touch coordinates, Back callback dispatch, and dynamic orientation toggles inside VirtualDisplays. It is not part of the LSPosed module.
+[`tools/probe`](tools/probe) is a standalone diagnostic test app (`com.virtualstage.probe` / `ProbeActivity`) used on-device to verify multi-touch coordinates, Back callback dispatch, and dynamic orientation toggles inside VirtualDisplays. It is not part of the LSPosed module.
 
 ---
 
@@ -62,7 +62,7 @@ Append `--offline` when dependencies are already cached:
 Override version fields for custom builds:
 
 ```bash
-./gradlew :app:assembleRelease -PphantomStageVersionName=0.1.0-beta -PphantomStageVersionCode=111
+./gradlew :app:assembleRelease -PvirtualStageVersionName=0.1.0-beta -PvirtualStageVersionCode=111
 ```
 
 ### Release Checklist
@@ -73,4 +73,12 @@ Override version fields for custom builds:
    ```bash
    ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
    ```
-4. Tag and push (`<versionCode>-<versionName>`), then upload the release-signed `PhantomStage-<versionCode>-<versionName>.apk` to GitHub Releases.
+4. Tag and push (`<versionCode>-<versionName>`), then upload the release-signed `VirtualStage-<versionCode>-<versionName>.apk` to GitHub Releases.
+
+### CI & Automated Release
+
+- **[`.github/workflows/build.yml`](.github/workflows/build.yml)**: Runs on pushes to `main` and pull requests to execute `test_release_notes.py`, `:app:testDebugUnitTest`, `:app:lintDebug`, and `:app:assembleRelease`.
+- **[`.github/workflows/release.yml`](.github/workflows/release.yml)**: Triggered by pushing a `<versionCode>-<versionName>` tag. Verifies signing, `xposed_update.json`, R8 size budget, and `CHANGELOG.md` notes, then publishes the GitHub Release.
+- **Repository Secrets**:
+  - `RELEASE_KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`: Required for CI-signed releases.
+  - `LSPOSED_REPO_TOKEN` *(optional)*: Token with write access to `Xposed-Modules-Repo/io.github.linoleic.virtualstage`. When set, stable releases (non-pre-release) are automatically mirrored to the Xposed module repository; pre-releases remain on GitHub Releases only.
