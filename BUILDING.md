@@ -6,7 +6,7 @@
 
 ## Requirements
 
-- **JDK**: 17
+- **JDK**: 21 (Gradle / AGP runtime; compiles targeting Java 17)
 - **Android SDK**: Platform 37 (`compileSdk = 37`, `targetSdk = 36`, `minSdk = 30`)
 
 ---

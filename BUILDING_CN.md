@@ -6,7 +6,7 @@
 
 ## 构建环境要求
 
-- **JDK**：17
+- **JDK**：21（Gradle / AGP 运行时；编译目标为 Java 17）
 - **Android SDK**：Platform 37（`compileSdk = 37`、`targetSdk = 36`、`minSdk = 30`）
 
 ---
