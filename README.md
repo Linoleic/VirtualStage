@@ -1,75 +1,136 @@
 # PhantomStage
 
-**PhantomStage**（`0.1.0-beta` · `io.github.linoleic.phantomstage`）是一款基于 **Root + LSPosed（Modern Xposed API / libxposed）** 的 Android 后台虚拟屏挂机工具。  
-无需 Hook 目标应用，只需将模块作用于**系统框架（`android`）**，即可将运行中的任务转移到隔离虚拟屏继续渲染与运行，并支持主屏正常锁屏、仅熄灭物理屏、60fps 实时预览以及远程触控与返回键注入。
+[English](README.md) | [简体中文](README_CN.md)<br>
+[Architecture](ARCHITECTURE.md) · [Building](BUILDING.md) · [Changelog](CHANGELOG.md)
 
-> **适配范围**
-> - **可靠适配**：当前完整测试并支持 **AOSP（Pixel）** 与 **HyperOS**（已在 Android 16 / HyperOS 3 与 Android 17 / AOSP 实机验证）。
-> - **运行条件**：必须具备 **Root 权限** 与 **LSPosed（`libxposed` API 101–102）**，不提供 Shizuku 降级方案。
-> - **其他系统**：其他第三方 OEM ROM 未经针对性适配，可能存在私有省电或窗口管理差异，不保证全部特性生效。
+> Download installation packages from [GitHub Releases](https://github.com/Linoleic/PhantomStage/releases) (update checks are backed by [`xposed_update.json`](xposed_update.json)).
 
----
+[![Release](https://img.shields.io/github/v/release/Linoleic/PhantomStage?label=release)](https://github.com/Linoleic/PhantomStage/releases)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![Android](https://img.shields.io/badge/Android-11%2B%20%28verified%20on%2016%20%2F%2017%29-green.svg)](https://developer.android.com)
+[![LibXposed API](https://img.shields.io/badge/LibXposed-min%20101%20%C2%B7%20target%20102-orange.svg)](https://github.com/libxposed)
 
-## 核心功能
+**PhantomStage** (`io.github.linoleic.phantomstage`) is an Android background virtual-display keep-alive tool powered by **Root + LSPosed (Modern Xposed API / LibXposed)**. Without hooking target apps, the module injects into **System Framework (`system`)** to move running tasks onto isolated virtual displays while allowing the main screen to lock normally, turn off only the physical display panel, stream 60fps live previews, and inject multi-touch and Back events.
 
-- **真实锁屏持续挂机（主模式）**  
-  主屏正常熄屏上锁时，后台隔离虚拟屏仍保持独立唤醒与持续渲染，并自动豁免系统休眠（Doze）与后台断网限制；支持「白名单应用在前台时按电源键自动转入虚拟屏并锁屏」以及「切离白名单应用时自动挂起」。
-- **防切屏重建与原画质保持**  
-  在任务迁入虚拟屏或归还主屏时抑制不必要的 Activity 重建，避免游戏类应用跨屏切换崩溃或重启。虚拟屏尺寸默认**跟随主屏原生分辨率与 DPI**（避免部分游戏在挂起后渲染分辨率退化），同时提供 3 组常用预设与自定义宽高/DPI（含一键填充主屏 50% 尺寸）。
-- **60fps 实时预览与远程触控**  
-  卡片缩略图实时刷新，点开预览弹窗可查看最高 60fps 硬件 H.264 画面（编码器不可用时自动降级为 JPEG 流）；高分辨率虚拟屏自动启用 GPU 等比缩放，完整保留画面无裁切；支持横竖屏动态同步、多点触控与虚拟返回键注入。
-- **无感归还与快捷入口**  
-  从系统**最近任务**或**桌面图标**重新打开已挂起应用时，自动将任务迁回主屏并回收空闲虚拟屏；内置「一键挂机」与「物理熄屏」系统快捷设置磁贴，支持开机自启。
-- **仅熄灭物理屏（兼容模式）**  
-  不触发系统深度休眠，仅关闭主物理屏显示面板供电，提供超时自动恢复、低电量自动亮屏与 5 秒安全测试。
-- **HyperOS 专项防冻结与诊断导出**  
-  自动豁免 HyperOS / MIUI 后台冻结与查杀机制（AOSP 设备上自动跳过）；内置一键收集并导出/分享完整运行诊断报告。
+> **Prerequisites**: Requires **Root** (`KernelSU` / `Magisk` / `APatch`) and **LSPosed** (LibXposed API 101–102), scoped only to **System Framework (`system`)**. No Shizuku fallback is provided.
 
 ---
 
-## 环境要求
+## Features
 
-- **系统版本**：Android 11 及以上（`minSdk 30`，`targetSdk 36`）
-- **支持 ROM**：**AOSP（Pixel）**、**HyperOS**
-- **Root 权限**：用于拉起后台守护进程及写入全局配置兜底
-- **LSPosed 环境**：支持 Modern Xposed API（`libxposed` 101–102），作用域仅需勾选 **系统框架（`android`）**
-
----
-
-## 快速使用
-
-1. 安装 `PhantomStage` APK，在 LSPosed 中启用模块并勾选 **系统框架** 作用域。
-2. **重启设备**，让系统级保护生效。
-3. 打开应用授予 Root 权限，确认控制台显示「已就绪」。
-4. 在 **白名单** 中勾选需要挂机的应用，在 **设置** 中按需调整挂机策略与虚拟屏尺寸（默认跟随主屏原生分辨率与 DPI）。
-5. 白名单应用位于前台时按下电源键即可转入后台并锁屏，或通过控制台 / 快捷磁贴手动挂起；点击缩略图可随时预览并触控画面，点击「归还主屏」或从最近任务/桌面点回即可恢复。
+- **True Lock-Screen Keep-Alive (Primary Mode)**: Keeps isolated virtual displays awake and rendering while Display 0 sleeps behind Keyguard, with automatic Doze and background network exemptions. Supports auto-staging whitelisted foreground apps on power button press and `autoStageOnLeave`.
+- **Relaunch Guard & Native Resolution Preservation**: Suppresses destructive Activity recreation during VirtualDisplay staging and return so games do not crash or restart. Virtual displays default to **matching the main screen's native resolution and DPI** (preventing mid-battle resolution loss), with 3 presets and custom width/height/DPI (including a 50% main-screen shortcut).
+- **60fps Live Preview & Remote Touch**: Displays live thumbnails on console cards and opens an interactive 60fps hardware H.264 preview dialog (with automatic JPEG fallback). High-resolution virtual displays use zero-copy GPU downscaling to avoid cropping, with dynamic orientation sync, multi-touch passthrough, and a virtual Back key.
+- **Seamless Task Return & Quick Tiles**: Opening a staged app from Recents or the launcher automatically reparents it back to Display 0 and reaps idle virtual displays. Includes **Quick Stage** and **Screen Blackout** Quick Settings tiles plus boot recovery.
+- **Physical Display Blackout (Compatibility Mode)**: Cuts physical panel power without entering deep sleep, backed by safety timeout, low-battery restore, and a 5-second test action.
+- **HyperOS Anti-Freeze & Diagnostic Export**: Exempts staged/whitelisted apps from HyperOS/MIUI background freeze and process killers (automatically skipped on AOSP), and provides one-tap diagnostic report copy/export/share.
 
 ---
 
-## 从源码构建
+## Requirements & Compatibility
 
-- **环境**：JDK 17、Android SDK（`compileSdk 37`）
-- **单测与 Debug 构建**：
-  ```bash
-  ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
-  ```
-- **Release 构建**：
-  ```bash
-  ./gradlew :app:assembleRelease
-  ```
-- **Windows 提示**：若在本机遇到 Gradle Daemon IPv6 锁通信异常，可附加 `-Djava.net.preferIPv4Stack=true`。
-- **签名与开源协议**：`release` 构建优先读取根目录 `keystore.properties`（模板见 [keystore.properties.example](keystore.properties.example)），未配置时自动回退到 `debug` 签名；项目采用 [GPL-3.0](LICENSE) 开源协议。
+| Requirement | Details |
+| :--- | :--- |
+| **Root** | KernelSU / Magisk / APatch (launches background daemon and provides global config fallback) |
+| **Xposed Framework** | LSPosed or another framework implementing LibXposed API 101+ |
+| **Module Scope** | **System Framework** (`system` / `system_server`) only — no target app hooks |
+| **Android Version** | Android **11** (`minSdk 30`) or later |
+| **Rootless / Shizuku** | ❌ Not supported |
 
----
-
-## 注意事项与已知限制
-
-- 只要修改了 `system_server` 相关代码并重新安装 APK，就必须**重启设备**才能生效最新系统模块（控制台检测到版本指纹不一致时会主动提示）；若仅调整界面或守护进程逻辑，且当前无挂起任务时，应用会自动热重启后台服务。
-- 从 `debug` 签名切换为正式 `release` 签名时，需要先卸载旧包再安装，并在 LSPosed 中重新勾选作用域后重启一次设备。
-- 从系统最近任务直接拉起处于虚拟屏中的任务时，由于涉及跨显示器重挂载，可能不会触发系统默认的缩放过渡动画。
+| Verified Environments | Status |
+| :--- | :--- |
+| **Android 17 / Pixel (AOSP)** | Verified lock-screen keep-alive, `AppCompatRecreateOnConfigChangePolicy` relaunch guard, 60fps H.264 preview, touch/Back injection, and Recents task return |
+| **Android 16 / HyperOS 3 (Tablet)** | Verified HyperOS anti-freeze, `ActivityRecord` relaunch guard, native-sized VirtualDisplay, GPU-scaled H.264 preview & touch, and Recents task return |
+| **Android 11–15 / Other OEM ROMs** | ⚠️ Not broadly verified (proprietary freezer, power-group, or windowing policies may differ) |
+| **Android 7–10** | ❌ Not supported (`minSdk 30`) |
 
 ---
 
-## 技术架构与开发文档
+## Installation & Getting Started
 
-如果你希望了解三进程通信模型、`system_server` Hook 清单、Android 16 / 17 适配细节、H.264 / OpenGL ES 预览流与触控注入实现，请参阅 **[ARCHITECTURE.md](ARCHITECTURE.md)**；版本变更记录见 **[CHANGELOG.md](CHANGELOG.md)**。
+1. **Install the APK**: Download `PhantomStage-<VersionCode>-<VersionName>.apk` from [Releases](https://github.com/Linoleic/PhantomStage/releases).
+2. **Enable in LSPosed**: Open **LSPosed Manager → Modules → PhantomStage**, enable the module, and check **System Framework (`system`)** (pre-declared in embedded `scope.list`).
+3. **Reboot**: Reboot your device so `system_server` loads the module.
+4. **Verify Status**: Open PhantomStage, grant Root permission, and confirm the Console card reports **Ready**. Any missing requirement appears as a specific status pill and in the top-right diagnostics sheet.
+
+<details>
+<summary>Switching from Debug to Release builds</summary>
+
+1. Uninstall the old `debug`-signed APK (your whitelist and rules in `Settings.Global` are preserved).
+2. Install the `release`-signed APK.
+3. Re-enable PhantomStage in LSPosed Manager with **System Framework** checked, reboot once, and grant Root access when opening the app.
+
+</details>
+
+<details>
+<summary>Uninstalling / Cleaning Up</summary>
+
+1. Return all staged apps to the main screen inside PhantomStage so no VirtualDisplay remains active.
+2. Disable PhantomStage in LSPosed Manager.
+3. Uninstall the APK and reboot.
+- If the app cannot be opened before removal, see [Manual Cleanup and Troubleshooting](ARCHITECTURE.md#manual-cleanup-and-troubleshooting).
+
+</details>
+
+---
+
+## Usage
+
+PhantomStage provides three main tabs (**Console**, **Whitelist**, and **Settings**), adapting between a bottom navigation bar on phones and a navigation rail with dual-column layouts on tablets:
+
+### 1. Console
+- **Status & Service Controls**: Keeps the status card minimal when healthy, surfacing specific pills only when Root, System Hook, Background Service, Lock Guards, or Battery thresholds require attention.
+- **Staged in Background**: Lists active VirtualDisplay tasks with live thumbnails. Tap a card or **Preview** to interact via touch, rotate, pause/resume, press Back, or **Return** to the main screen.
+- **Active Apps on Main Screen**: Lists eligible foreground tasks on Display 0 for one-tap manual staging.
+- **Diagnostics & Advanced Controls**: Pre-create or clear idle displays, run a 5s screen-off test, and view/export diagnostic reports.
+
+### 2. Whitelist
+- Search installed apps by label or package name, filter by **All / Selected / System & Hidden**, and clear selections in bulk.
+- Whitelisted apps participate in power-key auto-stage & lock, `autoStageOnLeave`, and HyperOS anti-freeze exemptions.
+
+### 3. Settings
+- **Lock Screen & Background Keep-Alive**: Configure locked rendering, power-key auto-stage & lock, and `autoStageOnLeave`.
+- **Screen-Off Only (Compatibility Mode)**: Active when power-key auto-stage & lock is disabled, with blackout timeout and low-battery restore guards.
+- **Virtual Display Size & Density**: Defaults to **Match Main Screen**, with 3 presets and custom width/height/DPI (plus a 50% main-screen shortcut).
+- **Appearance & About**: System/Light/Dark theme, Material You dynamic color, English/简体中文 language switcher, rule reset, and version/license info.
+
+---
+
+## FAQ & Troubleshooting
+
+<details>
+<summary><strong>Status shows "System Hook Not Loaded" or "System module mismatch"</strong></summary>
+
+- **System Hook Not Loaded**: Confirm PhantomStage is enabled in LSPosed Manager with **System Framework (`system`)** checked, then reboot.
+- **System module mismatch**: After updating the APK, `system_server` cannot hot-reload framework hooks; reboot once to sync. Changes restricted to the UI or daemon auto-restart the idle `StageDaemon` without a reboot.
+
+</details>
+
+<details>
+<summary><strong>A game crashes on stage/return or looks blurry after returning to Display 0</strong></summary>
+
+- **Crash / Relaunch**: `TaskRelaunchGuardHooks` suppresses destructive Activity recreation on Android 16 and Android 17. If a specific app still misbehaves, export a diagnostic report from the Console status button.
+- **Blurry after return**: Some Unity games do not rebuild offscreen render buffers mid-battle after shrinking to a smaller display. Keep **Settings → Virtual Display Size & Density** on **Match Main Screen** (default) to preserve native rendering resolution.
+
+</details>
+
+<details>
+<summary><strong>Preview shows black frames on certain screens</strong></summary>
+
+- Windows flagged with `FLAG_SECURE` (payment, password, or DRM-protected surfaces) are blocked from capture and encoding by SurfaceFlinger. Regular apps and games are unaffected.
+
+</details>
+
+<details>
+<summary><strong>No zoom transition animation when returning from Recents</strong></summary>
+
+- Reparenting a staged task from a secondary VirtualDisplay back to Display 0 when launched from Recents or the launcher currently skips the system's default task-zoom transition animation.
+
+</details>
+
+---
+
+## License & Documentation
+
+- Licensed under [GNU GPL-3.0](LICENSE).
+- **Further reading**: [ARCHITECTURE.md](ARCHITECTURE.md) (system architecture, hooks, and streaming/input pipeline) · [BUILDING.md](BUILDING.md) (building, signing, and release workflow) · [CHANGELOG.md](CHANGELOG.md) (release notes).
