@@ -13,28 +13,23 @@
 
     <string name="tab_console">Console</string>
     <string name="tab_apps">Whitelist</string>
-    <string name="tab_rules">Rules</string>
+    <string name="tab_rules">Settings</string>
 
-    <string name="status_ready_lockstage">Ready · Lock-Screen Keep-Alive</string>
-    <string name="status_ready_blackout">Ready · Screen Blackout Mode</string>
+    <string name="status_ready">Ready</string>
     <string name="status_blackout_active">Physical Display Powered Off</string>
     <string name="status_daemon_down">Background Service Stopped</string>
     <string name="status_hook_self_only">System Hook Not Loaded — Reboot Required</string>
     <string name="status_hook_inactive">Not Active in LSPosed</string>
     <string name="status_no_root">Root Access Required</string>
-    <string name="status_build_mismatch">Version mismatch: system_server is on “%1$s” while app is “%2$s”. Reboot to sync.</string>
+    <string name="status_build_mismatch">System module mismatch (loaded “%1$s”, app “%2$s”). Reboot to apply.</string>
     <string name="hero_front_app">Front app: %1$s</string>
 
-    <string name="pill_root_ok">Root Granted</string>
     <string name="pill_root_no">No Root</string>
     <string name="pill_root_checking">Checking Root…</string>
-    <string name="pill_sys_active">System Hook Active</string>
     <string name="pill_sys_inactive">System Hook Inactive</string>
-    <string name="pill_daemon_up">Service Running</string>
     <string name="pill_daemon_down">Service Offline</string>
-    <string name="pill_lock_hooks">Lock Guards (%1$d)</string>
-    <string name="pill_oem_hooks">Anti-Freeze (%1$d)</string>
-    <string name="pill_battery">Battery %1$d%%</string>
+    <string name="pill_lock_hooks_missing">Lock Guards Inactive</string>
+    <string name="pill_battery_low">Low Battery %1$d%%</string>
 
     <string name="action_start_daemon">Start Service</string>
     <string name="action_starting_daemon">Starting…</string>
@@ -73,7 +68,7 @@
     <string name="action_stage_task">Stage</string>
 
     <string name="section_diagnostics">Diagnostics &amp; Advanced Controls</string>
-    <string name="diag_sys_waiting">Waiting for system_server beacon. Make sure System Framework is checked in LSPosed and reboot.</string>
+    <string name="diag_sys_waiting">Waiting for System Framework status. Enable PhantomStage in LSPosed, select System Framework, and reboot.</string>
 
     <string name="apps_title_count">App Whitelist (%1$d selected)</string>
     <string name="apps_search_hint">Search by app name or package</string>
@@ -99,9 +94,9 @@
     <string name="rules_section_blackout">Screen-Off Only (Compatibility Mode)</string>
     <string name="rules_blackout_overridden_hint">Disabled while “Power Key Auto-Stage &amp; Lock” is active above.</string>
     <string name="rule_blackout_staged_title">Turn Off Panel When Staged</string>
-    <string name="rule_blackout_staged_desc">When locked keep-alive is disabled and tasks are staged, pressing Power cuts panel power without triggering lock screen.</string>
+    <string name="rule_blackout_staged_desc">When “Power Key Auto-Stage &amp; Lock” is off and tasks are staged, pressing Power cuts panel power without triggering lock screen.</string>
     <string name="rule_blackout_front_title">Turn Off Panel for Front Whitelisted App</string>
-    <string name="rule_blackout_front_desc">When locked keep-alive is disabled and a whitelisted app is on screen, pressing Power cuts only panel power.</string>
+    <string name="rule_blackout_front_desc">When “Power Key Auto-Stage &amp; Lock” is off and a whitelisted app is in front, pressing Power cuts only panel power.</string>
 
     <string name="rules_section_safety">Safety Guards</string>
     <string name="rule_timeout_title">Screen Blackout Time Limit</string>
@@ -112,14 +107,14 @@
     <string name="rule_battery_off">Disabled (0%)</string>
 
     <string name="rules_section_vd">Virtual Display Size &amp; Density</string>
-    <string name="rule_vd_desc_native">Matching main screen (%1$d×%2$d, %3$d DPI), with auto landscape/portrait. Takes effect on newly created virtual displays.</string>
-    <string name="rule_vd_desc_fixed">Fixed at %1$d×%2$d, %3$d DPI (auto-rotates to match app). Takes effect on newly created virtual displays.</string>
+    <string name="rule_vd_desc_native">Matching main screen (%1$d×%2$d · %3$d DPI, auto orientation). Applies to new virtual displays.</string>
+    <string name="rule_vd_desc_fixed">Fixed size (%1$d×%2$d · %3$d DPI, auto orientation). Applies to new virtual displays.</string>
     <string name="vd_preset_native">Match Main Screen (Default)</string>
     <string name="vd_preset_compact">720×1280 · Eco</string>
     <string name="vd_preset_phone_hd">1080×2400 · Phone HD</string>
     <string name="vd_preset_tablet">1200×1920 · Tablet</string>
     <string name="vd_preset_custom">Custom…</string>
-    <string name="vd_preset_custom_value">Custom (%1$d×%2$d · %3$d)</string>
+    <string name="vd_preset_custom_value">Custom (%1$d×%2$d · %3$d DPI)</string>
     <string name="vd_custom_dialog_title">Custom Resolution &amp; DPI</string>
     <string name="vd_custom_dialog_hint">Enter one set of dimensions; orientation automatically follows the staged app.</string>
     <string name="vd_custom_width_label">Width (px)</string>
@@ -151,7 +146,7 @@
     <string name="module_status_title">System &amp; Service Diagnostics</string>
     <string name="module_status_ready">Ready</string>
     <string name="module_status_checking">Checking module status…</string>
-    <string name="module_status_restart">Reboot required to sync system hook</string>
+    <string name="module_status_restart">Reboot required to apply module update</string>
     <string name="module_status_daemon_offline">Background service offline</string>
     <string name="module_status_error">Root or LSPosed unavailable</string>
     <string name="module_status_accessibility">Status: %1$s</string>
@@ -181,4 +176,11 @@
     <string name="appearance_lang_system">System</string>
     <string name="appearance_lang_zh">简体中文</string>
     <string name="appearance_lang_en">English</string>
+
+    <string name="about_title">About PhantomStage</string>
+    <string name="about_desc">Root + LSPosed virtual display keep-alive tool with lock-screen rendering, 60fps live preview, and remote touch — no target app hooks needed.</string>
+    <string name="about_version_label">Version</string>
+    <string name="about_license_label">License</string>
+    <string name="about_github_title">GitHub Repository</string>
+    <string name="about_open_link_cd">Open link</string>
 </resources>

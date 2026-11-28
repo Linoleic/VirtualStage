@@ -27,7 +27,6 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PhonelinkSetup
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.ScreenLockPortrait
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
@@ -252,14 +251,8 @@ private fun HeroStatusCard(
             statusPalette.onWarnContainer,
             Icons.Rounded.Bolt
         )
-        config.lockScreenKeepAlive && config.powerKeyStageAndLock -> Quad(
-            stringResource(R.string.status_ready_lockstage),
-            statusPalette.okContainer,
-            statusPalette.onOkContainer,
-            Icons.Rounded.ScreenLockPortrait
-        )
         else -> Quad(
-            stringResource(R.string.status_ready_blackout),
+            stringResource(R.string.status_ready),
             statusPalette.okContainer,
             statusPalette.onOkContainer,
             Icons.Rounded.CheckCircle
@@ -325,43 +318,33 @@ private fun HeroStatusCard(
                 }
             }
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                StatusPill(
-                    text = when (rootAvailable) {
-                        true -> stringResource(R.string.pill_root_ok)
-                        false -> stringResource(R.string.pill_root_no)
-                        null -> stringResource(R.string.pill_root_checking)
-                    },
-                    ok = rootAvailable == true
-                )
-                StatusPill(
-                    text = stringResource(if (beacon != null) R.string.pill_sys_active else R.string.pill_sys_inactive),
-                    ok = beacon != null
-                )
-                StatusPill(
-                    text = stringResource(if (daemonStatus.connected) R.string.pill_daemon_up else R.string.pill_daemon_down),
-                    ok = daemonStatus.connected
-                )
-                if (beacon != null && beacon.lockScreenHooksCount > 0) {
-                    StatusPill(
-                        text = stringResource(R.string.pill_lock_hooks, beacon.lockScreenHooksCount),
-                        ok = true
-                    )
+            val gapPills = buildList {
+                when (rootAvailable) {
+                    false -> add(stringResource(R.string.pill_root_no) to true)
+                    null -> add(stringResource(R.string.pill_root_checking) to false)
+                    true -> Unit
                 }
-                if (beacon != null && beacon.oemHooksCount > 0) {
-                    StatusPill(
-                        text = stringResource(R.string.pill_oem_hooks, beacon.oemHooksCount),
-                        ok = true
-                    )
+                if (beacon == null) {
+                    add(stringResource(R.string.pill_sys_inactive) to true)
                 }
-                if (daemonStatus.batteryPercent in 0..100) {
-                    StatusPill(
-                        text = stringResource(R.string.pill_battery, daemonStatus.batteryPercent),
-                        ok = daemonStatus.batteryPercent > config.minBatteryPercent
-                    )
+                if (!daemonStatus.connected) {
+                    add(stringResource(R.string.pill_daemon_down) to true)
+                }
+                if (config.lockScreenKeepAlive && beacon != null && beacon.lockScreenHooksCount == 0) {
+                    add(stringResource(R.string.pill_lock_hooks_missing) to true)
+                }
+                if (config.minBatteryPercent > 0 && daemonStatus.batteryPercent in 0..config.minBatteryPercent) {
+                    add(stringResource(R.string.pill_battery_low, daemonStatus.batteryPercent) to true)
+                }
+            }
+            if (gapPills.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    gapPills.forEach { (text, isError) ->
+                        StatusPill(text = text, isError = isError)
+                    }
                 }
             }
 
@@ -397,10 +380,10 @@ private fun HeroStatusCard(
 }
 
 @Composable
-private fun StatusPill(text: String, ok: Boolean) {
+private fun StatusPill(text: String, isError: Boolean) {
     Surface(
         shape = RoundedCornerShape(50),
-        color = if (ok) Color.Black.copy(alpha = 0.14f) else MaterialTheme.colorScheme.error.copy(alpha = 0.2f)
+        color = if (isError) MaterialTheme.colorScheme.error.copy(alpha = 0.2f) else Color.Black.copy(alpha = 0.14f)
     ) {
         Text(
             text = text,

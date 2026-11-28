@@ -2,44 +2,39 @@
 <resources>
     <string name="app_name">PhantomStage</string>
     <string name="module_description">无需 Hook 目标应用，在锁屏或熄灭物理屏幕状态下于隔离虚拟屏持续运行。</string>
-    <string name="tile_blackout_label">物理息屏</string>
+    <string name="tile_blackout_label">物理熄屏</string>
     <string name="tile_stage_label">一键挂机</string>
 
     <string name="tile_state_blackout_on">屏幕已熄灭</string>
     <string name="tile_state_staged_count">%1$d 个挂机中</string>
     <string name="tile_state_ready">待命</string>
-    <string name="tile_stage_tap_unstage">%1$d 个运行中 · 点击归还</string>
+    <string name="tile_stage_tap_unstage">%1$d 个挂机中 · 点击归还</string>
     <string name="tile_stage_tap_stage">点击挂起当前应用</string>
 
     <string name="tab_console">控制台</string>
     <string name="tab_apps">白名单</string>
-    <string name="tab_rules">规则设置</string>
+    <string name="tab_rules">设置</string>
 
-    <string name="status_ready_lockstage">已就绪 · 锁屏持续挂机</string>
-    <string name="status_ready_blackout">已就绪 · 仅熄屏兼容模式</string>
+    <string name="status_ready">已就绪</string>
     <string name="status_blackout_active">物理屏幕已熄灭</string>
     <string name="status_daemon_down">后台服务尚未启动</string>
     <string name="status_hook_self_only">系统框架尚未生效 — 请重启设备</string>
     <string name="status_hook_inactive">模块未在 LSPosed 中启用</string>
     <string name="status_no_root">尚未授予 Root 权限</string>
-    <string name="status_build_mismatch">系统插件版本不一致（系统端为“%1$s”，当前为“%2$s”），请重启设备后同步。</string>
+    <string name="status_build_mismatch">系统侧模块版本不一致（已加载“%1$s”，当前为“%2$s”），请重启设备后生效。</string>
     <string name="hero_front_app">当前前台：%1$s</string>
 
-    <string name="pill_root_ok">Root 已授权</string>
     <string name="pill_root_no">未获 Root</string>
-    <string name="pill_root_checking">检测权限中…</string>
-    <string name="pill_sys_active">框架已注入</string>
-    <string name="pill_sys_inactive">框架未加载</string>
-    <string name="pill_daemon_up">后台服务正常</string>
+    <string name="pill_root_checking">检测 Root 中…</string>
+    <string name="pill_sys_inactive">系统框架未加载</string>
     <string name="pill_daemon_down">后台服务离线</string>
-    <string name="pill_lock_hooks">锁屏保护 %1$d 项</string>
-    <string name="pill_oem_hooks">防冻结保护 %1$d 项</string>
-    <string name="pill_battery">电量 %1$d%%</string>
+    <string name="pill_lock_hooks_missing">锁屏保护未生效</string>
+    <string name="pill_battery_low">电量过低 %1$d%%</string>
 
     <string name="action_start_daemon">启动后台服务</string>
     <string name="action_starting_daemon">启动中…</string>
     <string name="action_exit_blackout">点亮物理屏幕</string>
-    <string name="action_test_blackout_5s">5 秒息屏测试</string>
+    <string name="action_test_blackout_5s">5 秒熄屏测试</string>
     <string name="action_testing_blackout_countdown">恢复亮屏 %1$ds</string>
     <string name="action_toggle_blackout">仅熄灭物理屏</string>
     <string name="action_create_vd">预建虚拟屏</string>
@@ -61,8 +56,8 @@
     <string name="preview_rotate">旋转画面</string>
     <string name="preview_touch_hint">支持触控 · 可直接点击或滑动画面</string>
     <string name="preview_close">关闭</string>
-    <string name="empty_staged_title">暂无后台挂机中的应用</string>
-    <string name="empty_staged_desc">将应用加入白名单并停留在前台时，按电源键锁屏即可转入后台继续运行；也可以从下方主屏列表中手动挂起。</string>
+    <string name="empty_staged_title">暂无挂机中的应用</string>
+    <string name="empty_staged_desc">白名单应用位于前台时，按电源键锁屏即可转入后台继续运行；也可直接从下方列表手动挂起。</string>
     <string name="badge_display_frames">虚拟屏 #%1$d · %2$d 帧</string>
     <string name="badge_running">运行中</string>
     <string name="badge_user_profile">分身 U%1$d</string>
@@ -73,7 +68,7 @@
     <string name="action_stage_task">挂起后台</string>
 
     <string name="section_diagnostics">系统诊断与高级控制</string>
-    <string name="diag_sys_waiting">等待 system_server 状态信标：请确认已在 LSPosed 中勾选「系统框架」作用域并重启设备。</string>
+    <string name="diag_sys_waiting">尚未收到系统框架状态回报：请确认已在 LSPosed 中启用本模块、勾选「系统框架」并重启设备。</string>
 
     <string name="apps_title_count">应用白名单（已选 %1$d 个）</string>
     <string name="apps_search_hint">搜索应用名称或包名</string>
@@ -99,12 +94,12 @@
     <string name="rules_section_blackout">仅熄灭屏幕（兼容模式）</string>
     <string name="rules_blackout_overridden_hint">上方已开启「按电源键自动挂起并锁屏」，以下兼容项暂不生效。</string>
     <string name="rule_blackout_staged_title">存在后台任务时按电源键仅熄屏</string>
-    <string name="rule_blackout_staged_desc">关闭锁屏保活后，若已有后台任务，按电源键仅关闭主屏显示面板供电，不触发系统锁屏。</string>
+    <string name="rule_blackout_staged_desc">未开启「按电源键自动挂起并锁屏」且存在后台任务时，按电源键仅关闭主屏面板供电，不触发系统锁屏。</string>
     <string name="rule_blackout_front_title">白名单在前台时按电源键仅熄屏</string>
-    <string name="rule_blackout_front_desc">关闭锁屏保活后，白名单应用位于前台时按电源键直接熄灭物理屏幕显示。</string>
+    <string name="rule_blackout_front_desc">未开启「按电源键自动挂起并锁屏」且白名单应用在前台时，按电源键直接关闭主屏面板供电。</string>
 
     <string name="rules_section_safety">安全保护</string>
-    <string name="rule_timeout_title">单次息屏超时保护</string>
+    <string name="rule_timeout_title">单次熄屏超时保护</string>
     <string name="rule_timeout_desc">在仅熄屏兼容模式下，达到设定时长后自动恢复亮屏，避免长时间忘记退出。</string>
     <string name="timeout_minutes">%1$d 分钟</string>
     <string name="rule_battery_title">低电量自动亮屏</string>
@@ -112,14 +107,14 @@
     <string name="rule_battery_off">已关闭保护（0%）</string>
 
     <string name="rules_section_vd">虚拟屏画质与尺寸</string>
-    <string name="rule_vd_desc_native">当前：跟随主屏原生（%1$d × %2$d，%3$d DPI，自动横竖屏），将在下次新建虚拟屏时生效。</string>
-    <string name="rule_vd_desc_fixed">当前：固定 %1$d × %2$d，%3$d DPI（自动跟随应用横竖屏），将在下次新建虚拟屏时生效。</string>
+    <string name="rule_vd_desc_native">跟随主屏原生（%1$d×%2$d · %3$d DPI，自动横竖屏），新建虚拟屏时生效。</string>
+    <string name="rule_vd_desc_fixed">固定尺寸（%1$d×%2$d · %3$d DPI，自动横竖屏），新建虚拟屏时生效。</string>
     <string name="vd_preset_native">跟随主屏原生（默认）</string>
     <string name="vd_preset_compact">720×1280 · 省电</string>
     <string name="vd_preset_phone_hd">1080×2400 · 手机高清</string>
     <string name="vd_preset_tablet">1200×1920 · 平板</string>
     <string name="vd_preset_custom">自定义…</string>
-    <string name="vd_preset_custom_value">自定义 (%1$d×%2$d · %3$d)</string>
+    <string name="vd_preset_custom_value">自定义（%1$d×%2$d · %3$d DPI）</string>
     <string name="vd_custom_dialog_title">自定义分辨率与 DPI</string>
     <string name="vd_custom_dialog_hint">只需填写一组宽高，横竖屏会自动跟随目标应用。</string>
     <string name="vd_custom_width_label">宽度 (px)</string>
@@ -151,7 +146,7 @@
     <string name="module_status_title">系统与服务诊断</string>
     <string name="module_status_ready">运行正常</string>
     <string name="module_status_checking">正在检测状态…</string>
-    <string name="module_status_restart">需要重启设备以同步系统 Hook</string>
+    <string name="module_status_restart">请重启设备以生效最新模块</string>
     <string name="module_status_daemon_offline">后台服务尚未启动</string>
     <string name="module_status_error">缺少 Root 权限或模块未激活</string>
     <string name="module_status_accessibility">模块状态：%1$s</string>
@@ -181,4 +176,11 @@
     <string name="appearance_lang_system">跟随系统</string>
     <string name="appearance_lang_zh">简体中文</string>
     <string name="appearance_lang_en">English</string>
+
+    <string name="about_title">关于 PhantomStage</string>
+    <string name="about_desc">基于 Root 与 LSPosed 的后台虚拟屏挂机工具，无需 Hook 目标应用，支持锁屏持续运行、60fps 实时预览与远程触控。</string>
+    <string name="about_version_label">版本</string>
+    <string name="about_license_label">开源协议</string>
+    <string name="about_github_title">GitHub 开源仓库</string>
+    <string name="about_open_link_cd">打开链接</string>
 </resources>
