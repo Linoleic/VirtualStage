@@ -1,6 +1,7 @@
 package com.phantomstage.daemon;
 
 import android.graphics.Bitmap;
+import android.graphics.Matrix;
 import android.media.Image;
 import android.util.Log;
 import com.phantomstage.model.PreviewPacketCodec;
@@ -61,7 +62,7 @@ final class FrameCaptureService {
 
     void handlePreviewStream(String cmdLine, OutputStream rawOut) throws IOException {
         DaemonCommandParser.StreamRequest req = DaemonCommandParser.parseStreamRequest(cmdLine);
-        long minIntervalMs = Math.max(40L, 1000L / req.targetFps);
+        long minIntervalMs = Math.max(33L, 1000L / req.targetFps);
 
         DataOutputStream out = new DataOutputStream(new BufferedOutputStream(rawOut));
         long lastSentSeq = -1L;
@@ -75,22 +76,23 @@ final class FrameCaptureService {
                 out.flush();
                 break;
             }
-            long now = System.currentTimeMillis();
-            long elapsedSincePush = now - lastPushMs;
+            long pushStartMs = System.currentTimeMillis();
+            long elapsedSincePush = pushStartMs - lastPushMs;
             if (lastSentSeq < 0 || elapsedSincePush >= minIntervalMs) {
                 CaptureResult res = captureSlotJpeg(slot, req.maxEdge, req.quality, lastSentSeq);
                 if (res.status == StageConstants.PREVIEW_STATUS_FRAME && res.jpeg != null) {
                     PreviewPacketCodec.writePacket(out, StageConstants.PREVIEW_STATUS_FRAME, res.width, res.height, res.frameSeq, res.jpeg);
                     out.flush();
                     lastSentSeq = res.frameSeq;
-                    lastPushMs = System.currentTimeMillis();
-                    lastHeartbeatMs = lastPushMs;
+                    lastPushMs = pushStartMs;
+                    lastHeartbeatMs = System.currentTimeMillis();
                     continue;
                 }
             }
 
             if (System.currentTimeMillis() - lastHeartbeatMs >= 650L) {
-                PreviewPacketCodec.writePacket(out, StageConstants.PREVIEW_STATUS_UNCHANGED, slot.width, slot.height, Math.max(0L, lastSentSeq), null);
+                VirtualDisplayPool.DisplayGeometry geo = pool.queryDisplayGeometry(slot);
+                PreviewPacketCodec.writePacket(out, StageConstants.PREVIEW_STATUS_UNCHANGED, geo.logicalWidth, geo.logicalHeight, Math.max(0L, lastSentSeq), null);
                 out.flush();
                 lastHeartbeatMs = System.currentTimeMillis();
             }
@@ -167,29 +169,38 @@ final class FrameCaptureService {
         }
 
         Bitmap cropped = null;
+        Bitmap rotated = null;
         Bitmap scaled = null;
+        VirtualDisplayPool.DisplayGeometry geo = pool.queryDisplayGeometry(slot);
         try {
             Bitmap active = copiedBmp;
             if (active.getWidth() != imgW || active.getHeight() != imgH) {
                 cropped = Bitmap.createBitmap(active, 0, 0, imgW, imgH);
                 active = cropped;
             }
-            int longest = Math.max(imgW, imgH);
+            if (geo.rotation != 0) {
+                Matrix matrix = new Matrix();
+                matrix.postRotate(H264StreamCodec.uprightRotationDegrees(geo.rotation));
+                rotated = Bitmap.createBitmap(active, 0, 0, active.getWidth(), active.getHeight(), matrix, true);
+                active = rotated;
+            }
+            int longest = Math.max(active.getWidth(), active.getHeight());
             if (maxEdge > 0 && longest > maxEdge) {
                 float scale = (float) maxEdge / (float) longest;
-                int tw = Math.max(1, Math.round(imgW * scale));
-                int th = Math.max(1, Math.round(imgH * scale));
+                int tw = Math.max(1, Math.round(active.getWidth() * scale));
+                int th = Math.max(1, Math.round(active.getHeight() * scale));
                 scaled = Bitmap.createScaledBitmap(active, tw, th, true);
                 active = scaled;
             }
             ByteArrayOutputStream baos = new ByteArrayOutputStream(32 * 1024);
             active.compress(Bitmap.CompressFormat.JPEG, quality, baos);
-            return new CaptureResult(StageConstants.PREVIEW_STATUS_FRAME, imgW, imgH, seq, baos.toByteArray());
+            return new CaptureResult(StageConstants.PREVIEW_STATUS_FRAME, geo.logicalWidth, geo.logicalHeight, seq, baos.toByteArray());
         } catch (Throwable t) {
             Log.w(TAG, "captureSlotJpeg failed on D#" + slot.displayId + ": " + t.getMessage());
-            return new CaptureResult(StageConstants.PREVIEW_STATUS_UNAVAILABLE, imgW, imgH, seq, null);
+            return new CaptureResult(StageConstants.PREVIEW_STATUS_UNAVAILABLE, geo.logicalWidth, geo.logicalHeight, seq, null);
         } finally {
             if (scaled != null && !scaled.isRecycled()) scaled.recycle();
+            if (rotated != null && !rotated.isRecycled()) rotated.recycle();
             if (cropped != null && !cropped.isRecycled()) cropped.recycle();
             if (copiedBmp != null && !copiedBmp.isRecycled()) copiedBmp.recycle();
         }

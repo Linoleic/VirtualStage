@@ -50,6 +50,7 @@ import org.json.JSONObject;
 public final class StageDaemon {
     private static final String TAG = StageConstants.DAEMON_TAG;
     private static final String APP_PACKAGE = "io.github.linoleic.phantomstage";
+    private static final String DAEMON_APK_PATH = resolveApkPath();
     private static final int FLAG_RECEIVER_INCLUDE_BACKGROUND = 0x01000000;
     private static final int MAX_CLIENT_THREADS = 16;
 
@@ -62,11 +63,18 @@ public final class StageDaemon {
     private final AtomicBoolean running = new AtomicBoolean(true);
     private final VirtualDisplayPool displayPool;
     private final FrameCaptureService captureService;
+    private final H264PreviewService h264Service;
+    private final InputInjectionService inputService;
     private final VirtualDisplayPool.TaskQuery taskQuery = this::queryTasksOnDisplay;
 
     private volatile LocalServerSocket serverSocket;
     private PowerManager.WakeLock wakeLock;
     private int cachedAppUid = -1;
+
+    private static String resolveApkPath() {
+        String cp = System.getenv("CLASSPATH");
+        return cp != null ? cp.trim() : "";
+    }
 
     private StageDaemon(Context ctx) throws Exception {
         this.systemContext = ctx;
@@ -80,6 +88,8 @@ public final class StageDaemon {
 
         this.displayPool = new VirtualDisplayPool(displayManager, powerManager);
         this.captureService = new FrameCaptureService(displayPool, running);
+        this.h264Service = new H264PreviewService(displayPool, running);
+        this.inputService = new InputInjectionService(displayPool, running);
         refreshAppUid();
     }
 
@@ -278,6 +288,14 @@ public final class StageDaemon {
                 captureService.handlePreviewStream(trimmed, rawOut);
                 return;
             }
+            if (upper.startsWith("PREVIEW_H264")) {
+                h264Service.handleH264Stream(trimmed, rawOut);
+                return;
+            }
+            if (upper.startsWith("INPUT_STREAM")) {
+                inputService.handleInputStream(trimmed, rawIn);
+                return;
+            }
             String resp = handleCommand(trimmed);
             byte[] respBytes = (resp + "\n").getBytes(StandardCharsets.UTF_8);
             rawOut.write(respBytes);
@@ -294,12 +312,16 @@ public final class StageDaemon {
             String op = parts[0].toUpperCase();
             switch (op) {
                 case "PING":
-                    return new JSONObject().put("ok", true).put("pid", Process.myPid()).toString();
+                    return new JSONObject()
+                            .put("ok", true)
+                            .put("pid", Process.myPid())
+                            .put("apkPath", DAEMON_APK_PATH)
+                            .toString();
                 case "STATUS":
                     return buildStatusJson().toString();
                 case "ENSURE_VD": {
                     StageConfig cfg = readConfig();
-                    int id = displayPool.ensureVirtualDisplay(cfg.getVirtualWidth(), cfg.getVirtualHeight(), cfg.getVirtualDpi(), taskQuery);
+                    int id = displayPool.ensureVirtualDisplayForConfig(cfg, taskQuery);
                     return buildStatusJson().put("vdId", id).toString();
                 }
                 case "RELEASE_VD":
@@ -347,6 +369,24 @@ public final class StageDaemon {
                 }
                 case "PREVIEW":
                     return buildPreviewJson().toString();
+                case "INPUT_TAP": {
+                    DaemonCommandParser.InputTapRequest req = DaemonCommandParser.parseInputTap(cmdLine);
+                    if (req == null) return errorJson("invalid INPUT_TAP args");
+                    boolean injected = inputService.injectTap(req.displayId, req.x, req.y);
+                    return new JSONObject().put("ok", true).put("injected", injected).toString();
+                }
+                case "INPUT_KEY": {
+                    DaemonCommandParser.InputKeyRequest req = DaemonCommandParser.parseInputKey(cmdLine);
+                    if (req == null) return errorJson("invalid INPUT_KEY args");
+                    boolean injected = inputService.injectKey(req.displayId, req.keyCode);
+                    return new JSONObject().put("ok", true).put("injected", injected).toString();
+                }
+                case "ROTATE_VD": {
+                    if (parts.length < 2) return errorJson("missing displayId");
+                    int did = Integer.parseInt(parts[1]);
+                    int rot = displayPool.toggleDisplayRotation(did);
+                    return new JSONObject().put("ok", rot >= 0).put("displayId", did).put("rotation", rot).toString();
+                }
                 case "SHUTDOWN":
                     unstageAllTasks();
                     displayPool.releaseAll();
@@ -393,10 +433,20 @@ public final class StageDaemon {
 
     private int stageTask(int taskId) throws Exception {
         StageConfig cfg = readConfig();
-        int targetVd = displayPool.allocateSlotForTask(taskId, cfg, taskQuery);
+        Boolean preferLandscape = null;
+        try {
+            for (TaskSummary t : queryTasksOnDisplay(0)) {
+                if (t.taskId == taskId) {
+                    preferLandscape = t.isLandscape;
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        int targetVd = displayPool.allocateSlotForTask(taskId, cfg, preferLandscape, taskQuery);
         moveRootTaskMethod.invoke(atm, taskId, targetVd);
         syncWakeLock();
-        Log.i(TAG, "Staged task #" + taskId + " -> D#" + targetVd + " (active VDs=" + displayPool.snapshotSlots().size() + ")");
+        Log.i(TAG, "Staged task #" + taskId + " -> D#" + targetVd + " (preferLand=" + preferLandscape + ", active VDs=" + displayPool.snapshotSlots().size() + ")");
         return taskId;
     }
 
@@ -514,6 +564,8 @@ public final class StageDaemon {
                 .put("lastFrameMs", displayPool.getLastFrameMs())
                 .put("wakeLockHeld", wakeLock != null && wakeLock.isHeld())
                 .put("batteryPercent", readBatteryPercent())
+                .put("inputReady", inputService.isReady())
+                .put("inputBackend", inputService.getBackendName())
                 .put("stagedTasks", toJsonArray(staged))
                 .put("display0Tasks", toJsonArray(d0));
     }
@@ -566,15 +618,28 @@ public final class StageDaemon {
                 pkg = (String) top.getClass().getMethod("getPackageName").invoke(top);
             }
             boolean isHome = false;
+            Boolean isLandscape = null;
             try {
                 Object cfg = c.getField("configuration").get(obj);
+                int orient = cfg.getClass().getField("orientation").getInt(cfg);
+                if (orient == 2) {
+                    isLandscape = Boolean.TRUE;
+                } else if (orient == 1) {
+                    isLandscape = Boolean.FALSE;
+                }
                 Object winCfg = cfg.getClass().getField("windowConfiguration").get(cfg);
                 int actType = (int) winCfg.getClass().getMethod("getActivityType").invoke(winCfg);
                 isHome = (actType == 2 || actType == 3); // ACTIVITY_TYPE_HOME or RECENTS
+                if (isLandscape == null) {
+                    android.graphics.Rect bounds = (android.graphics.Rect) winCfg.getClass().getMethod("getBounds").invoke(winCfg);
+                    if (bounds != null && !bounds.isEmpty()) {
+                        isLandscape = bounds.width() > bounds.height();
+                    }
+                }
             } catch (Throwable ignored) {
             }
             if (!pkg.isEmpty()) {
-                out.add(new TaskSummary(taskId, pkg, topStr, dId, userId, visible, isRunning, isHome));
+                out.add(new TaskSummary(taskId, pkg, topStr, dId, userId, visible, isRunning, isHome, isLandscape));
             }
         }
         return out;
@@ -597,9 +662,10 @@ public final class StageDaemon {
         final boolean visible;
         final boolean isRunning;
         final boolean isHome;
+        final Boolean isLandscape;
         long slotFrames = 0L;
 
-        TaskSummary(int taskId, String packageName, String topActivity, int displayId, int userId, boolean visible, boolean isRunning, boolean isHome) {
+        TaskSummary(int taskId, String packageName, String topActivity, int displayId, int userId, boolean visible, boolean isRunning, boolean isHome, Boolean isLandscape) {
             this.taskId = taskId;
             this.packageName = packageName;
             this.topActivity = topActivity;
@@ -608,6 +674,7 @@ public final class StageDaemon {
             this.visible = visible;
             this.isRunning = isRunning;
             this.isHome = isHome;
+            this.isLandscape = isLandscape;
         }
     }
 }

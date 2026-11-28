@@ -2,6 +2,7 @@ package com.phantomstage.ui
 
 import android.app.Activity
 import android.os.Build
+import android.view.WindowManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,12 +17,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -36,9 +39,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.phantomstage.R
 import com.phantomstage.model.StageConfig
@@ -56,8 +61,7 @@ private data class VdPreset(
 private val VD_PRESETS = listOf(
     VdPreset(720, 1280, 320, R.string.vd_preset_compact),
     VdPreset(1080, 2400, 420, R.string.vd_preset_phone_hd),
-    VdPreset(1920, 1200, 320, R.string.vd_preset_tablet_land),
-    VdPreset(1200, 1920, 320, R.string.vd_preset_tablet_port)
+    VdPreset(1200, 1920, 320, R.string.vd_preset_tablet)
 )
 
 private val TIMEOUT_PRESETS = listOf(30, 60, 120, 240, 480)
@@ -330,6 +334,50 @@ private fun VirtualDisplayCard(
     config: StageConfig,
     onChange: (StageConfig) -> Unit
 ) {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val (mainShort, mainLong, mainDpi) = remember(context, configuration) {
+        val wm = context.getSystemService(WindowManager::class.java)
+        val bounds = wm?.maximumWindowMetrics?.bounds
+        val rawW = bounds?.width() ?: context.resources.displayMetrics.widthPixels
+        val rawH = bounds?.height() ?: context.resources.displayMetrics.heightPixels
+        val dpi = configuration.densityDpi
+            .takeIf { it > 0 }
+            ?: context.resources.displayMetrics.densityDpi
+        Triple(minOf(rawW, rawH), maxOf(rawW, rawH), dpi)
+    }
+    var showCustomDialog by remember { mutableStateOf(false) }
+
+    val matchedPreset = VD_PRESETS.any { preset ->
+        config.virtualWidth == preset.width &&
+            config.virtualHeight == preset.height &&
+            config.virtualDpi == preset.dpi
+    }
+    val isCustomSelected = !config.matchMainDisplay && !matchedPreset
+
+    if (showCustomDialog) {
+        CustomVirtualDisplayDialog(
+            initialWidth = if (config.matchMainDisplay) mainShort else config.virtualWidth,
+            initialHeight = if (config.matchMainDisplay) mainLong else config.virtualHeight,
+            initialDpi = if (config.matchMainDisplay) mainDpi else config.virtualDpi,
+            mainShort = mainShort,
+            mainLong = mainLong,
+            mainDpi = mainDpi,
+            onDismiss = { showCustomDialog = false },
+            onConfirm = { width, height, dpi ->
+                showCustomDialog = false
+                onChange(
+                    config.copy(
+                        matchMainDisplay = false,
+                        virtualWidth = width,
+                        virtualHeight = height,
+                        virtualDpi = dpi
+                    )
+                )
+            }
+        )
+    }
+
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp)
@@ -341,7 +389,11 @@ private fun VirtualDisplayCard(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = stringResource(R.string.rule_vd_desc, config.virtualWidth, config.virtualHeight, config.virtualDpi),
+                text = if (config.matchMainDisplay) {
+                    stringResource(R.string.rule_vd_desc_native, mainShort, mainLong, mainDpi)
+                } else {
+                    stringResource(R.string.rule_vd_desc_fixed, config.virtualWidth, config.virtualHeight, config.virtualDpi)
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -349,8 +401,14 @@ private fun VirtualDisplayCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                FilterChip(
+                    selected = config.matchMainDisplay,
+                    onClick = { onChange(config.copy(matchMainDisplay = true)) },
+                    label = { Text(stringResource(R.string.vd_preset_native)) }
+                )
                 VD_PRESETS.forEach { preset ->
-                    val selected = config.virtualWidth == preset.width &&
+                    val selected = !config.matchMainDisplay &&
+                        config.virtualWidth == preset.width &&
                         config.virtualHeight == preset.height &&
                         config.virtualDpi == preset.dpi
                     FilterChip(
@@ -358,6 +416,7 @@ private fun VirtualDisplayCard(
                         onClick = {
                             onChange(
                                 config.copy(
+                                    matchMainDisplay = false,
                                     virtualWidth = preset.width,
                                     virtualHeight = preset.height,
                                     virtualDpi = preset.dpi
@@ -367,9 +426,146 @@ private fun VirtualDisplayCard(
                         label = { Text(stringResource(preset.labelRes)) }
                     )
                 }
+                FilterChip(
+                    selected = isCustomSelected,
+                    onClick = { showCustomDialog = true },
+                    label = {
+                        Text(
+                            if (isCustomSelected) {
+                                stringResource(R.string.vd_preset_custom_value, config.virtualWidth, config.virtualHeight, config.virtualDpi)
+                            } else {
+                                stringResource(R.string.vd_preset_custom)
+                            }
+                        )
+                    }
+                )
             }
         }
     }
+}
+
+@Composable
+private fun CustomVirtualDisplayDialog(
+    initialWidth: Int,
+    initialHeight: Int,
+    initialDpi: Int,
+    mainShort: Int,
+    mainLong: Int,
+    mainDpi: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int, Int, Int) -> Unit
+) {
+    var widthText by remember { mutableStateOf(initialWidth.toString()) }
+    var heightText by remember { mutableStateOf(initialHeight.toString()) }
+    var dpiText by remember { mutableStateOf(initialDpi.toString()) }
+    var hasError by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.vd_custom_dialog_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(R.string.vd_custom_dialog_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = widthText,
+                        onValueChange = {
+                            widthText = it.filter(Char::isDigit)
+                            hasError = false
+                        },
+                        label = { Text(stringResource(R.string.vd_custom_width_label)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = heightText,
+                        onValueChange = {
+                            heightText = it.filter(Char::isDigit)
+                            hasError = false
+                        },
+                        label = { Text(stringResource(R.string.vd_custom_height_label)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                OutlinedTextField(
+                    value = dpiText,
+                    onValueChange = {
+                        dpiText = it.filter(Char::isDigit)
+                        hasError = false
+                    },
+                    label = { Text(stringResource(R.string.vd_custom_dpi_label)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextButton(
+                    onClick = {
+                        val halfW = StageConfig.sanitizeDimension(mainShort / 2, StageConfig.MIN_VIRTUAL_WIDTH, StageConfig.MAX_VIRTUAL_WIDTH)
+                        val halfH = StageConfig.sanitizeDimension(mainLong / 2, StageConfig.MIN_VIRTUAL_HEIGHT, StageConfig.MAX_VIRTUAL_HEIGHT)
+                        val halfDpi = (mainDpi / 2).coerceIn(StageConfig.MIN_VIRTUAL_DPI, StageConfig.MAX_VIRTUAL_DPI)
+                        widthText = halfW.toString()
+                        heightText = halfH.toString()
+                        dpiText = halfDpi.toString()
+                        hasError = false
+                    }
+                ) {
+                    Text(stringResource(R.string.vd_custom_fill_half))
+                }
+                if (hasError) {
+                    Text(
+                        text = stringResource(
+                            R.string.vd_custom_invalid_range,
+                            StageConfig.MIN_VIRTUAL_WIDTH,
+                            StageConfig.MAX_VIRTUAL_WIDTH,
+                            StageConfig.MIN_VIRTUAL_DPI,
+                            StageConfig.MAX_VIRTUAL_DPI
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val w = widthText.toIntOrNull()
+                    val h = heightText.toIntOrNull()
+                    val dpi = dpiText.toIntOrNull()
+                    if (w == null || h == null || dpi == null ||
+                        w !in StageConfig.MIN_VIRTUAL_WIDTH..StageConfig.MAX_VIRTUAL_WIDTH ||
+                        h !in StageConfig.MIN_VIRTUAL_HEIGHT..StageConfig.MAX_VIRTUAL_HEIGHT ||
+                        dpi !in StageConfig.MIN_VIRTUAL_DPI..StageConfig.MAX_VIRTUAL_DPI
+                    ) {
+                        hasError = true
+                    } else {
+                        onConfirm(
+                            StageConfig.sanitizeDimension(w, StageConfig.MIN_VIRTUAL_WIDTH, StageConfig.MAX_VIRTUAL_WIDTH),
+                            StageConfig.sanitizeDimension(h, StageConfig.MIN_VIRTUAL_HEIGHT, StageConfig.MAX_VIRTUAL_HEIGHT),
+                            dpi
+                        )
+                    }
+                }
+            ) {
+                Text(stringResource(R.string.dialog_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.dialog_cancel))
+            }
+        }
+    )
 }
 
 @Composable

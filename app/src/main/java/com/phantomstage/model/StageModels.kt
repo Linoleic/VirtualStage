@@ -42,6 +42,7 @@ data class StageConfig(
     val keepScreenOnWhileStaged: Boolean = false,
     val blackoutTimeoutMinutes: Int = 120,
     val minBatteryPercent: Int = 15,
+    val matchMainDisplay: Boolean = true,
     val virtualWidth: Int = 720,
     val virtualHeight: Int = 1280,
     val virtualDpi: Int = 320
@@ -56,12 +57,23 @@ data class StageConfig(
         put("keepScreenOnWhileStaged", keepScreenOnWhileStaged)
         put("blackoutTimeoutMinutes", blackoutTimeoutMinutes)
         put("minBatteryPercent", minBatteryPercent)
+        put("matchMainDisplay", matchMainDisplay)
         put("virtualWidth", virtualWidth)
         put("virtualHeight", virtualHeight)
         put("virtualDpi", virtualDpi)
     }.toString()
 
     companion object {
+        const val MIN_VIRTUAL_WIDTH = 360
+        const val MAX_VIRTUAL_WIDTH = 4096
+        const val MIN_VIRTUAL_HEIGHT = 360
+        const val MAX_VIRTUAL_HEIGHT = 4096
+        const val MIN_VIRTUAL_DPI = 120
+        const val MAX_VIRTUAL_DPI = 640
+
+        fun sanitizeDimension(value: Int, min: Int, max: Int): Int =
+            value.coerceIn(min, max) and 1.inv()
+
         fun fromJson(raw: String?): StageConfig {
             if (raw.isNullOrBlank()) return StageConfig()
             return try {
@@ -84,9 +96,10 @@ data class StageConfig(
                     keepScreenOnWhileStaged = obj.optBoolean("keepScreenOnWhileStaged", false),
                     blackoutTimeoutMinutes = obj.optInt("blackoutTimeoutMinutes", 120).coerceIn(1, 1440),
                     minBatteryPercent = obj.optInt("minBatteryPercent", 15).coerceIn(0, 80),
-                    virtualWidth = obj.optInt("virtualWidth", 720).coerceIn(360, 2160),
-                    virtualHeight = obj.optInt("virtualHeight", 1280).coerceIn(640, 3840),
-                    virtualDpi = obj.optInt("virtualDpi", 320).coerceIn(160, 640)
+                    matchMainDisplay = obj.optBoolean("matchMainDisplay", true),
+                    virtualWidth = sanitizeDimension(obj.optInt("virtualWidth", 720), MIN_VIRTUAL_WIDTH, MAX_VIRTUAL_WIDTH),
+                    virtualHeight = sanitizeDimension(obj.optInt("virtualHeight", 1280), MIN_VIRTUAL_HEIGHT, MAX_VIRTUAL_HEIGHT),
+                    virtualDpi = obj.optInt("virtualDpi", 320).coerceIn(MIN_VIRTUAL_DPI, MAX_VIRTUAL_DPI)
                 )
             } catch (_: Throwable) {
                 StageConfig()

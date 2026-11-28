@@ -17,11 +17,15 @@ import com.phantomstage.util.RootShellExecutor
 import java.io.BufferedInputStream
 import java.io.BufferedReader
 import java.io.BufferedWriter
+import java.io.Closeable
 import java.io.DataInputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
+import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -38,9 +42,28 @@ internal object DaemonClient {
     }
 
     fun ensureDaemonRunning(context: Context): Boolean {
-        if (sendCommand("PING") != null) return true
-        val apkPath = context.applicationInfo.sourceDir
-        val cmd = "nohup sh -c 'CLASSPATH=$apkPath /system/bin/app_process /system/bin com.phantomstage.daemon.StageDaemon' >/dev/null 2>&1 </dev/null &"
+        val expectedApkPath = context.applicationInfo.sourceDir
+        val pingRaw = sendCommand("PING")
+        if (pingRaw != null) {
+            val daemonApkPath = runCatching {
+                org.json.JSONObject(pingRaw).optString("apkPath", "")
+            }.getOrDefault("")
+            if (daemonApkPath == expectedApkPath) {
+                return true
+            }
+            val status = queryStatus()
+            if (!status.connected || status.stagedTasks.isNotEmpty()) {
+                return true
+            }
+            sendCommand("SHUTDOWN")
+            for (i in 0 until 15) {
+                Thread.sleep(100)
+                if (sendCommand("PING") == null) {
+                    break
+                }
+            }
+        }
+        val cmd = "nohup sh -c 'CLASSPATH=$expectedApkPath /system/bin/app_process /system/bin com.phantomstage.daemon.StageDaemon' >/dev/null 2>&1 </dev/null &"
         val launched = RootShellExecutor.default.executeCommand(cmd, timeoutSeconds = 5)
         if (!launched) return false
         repeat(30) {
@@ -210,6 +233,64 @@ internal object DaemonClient {
             runCatching { sock.close() }
         }
     }.conflate()
+
+    class InputSession internal constructor(
+        val displayId: Int,
+        scope: CoroutineScope
+    ) : Closeable {
+        private val queue = Channel<String>(Channel.UNLIMITED)
+        @Volatile
+        private var closed = false
+        private val sock = LocalSocket()
+
+        private val writerJob = scope.launch(Dispatchers.IO) {
+            try {
+                sock.connect(LocalSocketAddress(StageConstants.DAEMON_SOCKET_NAME, LocalSocketAddress.Namespace.ABSTRACT))
+                val writer = BufferedWriter(OutputStreamWriter(sock.outputStream, StandardCharsets.UTF_8))
+                writer.write("INPUT_STREAM $displayId\n")
+                writer.flush()
+                for (line in queue) {
+                    writer.write(line)
+                    writer.flush()
+                }
+            } catch (t: Throwable) {
+                if (!closed) {
+                    Log.d(TAG, "InputSession D#$displayId ended: ${t.message}")
+                }
+            } finally {
+                runCatching { sock.close() }
+                queue.close()
+            }
+        }
+
+        fun sendTouch(action: Char, pointerId: Int, x: Float, y: Float) {
+            if (closed || !x.isFinite() || !y.isFinite()) return
+            val line = String.format(Locale.US, "T %c %d %.1f %.1f\n", action, pointerId, x, y)
+            queue.trySend(line)
+        }
+
+        fun sendKey(keyCode: Int) {
+            if (closed || keyCode <= 0) return
+            queue.trySend("K $keyCode\n")
+        }
+
+        fun sendReset() {
+            if (closed) return
+            queue.trySend("R\n")
+        }
+
+        override fun close() {
+            if (closed) return
+            closed = true
+            queue.trySend("R\n")
+            queue.close()
+            writerJob.cancel()
+            runCatching { sock.close() }
+        }
+    }
+
+    fun openInputSession(displayId: Int, scope: CoroutineScope): InputSession =
+        InputSession(displayId, scope)
 
     fun readBeacon(context: Context): StageBeacon? {
         val raw = Settings.Global.getString(context.contentResolver, StageConstants.SETTING_BEACON)

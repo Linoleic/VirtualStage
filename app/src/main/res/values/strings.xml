@@ -57,6 +57,9 @@
     <string name="preview_closed">Virtual display closed or task returned.</string>
     <string name="preview_pause">Pause</string>
     <string name="preview_resume">Resume</string>
+    <string name="preview_back">Back</string>
+    <string name="preview_rotate">Rotate</string>
+    <string name="preview_touch_hint">Interactive · Tap or drag preview</string>
     <string name="preview_close">Close</string>
     <string name="empty_staged_title">No apps staged yet</string>
     <string name="empty_staged_desc">Open a whitelisted app and press Power to lock and keep it running, or stage an active app from the list below.</string>
@@ -109,11 +112,21 @@
     <string name="rule_battery_off">Disabled (0%)</string>
 
     <string name="rules_section_vd">Virtual Display Size &amp; Density</string>
-    <string name="rule_vd_desc">Takes effect on newly created virtual displays (current: %1$d×%2$d, %3$d DPI).</string>
-    <string name="vd_preset_compact">720×1280 · Eco Phone</string>
-    <string name="vd_preset_phone_hd">1080×2400 · HD Phone</string>
-    <string name="vd_preset_tablet_land">1920×1200 · Tablet Wide</string>
-    <string name="vd_preset_tablet_port">1200×1920 · Tablet Tall</string>
+    <string name="rule_vd_desc_native">Matching main screen (%1$d×%2$d, %3$d DPI), with auto landscape/portrait. Takes effect on newly created virtual displays.</string>
+    <string name="rule_vd_desc_fixed">Fixed at %1$d×%2$d, %3$d DPI (auto-rotates to match app). Takes effect on newly created virtual displays.</string>
+    <string name="vd_preset_native">Match Main Screen (Default)</string>
+    <string name="vd_preset_compact">720×1280 · Eco</string>
+    <string name="vd_preset_phone_hd">1080×2400 · Phone HD</string>
+    <string name="vd_preset_tablet">1200×1920 · Tablet</string>
+    <string name="vd_preset_custom">Custom…</string>
+    <string name="vd_preset_custom_value">Custom (%1$d×%2$d · %3$d)</string>
+    <string name="vd_custom_dialog_title">Custom Resolution &amp; DPI</string>
+    <string name="vd_custom_dialog_hint">Enter one set of dimensions; orientation automatically follows the staged app.</string>
+    <string name="vd_custom_width_label">Width (px)</string>
+    <string name="vd_custom_height_label">Height (px)</string>
+    <string name="vd_custom_dpi_label">DPI (120–640)</string>
+    <string name="vd_custom_fill_half">Fill 50% of Main Screen</string>
+    <string name="vd_custom_invalid_range">Enter width/height in %1$d–%2$d and DPI in %3$d–%4$d.</string>
 
     <string name="action_reset_defaults">Reset Rules to Defaults</string>
     <string name="reset_confirm_title">Reset Rule Settings?</string>

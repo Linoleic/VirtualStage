@@ -38,7 +38,132 @@ final class DaemonCommandParser {
         }
     }
 
+    static final class H264StreamRequest {
+        final int displayId;
+        final int maxEdge;
+        final int bitrateKbps;
+        final int targetFps;
+
+        H264StreamRequest(int displayId, int maxEdge, int bitrateKbps, int targetFps) {
+            this.displayId = displayId;
+            this.maxEdge = maxEdge;
+            this.bitrateKbps = bitrateKbps;
+            this.targetFps = targetFps;
+        }
+    }
+
+    static final class InputTapRequest {
+        final int displayId;
+        final float x;
+        final float y;
+
+        InputTapRequest(int displayId, float x, float y) {
+            this.displayId = displayId;
+            this.x = x;
+            this.y = y;
+        }
+    }
+
+    static final class InputKeyRequest {
+        final int displayId;
+        final int keyCode;
+
+        InputKeyRequest(int displayId, int keyCode) {
+            this.displayId = displayId;
+            this.keyCode = keyCode;
+        }
+    }
+
+    static final class InputStreamEvent {
+        enum Type { TOUCH, KEY, RESET }
+
+        final Type type;
+        final char actionChar;
+        final int pointerId;
+        final float x;
+        final float y;
+        final int keyCode;
+
+        private InputStreamEvent(Type type, char actionChar, int pointerId, float x, float y, int keyCode) {
+            this.type = type;
+            this.actionChar = actionChar;
+            this.pointerId = pointerId;
+            this.x = x;
+            this.y = y;
+            this.keyCode = keyCode;
+        }
+
+        static InputStreamEvent touch(char actionChar, int pointerId, float x, float y) {
+            return new InputStreamEvent(Type.TOUCH, actionChar, pointerId, x, y, 0);
+        }
+
+        static InputStreamEvent key(int keyCode) {
+            return new InputStreamEvent(Type.KEY, '\0', 0, 0f, 0f, keyCode);
+        }
+
+        static InputStreamEvent reset() {
+            return new InputStreamEvent(Type.RESET, '\0', 0, 0f, 0f, 0);
+        }
+    }
+
     private DaemonCommandParser() {
+    }
+
+    static int parseInputStreamDisplayId(String cmdLine) {
+        String[] parts = splitTokens(cmdLine);
+        return parseIntOrDefault(parts, 1, -1);
+    }
+
+    static InputTapRequest parseInputTap(String cmdLine) {
+        String[] parts = splitTokens(cmdLine);
+        if (parts.length < 4) return null;
+        int displayId = parseIntOrDefault(parts, 1, -1);
+        float x = parseFiniteFloatOrNaN(parts[2]);
+        float y = parseFiniteFloatOrNaN(parts[3]);
+        if (displayId <= 0 || Float.isNaN(x) || Float.isNaN(y)) {
+            return null;
+        }
+        return new InputTapRequest(displayId, x, y);
+    }
+
+    static InputKeyRequest parseInputKey(String cmdLine) {
+        String[] parts = splitTokens(cmdLine);
+        if (parts.length < 3) return null;
+        int displayId = parseIntOrDefault(parts, 1, -1);
+        int keyCode = parseIntOrDefault(parts, 2, -1);
+        if (displayId <= 0 || keyCode <= 0) {
+            return null;
+        }
+        return new InputKeyRequest(displayId, keyCode);
+    }
+
+    static InputStreamEvent parseInputStreamLine(String line) {
+        String[] parts = splitTokens(line);
+        if (parts.length == 0) return null;
+        String op = parts[0].toUpperCase();
+        if ("R".equals(op)) {
+            return InputStreamEvent.reset();
+        }
+        if ("K".equals(op)) {
+            if (parts.length < 2) return null;
+            int keyCode = parseIntOrDefault(parts, 1, -1);
+            return keyCode > 0 ? InputStreamEvent.key(keyCode) : null;
+        }
+        if ("T".equals(op)) {
+            if (parts.length < 5 || parts[1].length() != 1) return null;
+            char action = Character.toUpperCase(parts[1].charAt(0));
+            if (action != 'D' && action != 'M' && action != 'U' && action != 'C') {
+                return null;
+            }
+            int pointerId = parseIntOrDefault(parts, 2, -1);
+            float x = parseFiniteFloatOrNaN(parts[3]);
+            float y = parseFiniteFloatOrNaN(parts[4]);
+            if (pointerId < 0 || Float.isNaN(x) || Float.isNaN(y)) {
+                return null;
+            }
+            return InputStreamEvent.touch(action, pointerId, x, y);
+        }
+        return null;
     }
 
     static SnapshotRequest parseSnapshotRequest(String cmdLine) {
@@ -55,8 +180,17 @@ final class DaemonCommandParser {
         int displayId = parseIntOrDefault(parts, 1, -1);
         int maxEdge = clampInt(parseIntOrDefault(parts, 2, 880), 160, 2160);
         int quality = clampInt(parseIntOrDefault(parts, 3, 78), 25, 95);
-        int targetFps = clampInt(parseIntOrDefault(parts, 4, 15), 1, 24);
+        int targetFps = clampInt(parseIntOrDefault(parts, 4, 15), 1, 30);
         return new StreamRequest(displayId, maxEdge, quality, targetFps);
+    }
+
+    static H264StreamRequest parseH264StreamRequest(String cmdLine) {
+        String[] parts = splitTokens(cmdLine);
+        int displayId = parseIntOrDefault(parts, 1, -1);
+        int maxEdge = clampInt(parseIntOrDefault(parts, 2, 1280), 320, 2160);
+        int bitrateKbps = clampInt(parseIntOrDefault(parts, 3, 6000), 500, 16000);
+        int targetFps = clampInt(parseIntOrDefault(parts, 4, 60), 15, 60);
+        return new H264StreamRequest(displayId, maxEdge, bitrateKbps, targetFps);
     }
 
     static String readAsciiLine(InputStream in, int maxBytes) throws IOException {
@@ -87,6 +221,16 @@ final class DaemonCommandParser {
             return Long.parseLong(parts[idx]);
         } catch (Throwable ignored) {
             return def;
+        }
+    }
+
+    private static float parseFiniteFloatOrNaN(String raw) {
+        if (raw == null) return Float.NaN;
+        try {
+            float v = Float.parseFloat(raw);
+            return Float.isFinite(v) ? v : Float.NaN;
+        } catch (Throwable ignored) {
+            return Float.NaN;
         }
     }
 

@@ -26,12 +26,14 @@ class StageModelsTest {
             keepScreenOnWhileStaged = false,
             blackoutTimeoutMinutes = 90,
             minBatteryPercent = 20,
+            matchMainDisplay = false,
             virtualWidth = 1080,
             virtualHeight = 1920,
             virtualDpi = 420
         )
         val parsed = StageConfig.fromJson(original.toJson())
         assertEquals(original, parsed)
+        assertTrue(StageConfig().matchMainDisplay)
     }
 
     @Test
@@ -153,9 +155,17 @@ class StageModelsTest {
         val parsed = StageConfig.fromJson(extreme)
         assertEquals(1440, parsed.blackoutTimeoutMinutes)
         assertEquals(0, parsed.minBatteryPercent)
-        assertEquals(360, parsed.virtualWidth)
-        assertEquals(3840, parsed.virtualHeight)
-        assertEquals(160, parsed.virtualDpi)
+        assertTrue(parsed.matchMainDisplay)
+        assertEquals(StageConfig.MIN_VIRTUAL_WIDTH, parsed.virtualWidth)
+        assertEquals(StageConfig.MAX_VIRTUAL_HEIGHT, parsed.virtualHeight)
+        assertEquals(StageConfig.MIN_VIRTUAL_DPI, parsed.virtualDpi)
+
+        val oddDims = """{"matchMainDisplay": false, "virtualWidth": 1017, "virtualHeight": 1525, "virtualDpi": 200}"""
+        val parsedOdd = StageConfig.fromJson(oddDims)
+        assertFalse(parsedOdd.matchMainDisplay)
+        assertEquals(1016, parsedOdd.virtualWidth)
+        assertEquals(1524, parsedOdd.virtualHeight)
+        assertEquals(200, parsedOdd.virtualDpi)
     }
 
     @Test

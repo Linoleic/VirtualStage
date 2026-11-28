@@ -57,6 +57,9 @@
     <string name="preview_closed">虚拟屏已关闭，或应用已返回主屏。</string>
     <string name="preview_pause">暂停</string>
     <string name="preview_resume">继续</string>
+    <string name="preview_back">返回</string>
+    <string name="preview_rotate">旋转画面</string>
+    <string name="preview_touch_hint">支持触控 · 可直接点击或滑动画面</string>
     <string name="preview_close">关闭</string>
     <string name="empty_staged_title">暂无后台挂机中的应用</string>
     <string name="empty_staged_desc">将应用加入白名单并停留在前台时，按电源键锁屏即可转入后台继续运行；也可以从下方主屏列表中手动挂起。</string>
@@ -109,11 +112,21 @@
     <string name="rule_battery_off">已关闭保护（0%）</string>
 
     <string name="rules_section_vd">虚拟屏画质与尺寸</string>
-    <string name="rule_vd_desc">修改后将在下次新建虚拟屏时生效（当前：%1$d × %2$d，%3$d DPI）。</string>
-    <string name="vd_preset_compact">720×1280 · 省电竖屏</string>
-    <string name="vd_preset_phone_hd">1080×2400 · 高清竖屏</string>
-    <string name="vd_preset_tablet_land">1920×1200 · 平板横屏</string>
-    <string name="vd_preset_tablet_port">1200×1920 · 平板竖屏</string>
+    <string name="rule_vd_desc_native">当前：跟随主屏原生（%1$d × %2$d，%3$d DPI，自动横竖屏），将在下次新建虚拟屏时生效。</string>
+    <string name="rule_vd_desc_fixed">当前：固定 %1$d × %2$d，%3$d DPI（自动跟随应用横竖屏），将在下次新建虚拟屏时生效。</string>
+    <string name="vd_preset_native">跟随主屏原生（默认）</string>
+    <string name="vd_preset_compact">720×1280 · 省电</string>
+    <string name="vd_preset_phone_hd">1080×2400 · 手机高清</string>
+    <string name="vd_preset_tablet">1200×1920 · 平板</string>
+    <string name="vd_preset_custom">自定义…</string>
+    <string name="vd_preset_custom_value">自定义 (%1$d×%2$d · %3$d)</string>
+    <string name="vd_custom_dialog_title">自定义分辨率与 DPI</string>
+    <string name="vd_custom_dialog_hint">只需填写一组宽高，横竖屏会自动跟随目标应用。</string>
+    <string name="vd_custom_width_label">宽度 (px)</string>
+    <string name="vd_custom_height_label">高度 (px)</string>
+    <string name="vd_custom_dpi_label">DPI (120–640)</string>
+    <string name="vd_custom_fill_half">填入主屏 50% 等比省电尺寸</string>
+    <string name="vd_custom_invalid_range">请输入 %1$d–%2$d 的宽高与 %3$d–%4$d 的 DPI。</string>
 
     <string name="action_reset_defaults">恢复默认规则</string>
     <string name="reset_confirm_title">恢复默认规则？</string>

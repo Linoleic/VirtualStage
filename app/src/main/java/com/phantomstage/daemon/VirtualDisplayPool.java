@@ -10,8 +10,10 @@ import android.media.ImageReader;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.IBinder;
 import android.os.PowerManager;
 import android.util.Log;
+import android.view.Surface;
 import com.phantomstage.model.StageConfig;
 import com.phantomstage.model.StageConstants;
 import java.lang.reflect.Method;
@@ -72,6 +74,12 @@ final class VirtualDisplayPool {
         }
     }
 
+    int ensureVirtualDisplayForConfig(StageConfig cfg, TaskQuery query) {
+        int[] mainSpec = cfg.getMatchMainDisplay() ? queryMainDisplaySpec() : null;
+        int[] spec = resolveSlotSpec(cfg, mainSpec, null);
+        return ensureVirtualDisplay(spec[0], spec[1], spec[2], query);
+    }
+
     int ensureVirtualDisplay(int w, int h, int dpi, TaskQuery query) {
         reapDeadSlots(query);
         synchronized (vdLock) {
@@ -84,7 +92,51 @@ final class VirtualDisplayPool {
         }
     }
 
-    int allocateSlotForTask(int taskId, StageConfig cfg, TaskQuery query) {
+    static int[] resolveSlotSpec(StageConfig cfg, int[] mainDisplaySpec, Boolean preferLandscape) {
+        boolean useMain = cfg.getMatchMainDisplay()
+                && mainDisplaySpec != null
+                && mainDisplaySpec.length >= 3
+                && mainDisplaySpec[0] > 0
+                && mainDisplaySpec[1] > 0
+                && mainDisplaySpec[2] > 0;
+        int baseW = useMain ? mainDisplaySpec[0] : cfg.getVirtualWidth();
+        int baseH = useMain ? mainDisplaySpec[1] : cfg.getVirtualHeight();
+        int rawDpi = useMain ? mainDisplaySpec[2] : cfg.getVirtualDpi();
+        int safeW = StageConfig.Companion.sanitizeDimension(baseW, StageConfig.MIN_VIRTUAL_WIDTH, StageConfig.MAX_VIRTUAL_WIDTH);
+        int safeH = StageConfig.Companion.sanitizeDimension(baseH, StageConfig.MIN_VIRTUAL_HEIGHT, StageConfig.MAX_VIRTUAL_HEIGHT);
+        int safeDpi = Math.max(StageConfig.MIN_VIRTUAL_DPI, Math.min(StageConfig.MAX_VIRTUAL_DPI, rawDpi));
+        int[] dims = resolveSlotDimensions(safeW, safeH, preferLandscape);
+        return new int[] { dims[0], dims[1], safeDpi };
+    }
+
+    int[] queryMainDisplaySpec() {
+        try {
+            android.view.Display display = displayManager.getDisplay(android.view.Display.DEFAULT_DISPLAY);
+            if (display == null) return null;
+            Class<?> diClass = Class.forName("android.view.DisplayInfo");
+            Object info = diClass.getConstructor().newInstance();
+            display.getClass().getMethod("getDisplayInfo", diClass).invoke(display, info);
+            int lw = diClass.getField("logicalWidth").getInt(info);
+            int lh = diClass.getField("logicalHeight").getInt(info);
+            int dpi = diClass.getField("logicalDensityDpi").getInt(info);
+            if (lw > 0 && lh > 0 && dpi > 0) {
+                return new int[] { lw, lh, dpi };
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    static int[] resolveSlotDimensions(int cfgW, int cfgH, Boolean preferLandscape) {
+        if (preferLandscape == null) {
+            return new int[] { cfgW, cfgH };
+        }
+        int shortSide = Math.min(cfgW, cfgH);
+        int longSide = Math.max(cfgW, cfgH);
+        return preferLandscape ? new int[] { longSide, shortSide } : new int[] { shortSide, longSide };
+    }
+
+    int allocateSlotForTask(int taskId, StageConfig cfg, Boolean preferLandscape, TaskQuery query) {
         long deadline = System.currentTimeMillis() + STAGING_GRACE_MS;
         for (StageSlot slot : snapshotSlots()) {
             if (slot.ownerTaskId == taskId) {
@@ -103,10 +155,12 @@ final class VirtualDisplayPool {
             }
         }
         reapDeadSlots(query);
+        int[] mainSpec = cfg.getMatchMainDisplay() ? queryMainDisplaySpec() : null;
+        int[] spec = resolveSlotSpec(cfg, mainSpec, preferLandscape);
+        int w = spec[0];
+        int h = spec[1];
+        int dpi = spec[2];
         synchronized (vdLock) {
-            int w = cfg.getVirtualWidth();
-            int h = cfg.getVirtualHeight();
-            int dpi = cfg.getVirtualDpi();
             for (StageSlot slot : slots.values()) {
                 if (slot.ownerTaskId <= 0 && slot.width == w && slot.height == h && slot.dpi == dpi) {
                     try {
@@ -165,6 +219,49 @@ final class VirtualDisplayPool {
         }
     }
 
+    /**
+     * Leases the VirtualDisplay's output Surface to an active preview sink
+     * (H.264 encoder InputSurface or future direct cross-process Surface).
+     */
+    SurfaceLease attachPreviewSurface(int displayId, Surface surface) {
+        if (displayId <= 0 || surface == null || !surface.isValid()) {
+            return null;
+        }
+        synchronized (vdLock) {
+            StageSlot slot = slots.get(displayId);
+            if (slot == null || slot.frameHolder.released) {
+                return null;
+            }
+            long seq = ++slot.previewLeaseSeq;
+            slot.virtualDisplay.setSurface(surface);
+            slot.activePreviewSurface = surface;
+            return new SurfaceLease(displayId, surface, seq);
+        }
+    }
+
+    boolean isLeaseActive(SurfaceLease lease) {
+        if (lease == null) return false;
+        synchronized (vdLock) {
+            StageSlot slot = slots.get(lease.displayId);
+            return slot != null && !slot.frameHolder.released && slot.previewLeaseSeq == lease.seq;
+        }
+    }
+
+    void detachPreviewSurface(SurfaceLease lease) {
+        if (lease == null) return;
+        synchronized (vdLock) {
+            StageSlot slot = slots.get(lease.displayId);
+            if (slot != null && !slot.frameHolder.released && slot.previewLeaseSeq == lease.seq) {
+                try {
+                    slot.virtualDisplay.setSurface(slot.imageReader.getSurface());
+                } catch (Throwable t) {
+                    Log.w(TAG, "Failed to restore ImageReader surface on D#" + lease.displayId + ": " + t.getMessage());
+                }
+                slot.activePreviewSurface = null;
+            }
+        }
+    }
+
     void releaseAll() {
         synchronized (vdLock) {
             for (StageSlot slot : new ArrayList<>(slots.values())) {
@@ -183,6 +280,7 @@ final class VirtualDisplayPool {
         int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
                 | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
                 | (1 << 6)   // SUPPORTS_TOUCH
+                | (1 << 7)   // ROTATES_WITH_CONTENT
                 | (1 << 10); // TRUSTED
         if (sdkInt >= 31) {
             flags |= (1 << 11) // OWN_DISPLAY_GROUP
@@ -193,6 +291,74 @@ final class VirtualDisplayPool {
                     | (1 << 16); // STEAL_TOP_FOCUS_DISABLED
         }
         return flags;
+    }
+
+    static final class DisplayGeometry {
+        final int logicalWidth;
+        final int logicalHeight;
+        final int rotation;
+
+        DisplayGeometry(int logicalWidth, int logicalHeight, int rotation) {
+            this.logicalWidth = logicalWidth;
+            this.logicalHeight = logicalHeight;
+            this.rotation = rotation;
+        }
+    }
+
+    DisplayGeometry queryDisplayGeometry(StageSlot slot) {
+        if (slot == null) {
+            return new DisplayGeometry(0, 0, 0);
+        }
+        int w = slot.width;
+        int h = slot.height;
+        int rot = 0;
+        try {
+            android.view.Display display = slot.virtualDisplay.getDisplay();
+            if (display != null) {
+                Class<?> diClass = Class.forName("android.view.DisplayInfo");
+                Object info = diClass.getConstructor().newInstance();
+                display.getClass().getMethod("getDisplayInfo", diClass).invoke(display, info);
+                int lw = diClass.getField("logicalWidth").getInt(info);
+                int lh = diClass.getField("logicalHeight").getInt(info);
+                int r = diClass.getField("rotation").getInt(info) & 3;
+                if (lw > 0 && lh > 0) {
+                    w = lw;
+                    h = lh;
+                    rot = r;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return new DisplayGeometry(w, h, rot);
+    }
+
+    int toggleDisplayRotation(int displayId) {
+        StageSlot slot = findSlotByDisplayId(displayId);
+        if (slot == null || slot.frameHolder.released) {
+            return -1;
+        }
+        DisplayGeometry geo = queryDisplayGeometry(slot);
+        int nextRot = (geo.rotation == 0) ? 1 : 0;
+        try {
+            Class<?> smClass = Class.forName("android.os.ServiceManager");
+            IBinder binder = (IBinder) smClass.getMethod("getService", String.class).invoke(null, "window");
+            if (binder == null) return -1;
+            Class<?> stubClass = Class.forName("android.view.IWindowManager$Stub");
+            Object wm = stubClass.getMethod("asInterface", IBinder.class).invoke(null, binder);
+            if (wm == null) return -1;
+            try {
+                Method freeze3 = wm.getClass().getMethod("freezeDisplayRotation", int.class, int.class, String.class);
+                freeze3.invoke(wm, displayId, nextRot, "PhantomStage");
+                return nextRot;
+            } catch (NoSuchMethodException e) {
+                Method freeze2 = wm.getClass().getMethod("freezeDisplayRotation", int.class, int.class);
+                freeze2.invoke(wm, displayId, nextRot);
+                return nextRot;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "toggleDisplayRotation D#" + displayId + " failed: " + t.getMessage());
+            return -1;
+        }
     }
 
     @SuppressLint("WrongConstant")
@@ -310,6 +476,7 @@ final class VirtualDisplayPool {
 
     private void releaseSlotLocked(StageSlot slot) {
         slots.remove(slot.displayId);
+        slot.activePreviewSurface = null;
         synchronized (slot.frameHolder.lock) {
             slot.frameHolder.released = true;
             if (slot.frameHolder.heldImage != null) {
@@ -335,6 +502,18 @@ final class VirtualDisplayPool {
         volatile boolean released = false;
     }
 
+    static final class SurfaceLease {
+        final int displayId;
+        final Surface surface;
+        final long seq;
+
+        SurfaceLease(int displayId, Surface surface, long seq) {
+            this.displayId = displayId;
+            this.surface = surface;
+            this.seq = seq;
+        }
+    }
+
     static final class StageSlot {
         final int displayId;
         final VirtualDisplay virtualDisplay;
@@ -348,6 +527,8 @@ final class VirtualDisplayPool {
         final AtomicLong lastFrameMs;
         volatile int ownerTaskId = -1;
         volatile long stagingDeadlineMs = 0L;
+        Surface activePreviewSurface = null;
+        long previewLeaseSeq = 0L;
 
         StageSlot(int displayId, VirtualDisplay virtualDisplay, ImageReader imageReader,
                   FrameHolder frameHolder, PowerManager.WakeLock displayWakeLock,

@@ -1,12 +1,18 @@
 package com.phantomstage.ui
 
 import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
+import android.view.KeyEvent
+import android.view.Surface
+import android.view.TextureView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,9 +25,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -31,32 +39,53 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.phantomstage.R
 import com.phantomstage.daemon.DaemonClient
 import com.phantomstage.model.StagedTaskInfo
+import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/**
+ * Preview transport selection.
+ * Future DIRECT_SURFACE (Option 2 cross-process Surface) can reuse the same TextureView Surface host
+ * and VirtualDisplayPool.SurfaceLease lifecycle without refactoring DisplayPreviewDialog.
+ */
+private enum class PreviewTransportMode {
+    H264,
+    JPEG
+}
 
 @Composable
 fun StagedTaskThumbnail(
@@ -134,16 +163,77 @@ fun DisplayPreviewDialog(
     onUnstageTask: (Int) -> Unit
 ) {
     val meta = rememberAppMeta(task.packageName)
+    var transportMode by remember(task.displayId) { mutableStateOf(PreviewTransportMode.H264) }
     var previewBitmap by remember(task.displayId) { mutableStateOf<Bitmap?>(null) }
+    var h264HasFrame by remember(task.displayId) { mutableStateOf(false) }
+    var textureSurface by remember(task.displayId) { mutableStateOf<Surface?>(null) }
     var displayW by remember(task.displayId) { mutableIntStateOf(0) }
     var displayH by remember(task.displayId) { mutableIntStateOf(0) }
+    var displayRotation by remember(task.displayId) { mutableIntStateOf(0) }
+    val latestRotation by rememberUpdatedState(displayRotation)
     var latestSeq by remember(task.displayId) { mutableLongStateOf(task.slotFrames) }
     var measuredFps by remember(task.displayId) { mutableIntStateOf(0) }
     var paused by remember(task.displayId) { mutableStateOf(false) }
     var streamClosed by remember(task.displayId) { mutableStateOf(false) }
+    var previewSize by remember(task.displayId) { mutableStateOf(IntSize.Zero) }
+    val sessionScope = rememberCoroutineScope()
+    var inputSession by remember(task.displayId) { mutableStateOf<DaemonClient.InputSession?>(null) }
 
-    LaunchedEffect(task.displayId, paused, streamClosed) {
-        if (paused || streamClosed) return@LaunchedEffect
+    DisposableEffect(task.displayId, streamClosed) {
+        if (streamClosed || task.displayId <= 0) {
+            inputSession = null
+            onDispose { }
+        } else {
+            val session = DaemonClient.openInputSession(task.displayId, sessionScope)
+            inputSession = session
+            onDispose {
+                session.close()
+                if (inputSession === session) {
+                    inputSession = null
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(task.displayId, transportMode, textureSurface, paused, streamClosed) {
+        if (transportMode != PreviewTransportMode.H264 || paused || streamClosed) return@LaunchedEffect
+        val surface = textureSurface ?: return@LaunchedEffect
+        H264PreviewPlayer.runStream(
+            displayId = task.displayId,
+            outputSurface = surface,
+            maxEdge = 1280,
+            bitrateKbps = 6000,
+            targetFps = 60,
+            onHeader = { w, h ->
+                displayW = w
+                displayH = h
+            },
+            onOrientationChanged = { w, h, rot ->
+                displayW = w
+                displayH = h
+                displayRotation = rot
+            },
+            onFrameRendered = { seq, fps ->
+                h264HasFrame = true
+                latestSeq = seq
+                measuredFps = fps
+            },
+            onIdle = {
+                measuredFps = 0
+            },
+            onClosed = {
+                measuredFps = 0
+                streamClosed = true
+            },
+            onFallbackToJpeg = {
+                measuredFps = 0
+                transportMode = PreviewTransportMode.JPEG
+            }
+        )
+    }
+
+    LaunchedEffect(task.displayId, transportMode, paused, streamClosed) {
+        if (transportMode != PreviewTransportMode.JPEG || paused || streamClosed) return@LaunchedEffect
         var windowStartMs = System.currentTimeMillis()
         var windowFrames = 0
         var lastFrameAtMs = 0L
@@ -152,7 +242,7 @@ fun DisplayPreviewDialog(
             displayId = task.displayId,
             maxEdge = 960,
             quality = 80,
-            targetFps = 15
+            targetFps = 24
         ).collect { ev ->
             val now = System.currentTimeMillis()
             when (ev) {
@@ -232,6 +322,19 @@ fun DisplayPreviewDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    IconButton(
+                        onClick = {
+                            sessionScope.launch(Dispatchers.IO) {
+                                DaemonClient.sendCommand("ROTATE_VD ${task.displayId}")
+                            }
+                        },
+                        enabled = !streamClosed && displayW > 0
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ScreenRotation,
+                            contentDescription = stringResource(R.string.preview_rotate)
+                        )
+                    }
                     IconButton(onClick = onDismiss) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
@@ -240,7 +343,12 @@ fun DisplayPreviewDialog(
                     }
                 }
 
+                val interactive = !paused && !streamClosed && displayW > 0 && displayH > 0
                 val previewBoxHeight = if (displayW > displayH && displayW > 0) 260.dp else 360.dp
+                val hasFirstFrame = when (transportMode) {
+                    PreviewTransportMode.H264 -> h264HasFrame
+                    PreviewTransportMode.JPEG -> previewBitmap != null
+                }
 
                 Surface(
                     modifier = Modifier
@@ -249,19 +357,143 @@ fun DisplayPreviewDialog(
                     shape = RoundedCornerShape(14.dp),
                     color = Color(0xFF0E1015)
                 ) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onSizeChanged { previewSize = it }
+                            .pointerInput(task.displayId, inputSession, interactive, displayW, displayH) {
+                                val session = inputSession ?: return@pointerInput
+                                if (!interactive) return@pointerInput
+                                val pool = PointerIdPool()
+                                try {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val containerW = previewSize.width.toFloat()
+                                            val containerH = previewSize.height.toFloat()
+                                            for (change in event.changes) {
+                                                val rawId = change.id.value
+                                                when {
+                                                    change.changedToDown() -> {
+                                                        val mapped = PreviewCoordinateMapper.mapPoint(
+                                                            touchX = change.position.x,
+                                                            touchY = change.position.y,
+                                                            containerW = containerW,
+                                                            containerH = containerH,
+                                                            displayW = displayW,
+                                                            displayH = displayH,
+                                                            clampToBounds = false
+                                                        )
+                                                        if (mapped != null) {
+                                                            val pid = pool.acquire(rawId)
+                                                            if (pid != null) {
+                                                                session.sendTouch('D', pid, mapped.x, mapped.y)
+                                                                change.consume()
+                                                            }
+                                                        }
+                                                    }
+                                                    change.changedToUpIgnoreConsumed() -> {
+                                                        val pid = pool.release(rawId)
+                                                        if (pid != null) {
+                                                            val mapped = PreviewCoordinateMapper.mapPoint(
+                                                                touchX = change.position.x,
+                                                                touchY = change.position.y,
+                                                                containerW = containerW,
+                                                                containerH = containerH,
+                                                                displayW = displayW,
+                                                                displayH = displayH,
+                                                                clampToBounds = true
+                                                            )
+                                                            if (mapped != null) {
+                                                                session.sendTouch('U', pid, mapped.x, mapped.y)
+                                                                change.consume()
+                                                            }
+                                                        }
+                                                    }
+                                                    change.pressed && change.positionChanged() -> {
+                                                        val pid = pool.get(rawId)
+                                                        if (pid != null) {
+                                                            val mapped = PreviewCoordinateMapper.mapPoint(
+                                                                touchX = change.position.x,
+                                                                touchY = change.position.y,
+                                                                containerW = containerW,
+                                                                containerH = containerH,
+                                                                displayW = displayW,
+                                                                displayH = displayH,
+                                                                clampToBounds = true
+                                                            )
+                                                            if (mapped != null) {
+                                                                session.sendTouch('M', pid, mapped.x, mapped.y)
+                                                                change.consume()
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } finally {
+                                    pool.clear()
+                                    session.sendReset()
+                                }
+                            },
                         contentAlignment = Alignment.Center
                     ) {
-                        val bmp = previewBitmap
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = meta.label,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
+                        if (transportMode == PreviewTransportMode.H264) {
+                            val texModifier = if (displayW > 0 && displayH > 0 && maxWidth.value > 0f && maxHeight.value > 0f) {
+                                val scale = min(maxWidth.value / displayW.toFloat(), maxHeight.value / displayH.toFloat())
+                                Modifier.size(
+                                    width = (displayW * scale).dp,
+                                    height = (displayH * scale).dp
+                                )
+                            } else {
+                                Modifier.fillMaxSize()
+                            }
+                            AndroidView(
+                                modifier = texModifier,
+                                factory = { ctx ->
+                                    TextureView(ctx).apply {
+                                        isOpaque = false
+                                        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                            override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                                                applyTextureTransform(this@apply, w, h, latestRotation)
+                                                textureSurface?.release()
+                                                textureSurface = Surface(st)
+                                            }
+
+                                            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                                                applyTextureTransform(this@apply, w, h, latestRotation)
+                                            }
+
+                                            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                                                val s = textureSurface
+                                                textureSurface = null
+                                                s?.release()
+                                                return true
+                                            }
+
+                                            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+                                            }
+                                        }
+                                    }
+                                },
+                                update = { tv ->
+                                    applyTextureTransform(tv, tv.width, tv.height, displayRotation)
+                                }
                             )
-                        } else if (!streamClosed) {
+                        } else {
+                            val bmp = previewBitmap
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = meta.label,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+
+                        if (!hasFirstFrame && !streamClosed) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -315,16 +547,26 @@ fun DisplayPreviewDialog(
                 }
 
                 if (displayW > 0 && displayH > 0) {
-                    Text(
-                        text = if (measuredFps > 0 && !paused) {
-                            stringResource(R.string.preview_meta_live, displayW, displayH, measuredFps, latestSeq)
-                        } else {
-                            stringResource(R.string.preview_meta_idle, displayW, displayH, latestSeq)
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    val transportLabel = if (transportMode == PreviewTransportMode.H264) "H.264" else "JPEG"
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = (if (measuredFps > 0 && !paused) {
+                                stringResource(R.string.preview_meta_live, displayW, displayH, measuredFps, latestSeq)
+                            } else {
+                                stringResource(R.string.preview_meta_idle, displayW, displayH, latestSeq)
+                            }) + " · $transportLabel",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (interactive) {
+                            Text(
+                                text = stringResource(R.string.preview_touch_hint),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                 }
 
                 Row(
@@ -332,6 +574,22 @@ fun DisplayPreviewDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    OutlinedButton(
+                        onClick = { inputSession?.sendKey(KeyEvent.KEYCODE_BACK) },
+                        enabled = !streamClosed && displayW > 0
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.preview_back),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     OutlinedButton(
                         onClick = { paused = !paused },
                         enabled = !streamClosed
@@ -342,7 +600,11 @@ fun DisplayPreviewDialog(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text(stringResource(if (paused) R.string.preview_resume else R.string.preview_pause))
+                        Text(
+                            text = stringResource(if (paused) R.string.preview_resume else R.string.preview_pause),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     FilledTonalButton(
                         onClick = {
@@ -358,11 +620,24 @@ fun DisplayPreviewDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.preview_close))
-                    }
                 }
             }
         }
     }
+}
+
+private fun applyTextureTransform(view: TextureView, viewW: Int, viewH: Int, surfaceRotation: Int) {
+    if (viewW <= 0 || viewH <= 0) return
+    val matrix = Matrix()
+    val cx = viewW * 0.5f
+    val cy = viewH * 0.5f
+    val degrees = PreviewRotationHelper.uprightDegrees(surfaceRotation)
+    if (degrees != 0f) {
+        matrix.postRotate(degrees, cx, cy)
+    }
+    val (sx, sy) = PreviewRotationHelper.computeTextureScale(viewW.toFloat(), viewH.toFloat(), surfaceRotation)
+    if (sx != 1f || sy != 1f) {
+        matrix.postScale(sx, sy, cx, cy)
+    }
+    view.setTransform(matrix)
 }
