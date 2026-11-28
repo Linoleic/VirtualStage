@@ -9,6 +9,8 @@ import com.phantomstage.model.StageConstants
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.util.Optional
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Intercepts user-initiated navigation back to a staged task (from Recents, Home screen icon,
@@ -30,6 +32,7 @@ internal object TaskReturnHooks {
     @Volatile private var starterTargetRootTaskField: Field? = null
     @Volatile private var getDefaultTdaMethod: Method? = null
     @Volatile private var launchParamsPreferredTdaField: Field? = null
+    private val getDisplayIdMethodCache = ConcurrentHashMap<Class<*>, Optional<Method>>()
 
     fun install(
         xposed: XposedInterface,
@@ -260,7 +263,20 @@ internal object TaskReturnHooks {
 
     private fun readDisplayId(obj: Any): Int {
         return runCatching {
-            (obj.javaClass.getMethod("getDisplayId").invoke(obj) as? Number)?.toInt() ?: -1
+            val cls = obj.javaClass
+            val cached = getDisplayIdMethodCache.computeIfAbsent(cls) { start ->
+                var c: Class<*>? = start
+                var found: Method? = null
+                while (c != null && found == null) {
+                    found = runCatching {
+                        c.getDeclaredMethod("getDisplayId").apply { isAccessible = true }
+                    }.getOrNull()
+                    c = c.superclass
+                }
+                Optional.ofNullable(found)
+            }
+            val method = cached.orElse(null) ?: return -1
+            (method.invoke(obj) as? Number)?.toInt() ?: -1
         }.getOrDefault(-1)
     }
 
@@ -311,6 +327,7 @@ internal object TaskReturnHooks {
     ) {
         val token = Binder.clearCallingIdentity()
         try {
+            TaskRelaunchGuardHooks.markTaskMigrating(taskId)
             moveRootTaskToDisplayMethod?.invoke(atms, taskId, Display.DEFAULT_DISPLAY)
             xposed.log(Log.INFO, StageConstants.HOOK_TAG, "[TaskReturn] Returned task #$taskId from D#$fromDisplayId -> D#0 (reason=$reason)")
             onTaskReturned(taskId, reason)

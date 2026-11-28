@@ -116,6 +116,14 @@ class PhantomStageModule : XposedModule() {
             lookupCachedTaskDisplay = { taskId -> stagedTaskDisplays[taskId] ?: -1 },
             onTaskReturned = ::onTaskReturnedToDisplay0
         )
+        TaskRelaunchGuardHooks.install(
+            xposed = this,
+            cl = cl,
+            hasPhantomDisplays = { phantomDisplayToGroup.isNotEmpty() },
+            isPhantomDisplay = ::isPhantomDisplayActive,
+            probePhantomDisplay = ::isPhantomDisplayOrProbe,
+            lookupCachedTaskDisplay = { taskId -> stagedTaskDisplays[taskId] ?: -1 }
+        )
         startWatchdog()
     }
 
@@ -275,6 +283,21 @@ class PhantomStageModule : XposedModule() {
 
     private fun isPhantomDisplayActive(displayId: Int): Boolean {
         return HookExemptionPolicy.isPhantomDisplay(displayId, phantomDisplayToGroup.keys)
+    }
+
+    private fun isPhantomDisplayOrProbe(displayId: Int): Boolean {
+        if (displayId <= 0) return false
+        if (HookExemptionPolicy.isPhantomDisplay(displayId, phantomDisplayToGroup.keys)) return true
+        return runCatching {
+            val dm = SystemServerEnv.systemContext()?.getSystemService(DisplayManager::class.java) ?: return false
+            val d = dm.getDisplay(displayId)
+            if (d != null && d.name?.startsWith("PhantomStage-") == true) {
+                phantomDisplayToGroup[displayId] = readDisplayGroupId(d)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
     }
 
     private fun isPhantomGroupActive(groupId: Int): Boolean {
