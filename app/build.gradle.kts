@@ -63,7 +63,7 @@ fun isWorkTreeDirty(): Boolean = try {
 }
 
 val versionCodeOffset = 100
-val fallbackVersionName = "0.1.0-alpha"
+val fallbackVersionName = "0.1.0-beta"
 val releaseVersionName = versionNameFromTag(latestGitTag(fallbackVersionName))
 val appVersionName = (findProperty("phantomStageVersionName") as String?)?.takeIf { it.isNotBlank() }
     ?: if (isWorkTreeDirty()) "$releaseVersionName-local" else releaseVersionName
