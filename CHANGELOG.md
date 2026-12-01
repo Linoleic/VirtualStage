@@ -4,6 +4,24 @@
 Release notes are generated from the matching `## vX.Y.Z` section, verbatim.
 -->
 
+## v0.2.0 - 2026-12-01
+
+**中文**
+
+- **实时资源监控、挂机历史与独立静音**：挂起任务卡片实时展示 CPU、内存（PSS）、网络流量、FPS 与持续时长；支持一键记录与查看历史挂机统计摘要；支持按任务或全局独立静音（挂起时自动静音，归还主屏后自动恢复）。
+- **过热 / 低电量安全保护与单应用独立预设**：新增电池过热阈值（35–60°C，连续两次超限触发）与非充电低电量自动归还保护及系统通知提醒；支持为任意应用配置独立的静音、切出自动挂起与虚拟屏分辨率/DPI 预设，应用列表采用两段式分栏卡片并直接展示预设摘要。
+- **全局悬浮小窗预览（PiP）**：支持从控制台或通知栏一键弹出全局悬浮窗预览（1280p / 5500kbps H.264 硬件编码，带 JPEG 自动回退）；`EglSurfaceScaler` 新增 2×2 GPU 超采样缩放提升文字清晰度；支持拖动、3 档尺寸切换、双击归还主屏、触控穿透开关及贴边折叠悬浮球。
+- **分组常驻通知栏快捷控制**：有应用挂起时在通知栏展示实时资源汇总（收起显示汇总与熄屏/全部静音/全部归还，展开显示各应用独立的悬浮小窗/静音/归还按钮）；新增 Android 13+ 首次自动请求通知权限与设置页权限引导。
+- **更多实用功能与体验优化**：新增 `FLAG_SECURE` 防截屏黑屏提示、JSON 配置导出与导入恢复、应用内检查更新；拆分 Hook 内容哈希契约减少无 Hook 变动时的重启提示；优化横竖屏自适应缩略图、可折叠兼容模式卡片，并在恢复默认规则时保留已选应用与独立预设。
+
+**English**
+
+- **Live Resource Telemetry, Session History & Per-App Muting**: Staged task cards display live CPU, RAM (PSS), network traffic, FPS, and session duration; adds persisted session history summaries; supports per-task and global audio muting while staged with automatic restore on return.
+- **Thermal / Low-Battery Safety Guards & Per-App Presets**: Adds battery thermal protection (35–60°C, 2-tick hysteresis) and non-charging low-battery auto-unstage with safety alert notifications; adds per-app mute, auto-stage-on-leave, and VirtualDisplay resolution/DPI overrides using a two-target split row with inline preset summaries.
+- **Global Floating PiP Preview**: Launch a system-wide floating preview window from the Console or ongoing notification (1280p / 5500 kbps H.264 with JPEG fallback); `EglSurfaceScaler` adds 2×2 GPU box-filter downscaling for sharper text; supports drag, 3 size presets, double-tap return, optional touch-through toggle, and edge-snapped bubble collapse.
+- **Grouped Ongoing Notification Quick Controls**: Shows a grouped ongoing notification while apps are staged (collapsed summary with Blackout / Mute All / Return All, expanded per-app Floating PiP / Mute / Return actions); adds automatic Android 13+ notification permission request and in-app guidance.
+- **Additional Utilities & UX Polish**: Adds `FLAG_SECURE` protected-content preview hints, JSON config backup/restore, and in-app update checking; splits the hook-content-hash contract to avoid unnecessary reboot prompts; adds aspect-aware thumbnails, a collapsible compatibility card, and preset preservation when resetting rules.
+
 ## v0.1.0-beta - 2026-11-28
 
 **中文**
