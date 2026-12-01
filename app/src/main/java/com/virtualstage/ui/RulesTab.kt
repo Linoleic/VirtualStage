@@ -216,6 +216,13 @@ private fun PowerAndLockCard(
                 checked = config.muteStagedApps,
                 onCheckedChange = { onChange(config.copy(muteStagedApps = it)) }
             )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            RuleToggleItem(
+                title = stringResource(R.string.rule_persistent_notif_title),
+                description = stringResource(R.string.rule_persistent_notif_desc),
+                checked = config.persistentStageNotification,
+                onCheckedChange = { onChange(config.copy(persistentStageNotification = it)) }
+            )
         }
     }
 }

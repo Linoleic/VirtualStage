@@ -79,6 +79,9 @@ public final class StageDaemon {
     private volatile LocalServerSocket serverSocket;
     private PowerManager.WakeLock wakeLock;
     private int cachedAppUid = -1;
+    private int lastNotifiedStagedCount = 0;
+    private String lastNotifiedStagedSig = "";
+    private long lastNotifiedStagedAtMs = 0L;
 
     private static String resolveApkPath() {
         String cp = System.getenv("CLASSPATH");
@@ -483,6 +486,12 @@ public final class StageDaemon {
                     unstageAllTasks("shutdown");
                     displayPool.releaseAll();
                     releaseWakeLock();
+                    if (lastNotifiedStagedCount > 0) {
+                        sendStagedStatusToApp("{\"ok\":true,\"stagedTasks\":[]}");
+                        lastNotifiedStagedCount = 0;
+                        lastNotifiedStagedSig = "";
+                        lastNotifiedStagedAtMs = 0L;
+                    }
                     running.set(false);
                     closeServerQuietly(serverSocket);
                     return new JSONObject().put("ok", true).toString();
@@ -659,6 +668,68 @@ public final class StageDaemon {
         }
     }
 
+    private void maybeBroadcastStagedStatus(
+            List<TaskSummary> staged,
+            StageConfig cfg,
+            StageResourceMonitor.DeviceBatteryInfo battery
+    ) {
+        if (!cfg.getPersistentStageNotification() || staged.isEmpty()) {
+            if (lastNotifiedStagedCount > 0) {
+                sendStagedStatusToApp("{\"ok\":true,\"stagedTasks\":[]}");
+                lastNotifiedStagedCount = 0;
+                lastNotifiedStagedSig = "";
+                lastNotifiedStagedAtMs = 0L;
+            }
+            return;
+        }
+        StringBuilder sig = new StringBuilder();
+        for (TaskSummary t : staged) {
+            boolean muted = muteManager.isMuted(t.uid, t.packageName);
+            sig.append(t.taskId).append(':').append(t.displayId).append(':').append(muted).append(';');
+        }
+        String nextSig = sig.toString();
+        long now = System.currentTimeMillis();
+        boolean structureChanged = !nextSig.equals(lastNotifiedStagedSig);
+        boolean periodicInteractive = powerManager.isInteractive() && (now - lastNotifiedStagedAtMs >= 5000L);
+        if (!structureChanged && !periodicInteractive) {
+            return;
+        }
+        try {
+            JSONObject payload = new JSONObject()
+                    .put("ok", true)
+                    .put("batteryPercent", battery.percent)
+                    .put("isCharging", battery.charging)
+                    .put("stagedTasks", toJsonArray(staged, true));
+            if (Float.isFinite(battery.tempC)) {
+                payload.put("batteryTempC", battery.tempC);
+            }
+            sendStagedStatusToApp(payload.toString());
+            lastNotifiedStagedCount = staged.size();
+            lastNotifiedStagedSig = nextSig;
+            lastNotifiedStagedAtMs = now;
+        } catch (Throwable t) {
+            Log.w(TAG, "maybeBroadcastStagedStatus failed: " + t.getMessage());
+        }
+    }
+
+    @SuppressLint("WrongConstant")
+    private void sendStagedStatusToApp(String payloadJson) {
+        try {
+            Intent intent = new Intent(StageConstants.ACTION_STAGED_STATUS);
+            intent.setPackage(APP_PACKAGE);
+            intent.putExtra(StageConstants.EXTRA_PAYLOAD, payloadJson);
+            intent.addFlags(FLAG_RECEIVER_INCLUDE_BACKGROUND);
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                android.os.Bundle opts = android.app.BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle();
+                systemContext.sendBroadcast(intent, null, opts);
+            } else {
+                systemContext.sendBroadcast(intent);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "sendStagedStatusToApp failed: " + t.getMessage());
+        }
+    }
+
     private int countStagedTasks() {
         int count = 0;
         for (VirtualDisplayPool.StageSlot slot : displayPool.snapshotSlots()) {
@@ -718,6 +789,7 @@ public final class StageDaemon {
             inputs.add(new StageResourceMonitor.TaskSampleInput(t.taskId, t.packageName, t.userId, t.uid, t.slotFrames, muted));
         }
         resourceMonitor.sampleAndReconcile(inputs, d0Ids, battery, forceSample, explicitEndReason);
+        maybeBroadcastStagedStatus(staged, cfg, battery);
     }
 
     private List<StagedAudioMuteManager.TaskUidInfo> collectStagedUidInfos() throws Exception {

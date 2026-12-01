@@ -29,6 +29,7 @@ class StageModelsTest {
             minBatteryPercent = 20,
             maxBatteryTempC = 48,
             lowBatteryStopStaged = false,
+            persistentStageNotification = false,
             matchMainDisplay = false,
             virtualWidth = 1080,
             virtualHeight = 1920,
@@ -50,6 +51,7 @@ class StageModelsTest {
         assertFalse(StageConfig().muteStagedApps)
         assertEquals(45, StageConfig().maxBatteryTempC)
         assertTrue(StageConfig().lowBatteryStopStaged)
+        assertTrue(StageConfig().persistentStageNotification)
 
         val resolved = parsed.resolveConfigForPackage("com.example.game")
         assertFalse(resolved.muteStagedApps)

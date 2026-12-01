@@ -30,8 +30,10 @@ object StageConstants {
     const val PREVIEW_STATUS_CLOSED = -2
 
     const val ACTION_SAFETY_ALERT = "com.virtualstage.ACTION_SAFETY_ALERT"
+    const val ACTION_STAGED_STATUS = "com.virtualstage.ACTION_STAGED_STATUS"
     const val EXTRA_VALUE = "value"
     const val EXTRA_COUNT = "count"
+    const val EXTRA_PAYLOAD = "payload"
 }
 
 data class AppStagePolicy(
@@ -114,6 +116,7 @@ data class StageConfig(
     val minBatteryPercent: Int = 15,
     val maxBatteryTempC: Int = 45,
     val lowBatteryStopStaged: Boolean = true,
+    val persistentStageNotification: Boolean = true,
     val matchMainDisplay: Boolean = true,
     val virtualWidth: Int = 720,
     val virtualHeight: Int = 1280,
@@ -147,6 +150,7 @@ data class StageConfig(
         put("minBatteryPercent", minBatteryPercent)
         put("maxBatteryTempC", maxBatteryTempC)
         put("lowBatteryStopStaged", lowBatteryStopStaged)
+        put("persistentStageNotification", persistentStageNotification)
         put("matchMainDisplay", matchMainDisplay)
         put("virtualWidth", virtualWidth)
         put("virtualHeight", virtualHeight)
@@ -219,6 +223,7 @@ data class StageConfig(
                     minBatteryPercent = obj.optInt("minBatteryPercent", 15).coerceIn(0, 80),
                     maxBatteryTempC = sanitizeMaxBatteryTempC(obj.optInt("maxBatteryTempC", 45)),
                     lowBatteryStopStaged = obj.optBoolean("lowBatteryStopStaged", true),
+                    persistentStageNotification = obj.optBoolean("persistentStageNotification", true),
                     matchMainDisplay = obj.optBoolean("matchMainDisplay", true),
                     virtualWidth = sanitizeDimension(obj.optInt("virtualWidth", 720), MIN_VIRTUAL_WIDTH, MAX_VIRTUAL_WIDTH),
                     virtualHeight = sanitizeDimension(obj.optInt("virtualHeight", 1280), MIN_VIRTUAL_HEIGHT, MAX_VIRTUAL_HEIGHT),

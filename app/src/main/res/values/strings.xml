@@ -253,4 +253,19 @@
     <string name="floating_cd_close">Close floating preview</string>
     <string name="floating_cd_expand">Expand floating preview</string>
     <string name="floating_touch_on_badge">Touch</string>
+
+    <string name="rule_persistent_notif_title">Ongoing Control Notification</string>
+    <string name="rule_persistent_notif_desc">Show a grouped notification with live CPU/RAM stats and quick Blackout, PiP, Mute, and Return buttons while apps are staged.</string>
+    <string name="staged_notif_channel_name">Staged Apps Control</string>
+    <string name="staged_notif_channel_desc">Ongoing status and quick controls for apps running in virtual displays.</string>
+    <string name="staged_notif_single_title">Staged: %1$s</string>
+    <string name="staged_notif_summary_title">%1$d Staged Apps</string>
+    <string name="staged_notif_action_blackout">Blackout</string>
+    <string name="staged_notif_action_pip">Floating PiP</string>
+    <string name="staged_notif_action_return">Return</string>
+    <string name="staged_notif_action_return_all">Return All</string>
+    <string name="staged_notif_action_mute">Mute</string>
+    <string name="staged_notif_action_unmute">Unmute</string>
+    <string name="staged_notif_action_mute_all">Mute All</string>
+    <string name="staged_notif_action_unmute_all">Unmute All</string>
 </resources>

@@ -88,8 +88,13 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="com.virtualstage.ACTION_PING_SYSTEM" />
                 <action android:name="com.virtualstage.ACTION_SAFETY_ALERT" />
+                <action android:name="com.virtualstage.ACTION_STAGED_STATUS" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".receiver.StageNotificationActionReceiver"
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

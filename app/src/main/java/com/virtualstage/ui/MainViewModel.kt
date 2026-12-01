@@ -121,6 +121,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 sessionHistory = history ?: prev.sessionHistory
             )
         }
+        if (status.connected) {
+            if (_uiState.value.config.persistentStageNotification) {
+                com.virtualstage.receiver.StageNotificationHelper.syncStagedNotifications(app, status)
+            } else {
+                com.virtualstage.receiver.StageNotificationHelper.cancelAllStagedNotifications(app)
+            }
+        }
     }
 
     fun startDaemon() {
@@ -284,6 +291,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateConfig(newCfg: StageConfig, @StringRes feedbackRes: Int = R.string.msg_config_saved) {
         _uiState.update { it.copy(config = newCfg) }
         val app = getApplication<Application>()
+        if (!newCfg.persistentStageNotification) {
+            com.virtualstage.receiver.StageNotificationHelper.cancelAllStagedNotifications(app)
+        }
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) {
                 DaemonClient.saveConfig(app, newCfg)

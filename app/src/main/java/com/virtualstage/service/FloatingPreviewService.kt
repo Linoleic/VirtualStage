@@ -801,6 +801,20 @@ class FloatingPreviewService : Service() {
         private val _activeDisplayId = MutableStateFlow<Int?>(null)
         val activeDisplayId: StateFlow<Int?> = _activeDisplayId.asStateFlow()
 
+        fun buildStartIntent(
+            context: Context,
+            taskId: Int,
+            displayId: Int,
+            packageName: String,
+            appLabel: String
+        ): Intent = Intent(context, FloatingPreviewService::class.java).apply {
+            action = ACTION_START
+            putExtra(EXTRA_TASK_ID, taskId)
+            putExtra(EXTRA_DISPLAY_ID, displayId)
+            putExtra(EXTRA_PACKAGE_NAME, packageName)
+            putExtra(EXTRA_APP_LABEL, appLabel)
+        }
+
         fun start(
             context: Context,
             taskId: Int,
@@ -808,14 +822,10 @@ class FloatingPreviewService : Service() {
             packageName: String,
             appLabel: String
         ) {
-            val intent = Intent(context, FloatingPreviewService::class.java).apply {
-                action = ACTION_START
-                putExtra(EXTRA_TASK_ID, taskId)
-                putExtra(EXTRA_DISPLAY_ID, displayId)
-                putExtra(EXTRA_PACKAGE_NAME, packageName)
-                putExtra(EXTRA_APP_LABEL, appLabel)
-            }
-            ContextCompat.startForegroundService(context, intent)
+            ContextCompat.startForegroundService(
+                context,
+                buildStartIntent(context, taskId, displayId, packageName, appLabel)
+            )
         }
 
         fun stop(context: Context) {

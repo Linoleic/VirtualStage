@@ -253,4 +253,19 @@
     <string name="floating_cd_close">关闭悬浮窗</string>
     <string name="floating_cd_expand">展开悬浮窗</string>
     <string name="floating_touch_on_badge">触控</string>
+
+    <string name="rule_persistent_notif_title">常驻通知栏快捷控制</string>
+    <string name="rule_persistent_notif_desc">有应用挂起时在通知栏显示实时资源占用与快捷按钮（收起显示汇总，展开显示各应用独立控制）。</string>
+    <string name="staged_notif_channel_name">后台挂起控制中心</string>
+    <string name="staged_notif_channel_desc">在应用挂起期间于通知栏展示实时资源占用与快捷操作按钮。</string>
+    <string name="staged_notif_single_title">后台挂起：%1$s</string>
+    <string name="staged_notif_summary_title">后台挂起 %1$d 个应用</string>
+    <string name="staged_notif_action_blackout">息屏开关</string>
+    <string name="staged_notif_action_pip">悬浮小窗</string>
+    <string name="staged_notif_action_return">归还</string>
+    <string name="staged_notif_action_return_all">全部归还</string>
+    <string name="staged_notif_action_mute">静音</string>
+    <string name="staged_notif_action_unmute">取消静音</string>
+    <string name="staged_notif_action_mute_all">全部静音</string>
+    <string name="staged_notif_action_unmute_all">全部取消静音</string>
 </resources>
