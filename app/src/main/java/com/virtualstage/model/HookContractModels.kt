@@ -28,6 +28,77 @@ object StageConstants {
     const val PREVIEW_STATUS_UNCHANGED = 0
     const val PREVIEW_STATUS_UNAVAILABLE = -1
     const val PREVIEW_STATUS_CLOSED = -2
+
+    const val ACTION_SAFETY_ALERT = "com.virtualstage.ACTION_SAFETY_ALERT"
+    const val EXTRA_VALUE = "value"
+    const val EXTRA_COUNT = "count"
+}
+
+data class AppStagePolicy(
+    val muteOverride: Boolean? = null,
+    val autoStageOnLeaveOverride: Boolean? = null,
+    val matchMainDisplayOverride: Boolean? = null,
+    val virtualWidth: Int? = null,
+    val virtualHeight: Int? = null,
+    val virtualDpi: Int? = null
+) {
+    fun isDefault(): Boolean =
+        muteOverride == null &&
+            autoStageOnLeaveOverride == null &&
+            matchMainDisplayOverride == null &&
+            virtualWidth == null &&
+            virtualHeight == null &&
+            virtualDpi == null
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        muteOverride?.let { put("muteOverride", it) }
+        autoStageOnLeaveOverride?.let { put("autoStageOnLeaveOverride", it) }
+        matchMainDisplayOverride?.let { put("matchMainDisplayOverride", it) }
+        virtualWidth?.let { put("virtualWidth", it) }
+        virtualHeight?.let { put("virtualHeight", it) }
+        virtualDpi?.let { put("virtualDpi", it) }
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): AppStagePolicy {
+            if (obj == null) return AppStagePolicy()
+            val mute = if (obj.has("muteOverride") && !obj.isNull("muteOverride")) {
+                obj.optBoolean("muteOverride")
+            } else null
+            val autoStage = if (obj.has("autoStageOnLeaveOverride") && !obj.isNull("autoStageOnLeaveOverride")) {
+                obj.optBoolean("autoStageOnLeaveOverride")
+            } else null
+            val matchMain = if (obj.has("matchMainDisplayOverride") && !obj.isNull("matchMainDisplayOverride")) {
+                obj.optBoolean("matchMainDisplayOverride")
+            } else null
+            val width = if (obj.has("virtualWidth") && !obj.isNull("virtualWidth")) {
+                StageConfig.sanitizeDimension(
+                    obj.optInt("virtualWidth", 720),
+                    StageConfig.MIN_VIRTUAL_WIDTH,
+                    StageConfig.MAX_VIRTUAL_WIDTH
+                )
+            } else null
+            val height = if (obj.has("virtualHeight") && !obj.isNull("virtualHeight")) {
+                StageConfig.sanitizeDimension(
+                    obj.optInt("virtualHeight", 1280),
+                    StageConfig.MIN_VIRTUAL_HEIGHT,
+                    StageConfig.MAX_VIRTUAL_HEIGHT
+                )
+            } else null
+            val dpi = if (obj.has("virtualDpi") && !obj.isNull("virtualDpi")) {
+                obj.optInt("virtualDpi", 320)
+                    .coerceIn(StageConfig.MIN_VIRTUAL_DPI, StageConfig.MAX_VIRTUAL_DPI)
+            } else null
+            return AppStagePolicy(
+                muteOverride = mute,
+                autoStageOnLeaveOverride = autoStage,
+                matchMainDisplayOverride = matchMain,
+                virtualWidth = width,
+                virtualHeight = height,
+                virtualDpi = dpi
+            )
+        }
+    }
 }
 
 data class StageConfig(
@@ -41,11 +112,28 @@ data class StageConfig(
     val muteStagedApps: Boolean = false,
     val blackoutTimeoutMinutes: Int = 120,
     val minBatteryPercent: Int = 15,
+    val maxBatteryTempC: Int = 45,
+    val lowBatteryStopStaged: Boolean = true,
     val matchMainDisplay: Boolean = true,
     val virtualWidth: Int = 720,
     val virtualHeight: Int = 1280,
-    val virtualDpi: Int = 320
+    val virtualDpi: Int = 320,
+    val perAppPolicies: Map<String, AppStagePolicy> = emptyMap()
 ) {
+    fun resolveConfigForPackage(pkg: String?): StageConfig {
+        if (pkg.isNullOrBlank()) return this
+        val policy = perAppPolicies[pkg] ?: return this
+        if (policy.isDefault()) return this
+        return copy(
+            muteStagedApps = policy.muteOverride ?: muteStagedApps,
+            autoStageOnLeave = policy.autoStageOnLeaveOverride ?: autoStageOnLeave,
+            matchMainDisplay = policy.matchMainDisplayOverride ?: matchMainDisplay,
+            virtualWidth = policy.virtualWidth ?: virtualWidth,
+            virtualHeight = policy.virtualHeight ?: virtualHeight,
+            virtualDpi = policy.virtualDpi ?: virtualDpi
+        )
+    }
+
     fun toJson(): String = JSONObject().apply {
         put("whitelistPackages", JSONArray(whitelistPackages.sorted()))
         put("powerKeyBlackoutOnStaged", powerKeyBlackoutOnStaged)
@@ -57,10 +145,23 @@ data class StageConfig(
         put("muteStagedApps", muteStagedApps)
         put("blackoutTimeoutMinutes", blackoutTimeoutMinutes)
         put("minBatteryPercent", minBatteryPercent)
+        put("maxBatteryTempC", maxBatteryTempC)
+        put("lowBatteryStopStaged", lowBatteryStopStaged)
         put("matchMainDisplay", matchMainDisplay)
         put("virtualWidth", virtualWidth)
         put("virtualHeight", virtualHeight)
         put("virtualDpi", virtualDpi)
+        if (perAppPolicies.isNotEmpty()) {
+            val policiesObj = JSONObject()
+            perAppPolicies.toSortedMap().forEach { (pkg, policy) ->
+                if (!policy.isDefault()) {
+                    policiesObj.put(pkg, policy.toJson())
+                }
+            }
+            if (policiesObj.length() > 0) {
+                put("perAppPolicies", policiesObj)
+            }
+        }
     }.toString()
 
     companion object {
@@ -70,9 +171,14 @@ data class StageConfig(
         const val MAX_VIRTUAL_HEIGHT = 4096
         const val MIN_VIRTUAL_DPI = 120
         const val MAX_VIRTUAL_DPI = 640
+        const val MIN_BATTERY_TEMP_C = 35
+        const val MAX_BATTERY_TEMP_C = 60
 
         fun sanitizeDimension(value: Int, min: Int, max: Int): Int =
             value.coerceIn(min, max) and 1.inv()
+
+        fun sanitizeMaxBatteryTempC(value: Int): Int =
+            if (value <= 0) 0 else value.coerceIn(MIN_BATTERY_TEMP_C, MAX_BATTERY_TEMP_C)
 
         fun fromJson(raw: String?): StageConfig {
             if (raw.isNullOrBlank()) return StageConfig()
@@ -86,6 +192,20 @@ data class StageConfig(
                         if (pkg.isNotEmpty()) pkgs.add(pkg)
                     }
                 }
+                val policiesObj = obj.optJSONObject("perAppPolicies")
+                val policies = linkedMapOf<String, AppStagePolicy>()
+                if (policiesObj != null) {
+                    val keys = policiesObj.keys()
+                    while (keys.hasNext()) {
+                        val pkg = keys.next().trim()
+                        if (pkg.isNotEmpty()) {
+                            val policy = AppStagePolicy.fromJson(policiesObj.optJSONObject(pkg))
+                            if (!policy.isDefault()) {
+                                policies[pkg] = policy
+                            }
+                        }
+                    }
+                }
                 StageConfig(
                     whitelistPackages = pkgs,
                     powerKeyBlackoutOnStaged = obj.optBoolean("powerKeyBlackoutOnStaged", true),
@@ -97,10 +217,13 @@ data class StageConfig(
                     muteStagedApps = obj.optBoolean("muteStagedApps", false),
                     blackoutTimeoutMinutes = obj.optInt("blackoutTimeoutMinutes", 120).coerceIn(1, 1440),
                     minBatteryPercent = obj.optInt("minBatteryPercent", 15).coerceIn(0, 80),
+                    maxBatteryTempC = sanitizeMaxBatteryTempC(obj.optInt("maxBatteryTempC", 45)),
+                    lowBatteryStopStaged = obj.optBoolean("lowBatteryStopStaged", true),
                     matchMainDisplay = obj.optBoolean("matchMainDisplay", true),
                     virtualWidth = sanitizeDimension(obj.optInt("virtualWidth", 720), MIN_VIRTUAL_WIDTH, MAX_VIRTUAL_WIDTH),
                     virtualHeight = sanitizeDimension(obj.optInt("virtualHeight", 1280), MIN_VIRTUAL_HEIGHT, MAX_VIRTUAL_HEIGHT),
-                    virtualDpi = obj.optInt("virtualDpi", 320).coerceIn(MIN_VIRTUAL_DPI, MAX_VIRTUAL_DPI)
+                    virtualDpi = obj.optInt("virtualDpi", 320).coerceIn(MIN_VIRTUAL_DPI, MAX_VIRTUAL_DPI),
+                    perAppPolicies = policies
                 )
             } catch (_: Throwable) {
                 StageConfig()

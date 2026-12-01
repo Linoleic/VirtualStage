@@ -204,4 +204,37 @@
     <string name="history_reason_exited">应用退出</string>
     <string name="history_reason_released">释放虚拟屏</string>
     <string name="history_reason_shutdown">服务停止</string>
+    <string name="history_reason_overheat">过热保护</string>
+    <string name="history_reason_low_battery">低电保护</string>
+
+    <string name="rule_low_battery_stop_title">低电量时停止挂起应用</string>
+    <string name="rule_low_battery_stop_desc">未充电且电量降至阈值以下时，自动将挂起应用归还主屏并释放虚拟屏。</string>
+    <string name="rule_thermal_title">过热保护（自动停止挂起）</string>
+    <string name="rule_thermal_desc">当电池温度连续高于设定上限时，自动归还所有挂起应用并释放虚拟屏。</string>
+    <string name="rule_thermal_off">关闭</string>
+    <string name="rule_thermal_on">%1$d°C 触发</string>
+    <string name="pill_overheat">过热 %1$d°C</string>
+
+    <string name="safety_alert_channel_name">安全保护提醒</string>
+    <string name="safety_alert_channel_desc">因过热或低电量自动停止后台挂起应用时发送通知。</string>
+    <string name="safety_alert_title">VirtualStage 已触发安全保护</string>
+    <string name="safety_alert_overheat_body">电池温度达到 %1$d°C，已将 %2$d 个挂起应用归还主屏。</string>
+    <string name="safety_alert_low_battery_body">电量降至 %1$d%%，已将 %2$d 个挂起应用归还主屏。</string>
+
+    <string name="badge_custom_policy">独立策略</string>
+    <string name="action_app_policy">配置独立策略</string>
+    <string name="policy_dialog_title">应用独立策略</string>
+    <string name="policy_follow_global">跟随全局</string>
+    <string name="policy_force_on">强制开启</string>
+    <string name="policy_force_off">强制关闭</string>
+    <string name="policy_mute_label">挂起时静音</string>
+    <string name="policy_autostage_label">离开自动挂起</string>
+    <string name="policy_display_label">虚拟屏分辨率</string>
+    <string name="policy_display_match_main">跟随主屏</string>
+    <string name="policy_display_custom">自定义分辨率</string>
+    <string name="policy_width_label">宽度 (px)</string>
+    <string name="policy_height_label">高度 (px)</string>
+    <string name="policy_dpi_label">DPI</string>
+    <string name="policy_reset_default">恢复默认</string>
+    <string name="action_save">保存</string>
 </resources>

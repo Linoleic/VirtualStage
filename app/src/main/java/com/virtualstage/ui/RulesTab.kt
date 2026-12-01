@@ -347,6 +347,71 @@ private fun SafetyCard(
                     steps = 9
                 )
             }
+
+            RuleToggleItem(
+                title = stringResource(R.string.rule_low_battery_stop_title),
+                description = stringResource(R.string.rule_low_battery_stop_desc),
+                checked = config.lowBatteryStopStaged,
+                enabled = config.minBatteryPercent > 0,
+                onCheckedChange = { onChange(config.copy(lowBatteryStopStaged = it)) }
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+            Column {
+                var sliderTemp by remember(config.maxBatteryTempC) {
+                    mutableFloatStateOf(
+                        if (config.maxBatteryTempC <= 0) 34f
+                        else config.maxBatteryTempC.coerceIn(
+                            StageConfig.MIN_BATTERY_TEMP_C,
+                            StageConfig.MAX_BATTERY_TEMP_C
+                        ).toFloat()
+                    )
+                }
+                val previewTemp = sliderTemp.roundToInt().let { if (it <= 34) 0 else it }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.rule_thermal_title),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (previewTemp == 0) {
+                            stringResource(R.string.rule_thermal_off)
+                        } else {
+                            stringResource(R.string.rule_thermal_on, previewTemp)
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.rule_thermal_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Slider(
+                    value = sliderTemp,
+                    onValueChange = { sliderTemp = it },
+                    onValueChangeFinished = {
+                        val snapped = sliderTemp.roundToInt()
+                        val targetTemp = if (snapped <= 34) 0 else snapped.coerceIn(
+                            StageConfig.MIN_BATTERY_TEMP_C,
+                            StageConfig.MAX_BATTERY_TEMP_C
+                        )
+                        sliderTemp = if (targetTemp == 0) 34f else targetTemp.toFloat()
+                        if (targetTemp != config.maxBatteryTempC) {
+                            onChange(config.copy(maxBatteryTempC = targetTemp))
+                        }
+                    },
+                    valueRange = 34f..60f,
+                    steps = 25
+                )
+            }
         }
     }
 }

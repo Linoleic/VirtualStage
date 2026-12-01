@@ -72,6 +72,7 @@ public final class StageDaemon {
     private final InputInjectionService inputService;
     private final StagedAudioMuteManager muteManager;
     private final StageResourceMonitor resourceMonitor;
+    private final StageSafetyPolicy safetyPolicy = new StageSafetyPolicy();
     private final Map<String, Integer> uidCache = new HashMap<>();
     private final VirtualDisplayPool.TaskQuery taskQuery = this::queryTasksOnDisplay;
 
@@ -173,6 +174,19 @@ public final class StageDaemon {
                     }
                     displayPool.reapDeadSlots(taskQuery);
                     reconcileResourceAndMuteState(cfg, bat, false, null);
+                    int stagedCount = countStagedTasks();
+                    StageSafetyPolicy.TriggerResult safetyTrigger = safetyPolicy.evaluate(
+                            cfg, bat.percent, bat.tempC, bat.charging, stagedCount
+                    );
+                    if (safetyTrigger != null) {
+                        Log.w(TAG, "Safety guard triggered: " + safetyTrigger.reason
+                                + " (value=" + safetyTrigger.displayValue
+                                + ", staged=" + stagedCount + ")");
+                        unstageAllTasks(safetyTrigger.reason);
+                        displayPool.releaseAll();
+                        releaseWakeLock();
+                        sendSafetyAlertToApp(safetyTrigger.reason, safetyTrigger.displayValue, stagedCount);
+                    }
                     syncWakeLock();
                 } catch (InterruptedException e) {
                     break;
@@ -426,7 +440,7 @@ public final class StageDaemon {
                     if (req == null) return errorJson("invalid MUTE_TASK args");
                     StageConfig cfg = readConfig();
                     List<StagedAudioMuteManager.TaskUidInfo> stagedUids = collectStagedUidInfos();
-                    boolean ok = muteManager.setTaskMuted(req.taskId, req.muted, stagedUids, cfg.getMuteStagedApps());
+                    boolean ok = muteManager.setTaskMuted(req.taskId, req.muted, stagedUids, cfg);
                     return buildStatusJson().put("muted", req.muted).put("updated", ok).toString();
                 }
                 case "HISTORY":
@@ -512,16 +526,21 @@ public final class StageDaemon {
     private int stageTask(int taskId) throws Exception {
         StageConfig cfg = readConfig();
         Boolean preferLandscape = null;
+        String targetPkg = null;
         try {
             for (TaskSummary t : queryTasksOnDisplay(0)) {
                 if (t.taskId == taskId) {
                     preferLandscape = t.isLandscape;
+                    targetPkg = t.packageName;
                     break;
                 }
             }
         } catch (Throwable ignored) {
         }
-        int targetVd = displayPool.allocateSlotForTask(taskId, cfg, preferLandscape, taskQuery);
+        StageConfig effectiveCfg = (targetPkg != null && !targetPkg.isEmpty())
+                ? cfg.resolveConfigForPackage(targetPkg)
+                : cfg;
+        int targetVd = displayPool.allocateSlotForTask(taskId, effectiveCfg, preferLandscape, taskQuery);
         moveRootTaskMethod.invoke(atm, taskId, targetVd);
         reconcileResourceAndMuteState(cfg, readDeviceBatteryInfo(), false, null);
         syncWakeLock();
@@ -620,6 +639,37 @@ public final class StageDaemon {
         }
     }
 
+    @SuppressLint("WrongConstant")
+    private void sendSafetyAlertToApp(String reason, int value, int count) {
+        try {
+            Intent intent = new Intent(StageConstants.ACTION_SAFETY_ALERT);
+            intent.setPackage(APP_PACKAGE);
+            intent.putExtra(StageConstants.EXTRA_REASON, reason);
+            intent.putExtra(StageConstants.EXTRA_VALUE, value);
+            intent.putExtra(StageConstants.EXTRA_COUNT, count);
+            intent.addFlags(FLAG_RECEIVER_INCLUDE_BACKGROUND);
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                android.os.Bundle opts = android.app.BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle();
+                systemContext.sendBroadcast(intent, null, opts);
+            } else {
+                systemContext.sendBroadcast(intent);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "sendSafetyAlertToApp failed: " + t.getMessage());
+        }
+    }
+
+    private int countStagedTasks() {
+        int count = 0;
+        for (VirtualDisplayPool.StageSlot slot : displayPool.snapshotSlots()) {
+            try {
+                count += queryTasksOnDisplay(slot.displayId).size();
+            } catch (Throwable ignored) {
+            }
+        }
+        return count;
+    }
+
     private void reconcileResourceAndMuteState(
             StageConfig cfg,
             StageResourceMonitor.DeviceBatteryInfo battery,
@@ -656,7 +706,7 @@ public final class StageDaemon {
             t.uid = resolveUid(t.packageName, t.userId);
             uidInfos.add(new StagedAudioMuteManager.TaskUidInfo(t.taskId, t.uid, t.packageName));
         }
-        muteManager.syncStagedTasks(uidInfos, cfg.getMuteStagedApps());
+        muteManager.syncStagedTasks(uidInfos, cfg);
 
         Set<Integer> d0Ids = new HashSet<>(d0.size());
         for (TaskSummary t : d0) {

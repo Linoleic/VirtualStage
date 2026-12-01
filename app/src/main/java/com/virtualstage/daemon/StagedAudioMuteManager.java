@@ -7,6 +7,7 @@ import android.os.IBinder;
 import android.provider.Settings;
 import android.util.Log;
 import com.virtualstage.model.MutedAppEntry;
+import com.virtualstage.model.StageConfig;
 import com.virtualstage.model.StageConstants;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -127,7 +128,8 @@ final class StagedAudioMuteManager {
         }
     }
 
-    synchronized void syncStagedTasks(List<TaskUidInfo> stagedTasks, boolean globalMuteEnabled) {
+    synchronized void syncStagedTasks(List<TaskUidInfo> stagedTasks, StageConfig config) {
+        boolean globalMuteEnabled = config != null && config.getMuteStagedApps();
         if (globalMuteEnabled != lastGlobalMuteEnabled) {
             // When user toggles the global mute switch, clear prior per-task overrides so all staged tasks follow.
             taskOverrides.clear();
@@ -142,9 +144,12 @@ final class StagedAudioMuteManager {
             currentTaskIds.add(task.taskId);
             knownStagedTaskIds.add(task.taskId);
             if (task.uid <= 0 || task.packageName == null || task.packageName.isEmpty()) continue;
+            boolean defaultMute = config != null
+                    ? config.resolveConfigForPackage(task.packageName).getMuteStagedApps()
+                    : globalMuteEnabled;
             boolean shouldMute = taskOverrides.containsKey(task.taskId)
                     ? Boolean.TRUE.equals(taskOverrides.get(task.taskId))
-                    : globalMuteEnabled;
+                    : defaultMute;
             if (shouldMute) {
                 String key = keyOf(task.uid, task.packageName);
                 desiredMutedKeys.add(key);
@@ -190,7 +195,7 @@ final class StagedAudioMuteManager {
         }
     }
 
-    synchronized boolean setTaskMuted(int taskId, boolean muted, List<TaskUidInfo> stagedTasks, boolean globalMuteEnabled) {
+    synchronized boolean setTaskMuted(int taskId, boolean muted, List<TaskUidInfo> stagedTasks, StageConfig config) {
         boolean found = false;
         for (TaskUidInfo t : stagedTasks) {
             if (t.taskId == taskId) {
@@ -200,7 +205,7 @@ final class StagedAudioMuteManager {
         }
         if (!found) return false;
         taskOverrides.put(taskId, muted);
-        syncStagedTasks(stagedTasks, globalMuteEnabled);
+        syncStagedTasks(stagedTasks, config);
         return true;
     }
 

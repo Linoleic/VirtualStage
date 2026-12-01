@@ -27,15 +27,40 @@ class StageModelsTest {
             muteStagedApps = true,
             blackoutTimeoutMinutes = 90,
             minBatteryPercent = 20,
+            maxBatteryTempC = 48,
+            lowBatteryStopStaged = false,
             matchMainDisplay = false,
             virtualWidth = 1080,
             virtualHeight = 1920,
-            virtualDpi = 420
+            virtualDpi = 420,
+            perAppPolicies = mapOf(
+                "com.example.game" to AppStagePolicy(
+                    muteOverride = false,
+                    autoStageOnLeaveOverride = false,
+                    matchMainDisplayOverride = false,
+                    virtualWidth = 720,
+                    virtualHeight = 1280,
+                    virtualDpi = 280
+                )
+            )
         )
         val parsed = StageConfig.fromJson(original.toJson())
         assertEquals(original, parsed)
         assertTrue(StageConfig().matchMainDisplay)
         assertFalse(StageConfig().muteStagedApps)
+        assertEquals(45, StageConfig().maxBatteryTempC)
+        assertTrue(StageConfig().lowBatteryStopStaged)
+
+        val resolved = parsed.resolveConfigForPackage("com.example.game")
+        assertFalse(resolved.muteStagedApps)
+        assertFalse(resolved.autoStageOnLeave)
+        assertFalse(resolved.matchMainDisplay)
+        assertEquals(720, resolved.virtualWidth)
+        assertEquals(1280, resolved.virtualHeight)
+        assertEquals(280, resolved.virtualDpi)
+
+        val fallback = parsed.resolveConfigForPackage("com.other.app")
+        assertEquals(parsed, fallback)
     }
 
     @Test

@@ -270,6 +270,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateConfig(_uiState.value.config.copy(whitelistPackages = emptySet()))
     }
 
+    fun updateAppPolicy(pkg: String, policy: com.virtualstage.model.AppStagePolicy?) {
+        val current = _uiState.value.config
+        val next = current.perAppPolicies.toMutableMap()
+        if (policy == null || policy.isDefault()) {
+            next.remove(pkg)
+        } else {
+            next[pkg] = policy
+        }
+        updateConfig(current.copy(perAppPolicies = next))
+    }
+
     fun updateConfig(newCfg: StageConfig, @StringRes feedbackRes: Int = R.string.msg_config_saved) {
         _uiState.update { it.copy(config = newCfg) }
         val app = getApplication<Application>()

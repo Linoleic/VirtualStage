@@ -17,15 +17,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,9 +51,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.virtualstage.R
+import com.virtualstage.model.AppStagePolicy
+import com.virtualstage.model.StageConfig
 import com.virtualstage.ui.theme.LocalStatusPalette
 
 private enum class AppFilterMode {
@@ -64,13 +72,17 @@ fun AppsTab(
     isLoadingApps: Boolean,
     whitelist: Set<String>,
     stagedPackages: Set<String>,
+    perAppPolicies: Map<String, AppStagePolicy>,
+    globalConfig: StageConfig,
     onTogglePackage: (String, Boolean) -> Unit,
+    onUpdateAppPolicy: (String, AppStagePolicy?) -> Unit,
     onClearWhitelist: () -> Unit
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var filterMode by rememberSaveable { mutableStateOf(AppFilterMode.ALL) }
     var showSystemApps by rememberSaveable { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
+    var policyTargetApp by remember { mutableStateOf<AppEntry?>(null) }
 
     val baseApps = remember(installedApps, showSystemApps, whitelist) {
         installedApps.filter { app ->
@@ -226,16 +238,32 @@ fun AppsTab(
                     items(filtered, key = { it.packageName }) { app ->
                         val checked = app.packageName in whitelist
                         val isStagedNow = app.packageName in stagedPackages
+                        val hasCustomPolicy = perAppPolicies[app.packageName]?.isDefault() == false
                         WhitelistAppRow(
                             app = app,
                             checked = checked,
                             isStagedNow = isStagedNow,
-                            onToggle = { onTogglePackage(app.packageName, !checked) }
+                            hasCustomPolicy = hasCustomPolicy,
+                            onToggle = { onTogglePackage(app.packageName, !checked) },
+                            onEditPolicy = { policyTargetApp = app }
                         )
                     }
                 }
             }
         }
+    }
+
+    policyTargetApp?.let { target ->
+        AppPolicyDialog(
+            app = target,
+            initialPolicy = perAppPolicies[target.packageName] ?: AppStagePolicy(),
+            globalConfig = globalConfig,
+            onDismiss = { policyTargetApp = null },
+            onSave = { updated ->
+                onUpdateAppPolicy(target.packageName, updated)
+                policyTargetApp = null
+            }
+        )
     }
 }
 
@@ -244,7 +272,9 @@ private fun WhitelistAppRow(
     app: AppEntry,
     checked: Boolean,
     isStagedNow: Boolean,
-    onToggle: () -> Unit
+    hasCustomPolicy: Boolean,
+    onToggle: () -> Unit,
+    onEditPolicy: () -> Unit
 ) {
     val statusPalette = LocalStatusPalette.current
     val shape = RoundedCornerShape(14.dp)
@@ -294,6 +324,19 @@ private fun WhitelistAppRow(
                             )
                         }
                     }
+                    if (hasCustomPolicy) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = stringResource(R.string.badge_custom_policy),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
                 }
                 Text(
                     text = app.packageName,
@@ -304,9 +347,220 @@ private fun WhitelistAppRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            if (checked || hasCustomPolicy) {
+                IconButton(onClick = onEditPolicy) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = stringResource(R.string.action_app_policy),
+                        tint = if (hasCustomPolicy) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
             Switch(
                 checked = checked,
                 onCheckedChange = { onToggle() }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppPolicyDialog(
+    app: AppEntry,
+    initialPolicy: AppStagePolicy,
+    globalConfig: StageConfig,
+    onDismiss: () -> Unit,
+    onSave: (AppStagePolicy?) -> Unit
+) {
+    var muteOverride by remember(app.packageName) { mutableStateOf(initialPolicy.muteOverride) }
+    var autoStageOverride by remember(app.packageName) { mutableStateOf(initialPolicy.autoStageOnLeaveOverride) }
+    var matchMainOverride by remember(app.packageName) { mutableStateOf(initialPolicy.matchMainDisplayOverride) }
+    var widthText by remember(app.packageName) {
+        mutableStateOf((initialPolicy.virtualWidth ?: globalConfig.virtualWidth).toString())
+    }
+    var heightText by remember(app.packageName) {
+        mutableStateOf((initialPolicy.virtualHeight ?: globalConfig.virtualHeight).toString())
+    }
+    var dpiText by remember(app.packageName) {
+        mutableStateOf((initialPolicy.virtualDpi ?: globalConfig.virtualDpi).toString())
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(stringResource(R.string.policy_dialog_title))
+                Text(
+                    text = app.label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                PolicyTriStateRow(
+                    title = stringResource(R.string.policy_mute_label),
+                    value = muteOverride,
+                    onChange = { muteOverride = it }
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                PolicyTriStateRow(
+                    title = stringResource(R.string.policy_autostage_label),
+                    value = autoStageOverride,
+                    onChange = { autoStageOverride = it }
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.policy_display_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = matchMainOverride == null,
+                            onClick = { matchMainOverride = null },
+                            label = { Text(stringResource(R.string.policy_follow_global)) }
+                        )
+                        FilterChip(
+                            selected = matchMainOverride == true,
+                            onClick = { matchMainOverride = true },
+                            label = { Text(stringResource(R.string.policy_display_match_main)) }
+                        )
+                        FilterChip(
+                            selected = matchMainOverride == false,
+                            onClick = { matchMainOverride = false },
+                            label = { Text(stringResource(R.string.policy_display_custom)) }
+                        )
+                    }
+                    if (matchMainOverride == false) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = widthText,
+                                onValueChange = { widthText = it.filter(Char::isDigit).take(4) },
+                                label = { Text(stringResource(R.string.policy_width_label)) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = heightText,
+                                onValueChange = { heightText = it.filter(Char::isDigit).take(4) },
+                                label = { Text(stringResource(R.string.policy_height_label)) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = dpiText,
+                                onValueChange = { dpiText = it.filter(Char::isDigit).take(3) },
+                                label = { Text(stringResource(R.string.policy_dpi_label)) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(0.8f)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { onSave(null) }) {
+                Text(stringResource(R.string.policy_reset_default))
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+                TextButton(
+                    onClick = {
+                        val customSize = matchMainOverride == false
+                        val w = if (customSize) {
+                            StageConfig.sanitizeDimension(
+                                widthText.toIntOrNull() ?: globalConfig.virtualWidth,
+                                StageConfig.MIN_VIRTUAL_WIDTH,
+                                StageConfig.MAX_VIRTUAL_WIDTH
+                            )
+                        } else null
+                        val h = if (customSize) {
+                            StageConfig.sanitizeDimension(
+                                heightText.toIntOrNull() ?: globalConfig.virtualHeight,
+                                StageConfig.MIN_VIRTUAL_HEIGHT,
+                                StageConfig.MAX_VIRTUAL_HEIGHT
+                            )
+                        } else null
+                        val d = if (customSize) {
+                            (dpiText.toIntOrNull() ?: globalConfig.virtualDpi)
+                                .coerceIn(StageConfig.MIN_VIRTUAL_DPI, StageConfig.MAX_VIRTUAL_DPI)
+                        } else null
+                        val result = AppStagePolicy(
+                            muteOverride = muteOverride,
+                            autoStageOnLeaveOverride = autoStageOverride,
+                            matchMainDisplayOverride = matchMainOverride,
+                            virtualWidth = w,
+                            virtualHeight = h,
+                            virtualDpi = d
+                        )
+                        onSave(if (result.isDefault()) null else result)
+                    }
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PolicyTriStateRow(
+    title: String,
+    value: Boolean?,
+    onChange: (Boolean?) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            FilterChip(
+                selected = value == null,
+                onClick = { onChange(null) },
+                label = { Text(stringResource(R.string.policy_follow_global)) }
+            )
+            FilterChip(
+                selected = value == true,
+                onClick = { onChange(true) },
+                label = { Text(stringResource(R.string.policy_force_on)) }
+            )
+            FilterChip(
+                selected = value == false,
+                onClick = { onChange(false) },
+                label = { Text(stringResource(R.string.policy_force_off)) }
             )
         }
     }

@@ -438,7 +438,7 @@ class VirtualStageModule : XposedModule() {
 
     private fun handleAutoStageOnLeave(leftTaskId: Int, leftPkg: String, enteredPkg: String) {
         val cfg = cachedConfig
-        if (!cfg.autoStageOnLeave) return
+        if (!cfg.resolveConfigForPackage(leftPkg).autoStageOnLeave) return
         if (leftTaskId <= 0 || leftPkg.isEmpty()) return
         if (leftPkg !in cfg.whitelistPackages) return
         if (enteredPkg == BuildConfig.APPLICATION_ID || enteredPkg == "com.android.systemui") return

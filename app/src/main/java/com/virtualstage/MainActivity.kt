@@ -300,7 +300,10 @@ private fun VirtualStageScreen(vm: MainViewModel = viewModel()) {
                             isLoadingApps = state.isLoadingApps,
                             whitelist = state.config.whitelistPackages,
                             stagedPackages = stagedPackages,
+                            perAppPolicies = state.config.perAppPolicies,
+                            globalConfig = state.config,
                             onTogglePackage = vm::togglePackage,
+                            onUpdateAppPolicy = vm::updateAppPolicy,
                             onClearWhitelist = vm::clearWhitelist
                         )
 

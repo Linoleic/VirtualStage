@@ -8,6 +8,13 @@ import com.virtualstage.model.StageConstants
 
 class BootCompletedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action == StageConstants.ACTION_SAFETY_ALERT) {
+            val reason = intent.getStringExtra(StageConstants.EXTRA_REASON).orEmpty()
+            val value = intent.getIntExtra(StageConstants.EXTRA_VALUE, 0)
+            val count = intent.getIntExtra(StageConstants.EXTRA_COUNT, 0)
+            StageNotificationHelper.showSafetyAlert(context, reason, value, count)
+            return
+        }
         val pending = goAsync()
         Thread {
             try {

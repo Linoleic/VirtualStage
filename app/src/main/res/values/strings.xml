@@ -204,4 +204,37 @@
     <string name="history_reason_exited">Exited</string>
     <string name="history_reason_released">Released</string>
     <string name="history_reason_shutdown">Stopped</string>
+    <string name="history_reason_overheat">Overheat Stop</string>
+    <string name="history_reason_low_battery">Low Battery Stop</string>
+
+    <string name="rule_low_battery_stop_title">Stop Staged Apps on Low Battery</string>
+    <string name="rule_low_battery_stop_desc">When battery drops to the threshold while not charging, return staged apps to the main display and release virtual displays.</string>
+    <string name="rule_thermal_title">Thermal Protection (Auto-Unstage)</string>
+    <string name="rule_thermal_desc">Automatically return staged apps and release virtual displays if battery temperature stays at or above this limit.</string>
+    <string name="rule_thermal_off">Off</string>
+    <string name="rule_thermal_on">Stop at %1$d°C</string>
+    <string name="pill_overheat">Overheat %1$d°C</string>
+
+    <string name="safety_alert_channel_name">Safety Guards</string>
+    <string name="safety_alert_channel_desc">Alerts when VirtualStage stops staged apps due to overheating or low battery.</string>
+    <string name="safety_alert_title">VirtualStage Safety Guard Triggered</string>
+    <string name="safety_alert_overheat_body">Battery reached %1$d°C; %2$d staged app(s) were returned to the main display.</string>
+    <string name="safety_alert_low_battery_body">Battery dropped to %1$d%%; %2$d staged app(s) were returned to the main display.</string>
+
+    <string name="badge_custom_policy">Custom</string>
+    <string name="action_app_policy">Per-app policy</string>
+    <string name="policy_dialog_title">Per-App Policy</string>
+    <string name="policy_follow_global">Follow Global</string>
+    <string name="policy_force_on">Always On</string>
+    <string name="policy_force_off">Always Off</string>
+    <string name="policy_mute_label">Mute While Staged</string>
+    <string name="policy_autostage_label">Auto-Stage on Leave</string>
+    <string name="policy_display_label">Virtual Display Size</string>
+    <string name="policy_display_match_main">Match Main Display</string>
+    <string name="policy_display_custom">Custom Size</string>
+    <string name="policy_width_label">Width (px)</string>
+    <string name="policy_height_label">Height (px)</string>
+    <string name="policy_dpi_label">DPI</string>
+    <string name="policy_reset_default">Reset to Default</string>
+    <string name="action_save">Save</string>
 </resources>

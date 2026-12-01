@@ -405,6 +405,9 @@ private fun HeroStatusCard(
                 if (config.minBatteryPercent > 0 && daemonStatus.batteryPercent in 0..config.minBatteryPercent) {
                     add(stringResource(R.string.pill_battery_low, daemonStatus.batteryPercent) to true)
                 }
+                if (config.maxBatteryTempC > 0 && daemonStatus.batteryTempC >= config.maxBatteryTempC) {
+                    add(stringResource(R.string.pill_overheat, daemonStatus.batteryTempC.toInt()) to true)
+                }
             }
             if (gapPills.isNotEmpty()) {
                 FlowRow(
@@ -952,6 +955,8 @@ private fun SessionHistoryRow(record: StageSessionRecord) {
         "unstaged" -> stringResource(R.string.history_reason_unstaged)
         "released" -> stringResource(R.string.history_reason_released)
         "shutdown" -> stringResource(R.string.history_reason_shutdown)
+        "overheat" -> stringResource(R.string.history_reason_overheat)
+        "low_battery" -> stringResource(R.string.history_reason_low_battery)
         else -> stringResource(R.string.history_reason_exited)
     }
     val metricsLine = remember(record) {
