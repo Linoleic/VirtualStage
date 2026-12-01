@@ -51,6 +51,39 @@ final class EglSurfaceScaler {
             "    gl_FragColor = texture2D(sTexture, vTexCoord);\n" +
             "}\n";
 
+    private static final String VERTEX_SHADER_BOX2X2 =
+            "uniform mat4 uTexMatrix;\n" +
+            "uniform vec2 uTexOffset;\n" +
+            "attribute vec4 aPosition;\n" +
+            "attribute vec4 aTexCoord;\n" +
+            "varying vec2 vTexCoord0;\n" +
+            "varying vec2 vTexCoord1;\n" +
+            "varying vec2 vTexCoord2;\n" +
+            "varying vec2 vTexCoord3;\n" +
+            "void main() {\n" +
+            "    gl_Position = aPosition;\n" +
+            "    vTexCoord0 = (uTexMatrix * vec4(aTexCoord.xy + vec2(-uTexOffset.x, -uTexOffset.y), 0.0, 1.0)).xy;\n" +
+            "    vTexCoord1 = (uTexMatrix * vec4(aTexCoord.xy + vec2( uTexOffset.x, -uTexOffset.y), 0.0, 1.0)).xy;\n" +
+            "    vTexCoord2 = (uTexMatrix * vec4(aTexCoord.xy + vec2(-uTexOffset.x,  uTexOffset.y), 0.0, 1.0)).xy;\n" +
+            "    vTexCoord3 = (uTexMatrix * vec4(aTexCoord.xy + vec2( uTexOffset.x,  uTexOffset.y), 0.0, 1.0)).xy;\n" +
+            "}\n";
+
+    private static final String FRAGMENT_SHADER_BOX2X2 =
+            "#extension GL_OES_EGL_image_external : require\n" +
+            "precision mediump float;\n" +
+            "varying vec2 vTexCoord0;\n" +
+            "varying vec2 vTexCoord1;\n" +
+            "varying vec2 vTexCoord2;\n" +
+            "varying vec2 vTexCoord3;\n" +
+            "uniform samplerExternalOES sTexture;\n" +
+            "void main() {\n" +
+            "    vec4 c = texture2D(sTexture, vTexCoord0)\n" +
+            "           + texture2D(sTexture, vTexCoord1)\n" +
+            "           + texture2D(sTexture, vTexCoord2)\n" +
+            "           + texture2D(sTexture, vTexCoord3);\n" +
+            "    gl_FragColor = c * 0.25;\n" +
+            "}\n";
+
     private static final float[] QUAD_COORDS = {
             -1.0f, -1.0f,
              1.0f, -1.0f,
@@ -86,9 +119,16 @@ final class EglSurfaceScaler {
     private int aPositionLoc = -1;
     private int aTexCoordLoc = -1;
     private int uTexMatrixLoc = -1;
+    private int uTexOffsetLoc = -1;
+    private boolean useBoxFilter = false;
     private int oesTextureId = 0;
     private SurfaceTexture surfaceTexture;
     private Surface inputSurface;
+
+    static boolean shouldUseBoxFilter(int srcWidth, int srcHeight, int dstWidth, int dstHeight) {
+        return dstWidth > 0 && dstHeight > 0
+                && (srcWidth * 2L > dstWidth * 3L || srcHeight * 2L > dstHeight * 3L);
+    }
 
     EglSurfaceScaler(
             int srcWidth,
@@ -219,10 +259,14 @@ final class EglSurfaceScaler {
             throw new IOException("eglMakeCurrent failed: 0x" + Integer.toHexString(EGL14.eglGetError()));
         }
 
-        program = buildProgram(VERTEX_SHADER, FRAGMENT_SHADER);
+        useBoxFilter = shouldUseBoxFilter(srcWidth, srcHeight, dstWidth, dstHeight);
+        program = useBoxFilter
+                ? buildProgram(VERTEX_SHADER_BOX2X2, FRAGMENT_SHADER_BOX2X2)
+                : buildProgram(VERTEX_SHADER, FRAGMENT_SHADER);
         aPositionLoc = GLES20.glGetAttribLocation(program, "aPosition");
         aTexCoordLoc = GLES20.glGetAttribLocation(program, "aTexCoord");
         uTexMatrixLoc = GLES20.glGetUniformLocation(program, "uTexMatrix");
+        uTexOffsetLoc = useBoxFilter ? GLES20.glGetUniformLocation(program, "uTexOffset") : -1;
 
         int[] textures = new int[1];
         GLES20.glGenTextures(1, textures, 0);
@@ -258,6 +302,9 @@ final class EglSurfaceScaler {
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTextureId);
 
             GLES20.glUniformMatrix4fv(uTexMatrixLoc, 1, false, texMatrix, 0);
+            if (useBoxFilter && uTexOffsetLoc >= 0) {
+                GLES20.glUniform2f(uTexOffsetLoc, 0.25f / dstWidth, 0.25f / dstHeight);
+            }
 
             vertexBuffer.position(0);
             GLES20.glEnableVertexAttribArray(aPositionLoc);

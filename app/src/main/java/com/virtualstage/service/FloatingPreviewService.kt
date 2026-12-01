@@ -456,7 +456,9 @@ class FloatingPreviewService : Service() {
             screenW = metrics.widthPixels,
             screenH = metrics.heightPixels
         )
-        viewport.layoutParams = LinearLayout.LayoutParams(box.width, box.height)
+        viewport.layoutParams = LinearLayout.LayoutParams(box.width, box.height).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
         if (overlayAdded && !collapsed) {
             val clamped = FloatingPreviewMath.clampWindowPosition(
                 x = layoutParams.x,
@@ -734,8 +736,8 @@ class FloatingPreviewService : Service() {
                 H264PreviewPlayer.runStream(
                     displayId = displayId,
                     outputSurface = surface,
-                    maxEdge = 720,
-                    bitrateKbps = 2500,
+                    maxEdge = 1280,
+                    bitrateKbps = 5500,
                     targetFps = 30,
                     onHeader = { w, h ->
                         displayW = w
@@ -782,8 +784,8 @@ class FloatingPreviewService : Service() {
             var windowFrames = 0
             DaemonClient.streamPreview(
                 displayId = displayId,
-                maxEdge = 540,
-                quality = 72,
+                maxEdge = 960,
+                quality = 82,
                 targetFps = 15
             ).collect { ev ->
                 val now = System.currentTimeMillis()
