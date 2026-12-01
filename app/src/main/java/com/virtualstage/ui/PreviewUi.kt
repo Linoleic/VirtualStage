@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -64,6 +65,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -75,6 +77,8 @@ import com.virtualstage.daemon.DaemonClient
 import com.virtualstage.model.StagedTaskInfo
 import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -169,6 +173,9 @@ fun DisplayPreviewDialog(
     var previewBitmap by remember(task.displayId) { mutableStateOf<Bitmap?>(null) }
     var h264HasFrame by remember(task.displayId) { mutableStateOf(false) }
     var textureSurface by remember(task.displayId) { mutableStateOf<Surface?>(null) }
+    var textureViewRef by remember(task.displayId) { mutableStateOf<TextureView?>(null) }
+    var likelyProtected by remember(task.displayId) { mutableStateOf(false) }
+    var slowFirstFrame by remember(task.displayId) { mutableStateOf(false) }
     var displayW by remember(task.displayId) { mutableIntStateOf(0) }
     var displayH by remember(task.displayId) { mutableIntStateOf(0) }
     var displayRotation by remember(task.displayId) { mutableIntStateOf(0) }
@@ -217,6 +224,7 @@ fun DisplayPreviewDialog(
             },
             onFrameRendered = { seq, fps ->
                 h264HasFrame = true
+                slowFirstFrame = false
                 latestSeq = seq
                 measuredFps = fps
             },
@@ -250,6 +258,8 @@ fun DisplayPreviewDialog(
             when (ev) {
                 is DaemonClient.PreviewStreamEvent.Frame -> {
                     previewBitmap = ev.bitmap
+                    slowFirstFrame = false
+                    likelyProtected = PreviewFrameAnalyzer.isLikelyProtectedBlackFrame(ev.bitmap)
                     displayW = ev.displayWidth
                     displayH = ev.displayHeight
                     latestSeq = ev.frameSeq
@@ -281,6 +291,37 @@ fun DisplayPreviewDialog(
                 is DaemonClient.PreviewStreamEvent.Error -> {
                     measuredFps = 0
                 }
+            }
+        }
+    }
+
+    LaunchedEffect(task.displayId, transportMode, h264HasFrame, paused, streamClosed) {
+        if (paused || streamClosed) {
+            likelyProtected = false
+            slowFirstFrame = false
+            return@LaunchedEffect
+        }
+        val frameReady = when (transportMode) {
+            PreviewTransportMode.H264 -> h264HasFrame
+            PreviewTransportMode.JPEG -> previewBitmap != null
+        }
+        if (!frameReady) {
+            delay(3500L)
+            slowFirstFrame = true
+            return@LaunchedEffect
+        }
+        slowFirstFrame = false
+        if (transportMode == PreviewTransportMode.H264) {
+            while (isActive) {
+                val tv = textureViewRef
+                if (tv != null && tv.isAvailable) {
+                    val sample = runCatching { tv.getBitmap(16, 16) }.getOrNull()
+                    if (sample != null) {
+                        likelyProtected = PreviewFrameAnalyzer.isLikelyProtectedBlackFrame(sample)
+                        sample.recycle()
+                    }
+                }
+                delay(2500L)
             }
         }
     }
@@ -467,6 +508,7 @@ fun DisplayPreviewDialog(
                                 factory = { ctx ->
                                     TextureView(ctx).apply {
                                         isOpaque = false
+                                        textureViewRef = this
                                         surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                             override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
                                                 applyTextureTransform(this@apply, w, h, latestRotation)
@@ -522,6 +564,42 @@ fun DisplayPreviewDialog(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.78f)
                                 )
+                                if (slowFirstFrame) {
+                                    Text(
+                                        text = stringResource(R.string.preview_protected_waiting_hint),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.65f),
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+
+                        if (hasFirstFrame && likelyProtected && !paused && !streamClosed) {
+                            Surface(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(10.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.Black.copy(alpha = 0.74f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.preview_protected_hint),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White
+                                    )
+                                }
                             }
                         }
 

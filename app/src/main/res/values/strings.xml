@@ -268,4 +268,29 @@
     <string name="staged_notif_action_unmute">Unmute</string>
     <string name="staged_notif_action_mute_all">Mute All</string>
     <string name="staged_notif_action_unmute_all">Unmute All</string>
+
+    <string name="preview_protected_hint">Protected content (FLAG_SECURE) or blank screen</string>
+    <string name="preview_protected_waiting_hint">If the app is on a secure page (FLAG_SECURE), preview frames may stay blank</string>
+    <string name="floating_protected_hint">Protected / blank frame</string>
+
+    <string name="rules_section_backup">Backup &amp; Restore</string>
+    <string name="backup_desc">Export or import your whitelist, global rules, and per-app policies as JSON.</string>
+    <string name="action_export_config">Export JSON</string>
+    <string name="action_import_config">Import JSON</string>
+    <string name="msg_backup_exported">Configuration exported</string>
+    <string name="msg_backup_export_failed">Failed to export configuration</string>
+    <string name="msg_backup_imported">Configuration restored</string>
+    <string name="msg_backup_invalid">Invalid or unsupported backup file</string>
+    <string name="backup_import_confirm_title">Restore Configuration?</string>
+    <string name="backup_import_confirm_desc">Replace current settings with %1$d whitelisted app(s) and %2$d custom app policy(s)?</string>
+
+    <string name="action_check_update">Check for Updates</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_up_to_date">Already on the latest version (%1$s)</string>
+    <string name="update_check_failed">Update check failed: %1$s</string>
+    <string name="update_dialog_title">New Version Available</string>
+    <string name="update_dialog_body">Current: %1$s\nLatest: %2$s (%3$d)</string>
+    <string name="update_action_download">Download APK</string>
+    <string name="update_action_changelog">Changelog</string>
+    <string name="update_action_later">Later</string>
 </resources>

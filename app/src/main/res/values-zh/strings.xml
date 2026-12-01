@@ -268,4 +268,29 @@
     <string name="staged_notif_action_unmute">取消静音</string>
     <string name="staged_notif_action_mute_all">全部静音</string>
     <string name="staged_notif_action_unmute_all">全部取消静音</string>
+
+    <string name="preview_protected_hint">当前画面可能受防截屏保护 (FLAG_SECURE) 或暂无内容</string>
+    <string name="preview_protected_waiting_hint">若目标页面开启了防截屏保护 (FLAG_SECURE)，预览画面可能保持黑屏</string>
+    <string name="floating_protected_hint">受保护画面或黑屏</string>
+
+    <string name="rules_section_backup">配置备份与恢复</string>
+    <string name="backup_desc">将白名单、全局规则与单应用独立策略导出或导入为 JSON 文件。</string>
+    <string name="action_export_config">导出配置</string>
+    <string name="action_import_config">导入配置</string>
+    <string name="msg_backup_exported">配置已导出</string>
+    <string name="msg_backup_export_failed">导出配置失败</string>
+    <string name="msg_backup_imported">配置已恢复</string>
+    <string name="msg_backup_invalid">无效或不支持的备份文件</string>
+    <string name="backup_import_confirm_title">恢复配置？</string>
+    <string name="backup_import_confirm_desc">确认使用该备份覆盖当前设置吗？（包含 %1$d 个白名单应用与 %2$d 条独立策略）</string>
+
+    <string name="action_check_update">检查更新</string>
+    <string name="update_checking">正在检查更新…</string>
+    <string name="update_up_to_date">已是最新版本（%1$s）</string>
+    <string name="update_check_failed">检查更新失败：%1$s</string>
+    <string name="update_dialog_title">发现新版本</string>
+    <string name="update_dialog_body">当前版本：%1$s\n最新版本：%2$s (%3$d)</string>
+    <string name="update_action_download">下载 APK</string>
+    <string name="update_action_changelog">更新日志</string>
+    <string name="update_action_later">稍后</string>
 </resources>

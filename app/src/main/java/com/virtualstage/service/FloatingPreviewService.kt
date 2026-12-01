@@ -38,17 +38,20 @@ import com.virtualstage.receiver.StageNotificationHelper
 import com.virtualstage.ui.H264PreviewPlayer
 import com.virtualstage.ui.PointerIdPool
 import com.virtualstage.ui.PreviewCoordinateMapper
+import com.virtualstage.ui.PreviewFrameAnalyzer
 import com.virtualstage.ui.applyTextureTransform
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class FloatingPreviewService : Service() {
@@ -84,11 +87,14 @@ class FloatingPreviewService : Service() {
     private lateinit var textureView: TextureView
     private lateinit var jpegView: ImageView
     private lateinit var loadingSpinner: ProgressBar
+    private lateinit var protectedHintView: TextView
     private lateinit var bubbleIconView: ImageView
 
     private val textureSurfaceFlow = MutableStateFlow<Surface?>(null)
     private var streamJob: Job? = null
+    private var probeJob: Job? = null
     private var inputSession: DaemonClient.InputSession? = null
+    private var hasRenderedFrame = false
 
     override fun onCreate() {
         super.onCreate()
@@ -294,6 +300,20 @@ class FloatingPreviewService : Service() {
             indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
         }
 
+        protectedHintView = TextView(this).apply {
+            text = getString(R.string.floating_protected_hint)
+            textSize = 10f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(8).toFloat()
+                setColor(0xBB000000.toInt())
+            }
+            visibility = View.GONE
+        }
+
         viewport.addView(
             textureView,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
@@ -305,6 +325,16 @@ class FloatingPreviewService : Service() {
         viewport.addView(
             loadingSpinner,
             FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER)
+        )
+        viewport.addView(
+            protectedHintView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                setMargins(dp(8), 0, dp(8), dp(8))
+            }
         )
 
         attachViewportTouchListener(viewport)
@@ -674,7 +704,27 @@ class FloatingPreviewService : Service() {
         if (collapsed || displayId <= 0) return
 
         loadingSpinner.visibility = View.VISIBLE
+        protectedHintView.visibility = View.GONE
+        hasRenderedFrame = false
         inputSession = DaemonClient.openInputSession(displayId, serviceScope)
+
+        probeJob = serviceScope.launch {
+            delay(3500L)
+            if (!hasRenderedFrame) {
+                protectedHintView.visibility = View.VISIBLE
+            }
+            while (isActive) {
+                if (!useJpegFallback && hasRenderedFrame && textureView.isAvailable) {
+                    val sample = runCatching { textureView.getBitmap(16, 16) }.getOrNull()
+                    if (sample != null) {
+                        val dark = PreviewFrameAnalyzer.isLikelyProtectedBlackFrame(sample)
+                        sample.recycle()
+                        protectedHintView.visibility = if (dark) View.VISIBLE else View.GONE
+                    }
+                }
+                delay(2500L)
+            }
+        }
 
         streamJob = serviceScope.launch {
             if (!useJpegFallback) {
@@ -700,6 +750,7 @@ class FloatingPreviewService : Service() {
                         applyTextureTransform(textureView, textureView.width, textureView.height, rot)
                     },
                     onFrameRendered = { _, fps ->
+                        hasRenderedFrame = true
                         loadingSpinner.visibility = View.GONE
                         measuredFps = fps
                         updateHeaderTexts()
@@ -738,8 +789,11 @@ class FloatingPreviewService : Service() {
                 val now = System.currentTimeMillis()
                 when (ev) {
                     is DaemonClient.PreviewStreamEvent.Frame -> {
+                        hasRenderedFrame = true
                         loadingSpinner.visibility = View.GONE
                         jpegView.setImageBitmap(ev.bitmap)
+                        val dark = PreviewFrameAnalyzer.isLikelyProtectedBlackFrame(ev.bitmap)
+                        protectedHintView.visibility = if (dark) View.VISIBLE else View.GONE
                         if (ev.displayWidth != displayW || ev.displayHeight != displayH) {
                             displayW = ev.displayWidth
                             displayH = ev.displayHeight
@@ -768,10 +822,16 @@ class FloatingPreviewService : Service() {
     }
 
     private fun stopStreamAndInput() {
+        probeJob?.cancel()
+        probeJob = null
         streamJob?.cancel()
         streamJob = null
         inputSession?.close()
         inputSession = null
+        hasRenderedFrame = false
+        if (::protectedHintView.isInitialized) {
+            protectedHintView.visibility = View.GONE
+        }
     }
 
     private fun returnToMainDisplay() {
