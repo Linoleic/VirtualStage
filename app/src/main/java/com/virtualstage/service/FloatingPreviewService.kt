@@ -1,0 +1,825 @@
+package com.virtualstage.service
+
+import android.annotation.SuppressLint
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.SurfaceTexture
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.IBinder
+import android.provider.Settings
+import android.text.TextUtils
+import android.view.GestureDetector
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.Surface
+import android.view.TextureView
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import androidx.annotation.DrawableRes
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.virtualstage.R
+import com.virtualstage.daemon.DaemonClient
+import com.virtualstage.receiver.StageNotificationHelper
+import com.virtualstage.ui.H264PreviewPlayer
+import com.virtualstage.ui.PointerIdPool
+import com.virtualstage.ui.PreviewCoordinateMapper
+import com.virtualstage.ui.applyTextureTransform
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+class FloatingPreviewService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private lateinit var windowManager: WindowManager
+    private var density: Float = 1f
+    private var touchSlopPx: Float = 12f
+
+    private var taskId: Int = -1
+    private var displayId: Int = -1
+    private var packageNameTarget: String = ""
+    private var appLabel: String = ""
+
+    private var sizePreset = FloatingSizePreset.MEDIUM
+    private var collapsed = false
+    private var touchInteractive = false
+    private var displayW = 0
+    private var displayH = 0
+    private var displayRotation = 0
+    private var measuredFps = 0
+    private var useJpegFallback = false
+
+    private var overlayAdded = false
+    private lateinit var layoutParams: WindowManager.LayoutParams
+    private lateinit var rootContainer: FrameLayout
+    private lateinit var expandedCard: LinearLayout
+    private lateinit var collapsedBubble: FrameLayout
+    private lateinit var titleView: TextView
+    private lateinit var statusBadge: TextView
+    private lateinit var btnTouch: ImageButton
+    private lateinit var viewport: FrameLayout
+    private lateinit var textureView: TextureView
+    private lateinit var jpegView: ImageView
+    private lateinit var loadingSpinner: ProgressBar
+    private lateinit var bubbleIconView: ImageView
+
+    private val textureSurfaceFlow = MutableStateFlow<Surface?>(null)
+    private var streamJob: Job? = null
+    private var inputSession: DaemonClient.InputSession? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        windowManager = getSystemService(WindowManager::class.java)
+        density = resources.displayMetrics.density.coerceAtLeast(1f)
+        touchSlopPx = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
+        buildOverlayViews()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val nextTaskId = intent?.getIntExtra(EXTRA_TASK_ID, -1) ?: -1
+        val nextDisplayId = intent?.getIntExtra(EXTRA_DISPLAY_ID, -1) ?: -1
+        val nextPkg = intent?.getStringExtra(EXTRA_PACKAGE_NAME).orEmpty()
+        val nextLabel = intent?.getStringExtra(EXTRA_APP_LABEL).orEmpty().ifBlank { nextPkg }
+
+        promoteToForeground(nextLabel.ifBlank { getString(R.string.app_name) }, nextDisplayId.coerceAtLeast(0))
+
+        if (nextTaskId <= 0 || nextDisplayId <= 0 || !Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val displayChanged = nextDisplayId != displayId
+        taskId = nextTaskId
+        displayId = nextDisplayId
+        packageNameTarget = nextPkg
+        appLabel = nextLabel
+        _activeDisplayId.value = displayId
+
+        if (displayChanged) {
+            displayW = 0
+            displayH = 0
+            displayRotation = 0
+            measuredFps = 0
+            useJpegFallback = false
+        }
+
+        collapsed = false
+        updateHeaderTexts()
+        updateBubbleIcon()
+        attachOrUpdateOverlay()
+        applyCollapsedState()
+        restartStream()
+
+        return START_NOT_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        _activeDisplayId.value = null
+        stopStreamAndInput()
+        serviceScope.cancel()
+        if (overlayAdded) {
+            runCatching { windowManager.removeView(rootContainer) }
+            overlayAdded = false
+        }
+        textureSurfaceFlow.value?.release()
+        textureSurfaceFlow.value = null
+        super.onDestroy()
+    }
+
+    private fun promoteToForeground(label: String, dId: Int) {
+        val stopIntent = Intent(this, FloatingPreviewService::class.java).apply {
+            action = ACTION_STOP
+        }
+        val stopPending = PendingIntent.getService(
+            this,
+            2,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = StageNotificationHelper.buildFloatingPreviewNotification(
+            context = this,
+            appLabel = label,
+            displayId = dId,
+            stopPendingIntent = stopPending
+        )
+        val fgsType = if (Build.VERSION.SDK_INT >= 34) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            0
+        }
+        ServiceCompat.startForeground(this, StageNotificationHelper.NOTIF_ID_FLOATING, notif, fgsType)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildOverlayViews() {
+        rootContainer = FrameLayout(this)
+
+        // Expanded card
+        expandedCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(14).toFloat()
+                setColor(0xE8141820.toInt())
+                setStroke(dp(1), 0x44FFFFFF)
+            }
+            elevation = dp(10).toFloat()
+            clipToOutline = true
+        }
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(2), dp(4), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(34)
+            )
+        }
+
+        titleView = TextView(this).apply {
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        statusBadge = TextView(this).apply {
+            textSize = 10f
+            setTextColor(0xB3FFFFFF.toInt())
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(4), 0, dp(4), 0)
+        }
+
+        btnTouch = createBarButton(R.drawable.ic_pip_touch, R.string.floating_cd_touch) {
+            touchInteractive = !touchInteractive
+            updateTouchButtonAppearance()
+            updateHeaderTexts()
+        }
+        val btnResize = createBarButton(R.drawable.ic_pip_resize, R.string.floating_cd_resize) {
+            sizePreset = sizePreset.next()
+            updateViewportDimensions()
+        }
+        val btnCollapse = createBarButton(R.drawable.ic_pip_collapse, R.string.floating_cd_collapse) {
+            setCollapsed(true)
+        }
+        val btnReturn = createBarButton(R.drawable.ic_pip_return, R.string.floating_cd_return) {
+            returnToMainDisplay()
+        }
+        val btnClose = createBarButton(R.drawable.ic_pip_close, R.string.floating_cd_close) {
+            stopSelf()
+        }
+
+        topBar.addView(titleView)
+        topBar.addView(statusBadge)
+        topBar.addView(btnTouch)
+        topBar.addView(btnResize)
+        topBar.addView(btnCollapse)
+        topBar.addView(btnReturn)
+        topBar.addView(btnClose)
+        attachDragListener(topBar)
+
+        val divider = View(this).apply {
+            setBackgroundColor(0x26FFFFFF)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1)
+        }
+
+        viewport = FrameLayout(this).apply {
+            setBackgroundColor(0xFF0E1015.toInt())
+        }
+
+        textureView = TextureView(this).apply {
+            isOpaque = false
+            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                    applyTextureTransform(this@apply, w, h, displayRotation)
+                    textureSurfaceFlow.value?.release()
+                    textureSurfaceFlow.value = Surface(st)
+                }
+
+                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                    applyTextureTransform(this@apply, w, h, displayRotation)
+                }
+
+                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                    val prev = textureSurfaceFlow.value
+                    textureSurfaceFlow.value = null
+                    prev?.release()
+                    return true
+                }
+
+                override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+            }
+        }
+
+        jpegView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            visibility = View.GONE
+        }
+
+        loadingSpinner = ProgressBar(this).apply {
+            isIndeterminate = true
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+        }
+
+        viewport.addView(
+            textureView,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        )
+        viewport.addView(
+            jpegView,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        )
+        viewport.addView(
+            loadingSpinner,
+            FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER)
+        )
+
+        attachViewportTouchListener(viewport)
+
+        expandedCard.addView(topBar)
+        expandedCard.addView(divider)
+        expandedCard.addView(viewport)
+
+        // Collapsed bubble
+        val bubblePx = dp(52)
+        collapsedBubble = FrameLayout(this).apply {
+            contentDescription = getString(R.string.floating_cd_expand)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xEB1A1F2A.toInt())
+                setStroke(dp(2), 0x66FFFFFF)
+            }
+            elevation = dp(10).toFloat()
+            visibility = View.GONE
+        }
+        bubbleIconView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        val activeDot = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xFF4CAF50.toInt())
+                setStroke(dp(1), 0xFF141820.toInt())
+            }
+        }
+        collapsedBubble.addView(
+            bubbleIconView,
+            FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER)
+        )
+        collapsedBubble.addView(
+            activeDot,
+            FrameLayout.LayoutParams(dp(10), dp(10), Gravity.BOTTOM or Gravity.END).apply {
+                setMargins(0, 0, dp(4), dp(4))
+            }
+        )
+        attachBubbleTouchListener(collapsedBubble, bubblePx)
+
+        rootContainer.addView(
+            expandedCard,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT)
+        )
+        rootContainer.addView(
+            collapsedBubble,
+            FrameLayout.LayoutParams(bubblePx, bubblePx)
+        )
+
+        layoutParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(16)
+            y = dp(96)
+        }
+    }
+
+    private fun createBarButton(
+        @DrawableRes iconRes: Int,
+        cdRes: Int,
+        onClick: () -> Unit
+    ): ImageButton = ImageButton(this).apply {
+        setImageResource(iconRes)
+        setColorFilter(0xCCFFFFFF.toInt())
+        setBackgroundColor(Color.TRANSPARENT)
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        setPadding(dp(5), dp(5), dp(5), dp(5))
+        contentDescription = getString(cdRes)
+        layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+        setOnClickListener { onClick() }
+    }
+
+    private fun updateTouchButtonAppearance() {
+        btnTouch.setColorFilter(if (touchInteractive) 0xFF64B5F6.toInt() else 0xCCFFFFFF.toInt())
+    }
+
+    private fun updateHeaderTexts() {
+        titleView.text = appLabel
+        statusBadge.text = when {
+            touchInteractive -> getString(R.string.floating_touch_on_badge)
+            measuredFps > 0 -> "${measuredFps}fps"
+            else -> "D#$displayId"
+        }
+    }
+
+    private fun updateBubbleIcon() {
+        val icon = runCatching { packageManager.getApplicationIcon(packageNameTarget) }.getOrNull()
+        if (icon != null) {
+            bubbleIconView.setImageDrawable(icon)
+        } else {
+            bubbleIconView.setImageResource(R.drawable.ic_qs_stage)
+        }
+    }
+
+    private fun attachOrUpdateOverlay() {
+        updateViewportDimensions()
+        if (!overlayAdded) {
+            windowManager.addView(rootContainer, layoutParams)
+            overlayAdded = true
+        } else {
+            windowManager.updateViewLayout(rootContainer, layoutParams)
+        }
+    }
+
+    private fun updateViewportDimensions() {
+        val metrics = resources.displayMetrics
+        val box = FloatingPreviewMath.computeVideoBoxPx(
+            displayW = displayW,
+            displayH = displayH,
+            preset = sizePreset,
+            density = density,
+            screenW = metrics.widthPixels,
+            screenH = metrics.heightPixels
+        )
+        viewport.layoutParams = LinearLayout.LayoutParams(box.width, box.height)
+        if (overlayAdded && !collapsed) {
+            val clamped = FloatingPreviewMath.clampWindowPosition(
+                x = layoutParams.x,
+                y = layoutParams.y,
+                winW = box.width,
+                winH = box.height + dp(36),
+                screenW = metrics.widthPixels,
+                screenH = metrics.heightPixels,
+                marginPx = dp(8)
+            )
+            layoutParams.x = clamped.x
+            layoutParams.y = clamped.y
+            windowManager.updateViewLayout(rootContainer, layoutParams)
+        }
+    }
+
+    private fun setCollapsed(nextCollapsed: Boolean) {
+        if (collapsed == nextCollapsed) return
+        collapsed = nextCollapsed
+        applyCollapsedState()
+        if (collapsed) {
+            stopStreamAndInput()
+            val metrics = resources.displayMetrics
+            val snapped = FloatingPreviewMath.snapBubbleToEdge(
+                x = layoutParams.x,
+                y = layoutParams.y,
+                bubblePx = dp(52),
+                screenW = metrics.widthPixels,
+                screenH = metrics.heightPixels,
+                marginPx = dp(10)
+            )
+            layoutParams.x = snapped.x
+            layoutParams.y = snapped.y
+            if (overlayAdded) windowManager.updateViewLayout(rootContainer, layoutParams)
+        } else {
+            updateViewportDimensions()
+            restartStream()
+        }
+    }
+
+    private fun applyCollapsedState() {
+        expandedCard.visibility = if (collapsed) View.GONE else View.VISIBLE
+        collapsedBubble.visibility = if (collapsed) View.VISIBLE else View.GONE
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachDragListener(view: View) {
+        var downRawX = 0f
+        var downRawY = 0f
+        var startX = 0
+        var startY = 0
+        view.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
+                    startX = layoutParams.x
+                    startY = layoutParams.y
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    moveOverlayWindow(
+                        startX + (ev.rawX - downRawX).toInt(),
+                        startY + (ev.rawY - downRawY).toInt()
+                    )
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachViewportTouchListener(view: View) {
+        val pointerPool = PointerIdPool()
+        val gestureDetector = GestureDetector(
+            this,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    if (!touchInteractive) {
+                        returnToMainDisplay()
+                        return true
+                    }
+                    return false
+                }
+            }
+        )
+        var downRawX = 0f
+        var downRawY = 0f
+        var startX = 0
+        var startY = 0
+
+        view.setOnTouchListener { v, ev ->
+            if (!touchInteractive) {
+                gestureDetector.onTouchEvent(ev)
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downRawX = ev.rawX
+                        downRawY = ev.rawY
+                        startX = layoutParams.x
+                        startY = layoutParams.y
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = ev.rawX - downRawX
+                        val dy = ev.rawY - downRawY
+                        if (FloatingPreviewMath.isDragGesture(dx, dy, touchSlopPx)) {
+                            moveOverlayWindow(startX + dx.toInt(), startY + dy.toInt())
+                        }
+                    }
+                }
+                return@setOnTouchListener true
+            }
+
+            val session = inputSession ?: return@setOnTouchListener true
+            val cw = v.width.toFloat()
+            val ch = v.height.toFloat()
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                    val idx = ev.actionIndex
+                    val rawId = ev.getPointerId(idx).toLong()
+                    val mapped = PreviewCoordinateMapper.mapPoint(
+                        ev.getX(idx), ev.getY(idx), cw, ch, displayW, displayH, clampToBounds = false
+                    )
+                    if (mapped != null) {
+                        val pid = pointerPool.acquire(rawId)
+                        if (pid != null) session.sendTouch('D', pid, mapped.x, mapped.y)
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    for (i in 0 until ev.pointerCount) {
+                        val rawId = ev.getPointerId(i).toLong()
+                        val pid = pointerPool.get(rawId) ?: continue
+                        val mapped = PreviewCoordinateMapper.mapPoint(
+                            ev.getX(i), ev.getY(i), cw, ch, displayW, displayH, clampToBounds = true
+                        )
+                        if (mapped != null) session.sendTouch('M', pid, mapped.x, mapped.y)
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                    val idx = ev.actionIndex
+                    val rawId = ev.getPointerId(idx).toLong()
+                    val pid = pointerPool.release(rawId)
+                    if (pid != null) {
+                        val mapped = PreviewCoordinateMapper.mapPoint(
+                            ev.getX(idx), ev.getY(idx), cw, ch, displayW, displayH, clampToBounds = true
+                        )
+                        if (mapped != null) session.sendTouch('U', pid, mapped.x, mapped.y)
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    pointerPool.clear()
+                    session.sendReset()
+                }
+            }
+            true
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachBubbleTouchListener(bubble: View, bubblePx: Int) {
+        var downRawX = 0f
+        var downRawY = 0f
+        var startX = 0
+        var startY = 0
+        var dragged = false
+
+        bubble.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
+                    startX = layoutParams.x
+                    startY = layoutParams.y
+                    dragged = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    if (!dragged && FloatingPreviewMath.isDragGesture(dx, dy, touchSlopPx)) {
+                        dragged = true
+                    }
+                    if (dragged) {
+                        val metrics = resources.displayMetrics
+                        val clamped = FloatingPreviewMath.clampWindowPosition(
+                            x = startX + dx.toInt(),
+                            y = startY + dy.toInt(),
+                            winW = bubblePx,
+                            winH = bubblePx,
+                            screenW = metrics.widthPixels,
+                            screenH = metrics.heightPixels,
+                            marginPx = dp(8)
+                        )
+                        layoutParams.x = clamped.x
+                        layoutParams.y = clamped.y
+                        if (overlayAdded) windowManager.updateViewLayout(rootContainer, layoutParams)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!dragged) {
+                        setCollapsed(false)
+                    } else {
+                        val metrics = resources.displayMetrics
+                        val snapped = FloatingPreviewMath.snapBubbleToEdge(
+                            x = layoutParams.x,
+                            y = layoutParams.y,
+                            bubblePx = bubblePx,
+                            screenW = metrics.widthPixels,
+                            screenH = metrics.heightPixels,
+                            marginPx = dp(10)
+                        )
+                        layoutParams.x = snapped.x
+                        layoutParams.y = snapped.y
+                        if (overlayAdded) windowManager.updateViewLayout(rootContainer, layoutParams)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun moveOverlayWindow(targetX: Int, targetY: Int) {
+        if (!overlayAdded) return
+        val metrics = resources.displayMetrics
+        val winW = rootContainer.width.takeIf { it > 0 } ?: dp(200)
+        val winH = rootContainer.height.takeIf { it > 0 } ?: dp(340)
+        val clamped = FloatingPreviewMath.clampWindowPosition(
+            x = targetX,
+            y = targetY,
+            winW = winW,
+            winH = winH,
+            screenW = metrics.widthPixels,
+            screenH = metrics.heightPixels,
+            marginPx = dp(8)
+        )
+        layoutParams.x = clamped.x
+        layoutParams.y = clamped.y
+        windowManager.updateViewLayout(rootContainer, layoutParams)
+    }
+
+    private fun restartStream() {
+        stopStreamAndInput()
+        if (collapsed || displayId <= 0) return
+
+        loadingSpinner.visibility = View.VISIBLE
+        inputSession = DaemonClient.openInputSession(displayId, serviceScope)
+
+        streamJob = serviceScope.launch {
+            if (!useJpegFallback) {
+                textureView.visibility = View.VISIBLE
+                jpegView.visibility = View.GONE
+                val surface = textureSurfaceFlow.filterNotNull().first()
+                H264PreviewPlayer.runStream(
+                    displayId = displayId,
+                    outputSurface = surface,
+                    maxEdge = 720,
+                    bitrateKbps = 2500,
+                    targetFps = 30,
+                    onHeader = { w, h ->
+                        displayW = w
+                        displayH = h
+                        updateViewportDimensions()
+                    },
+                    onOrientationChanged = { w, h, rot ->
+                        displayW = w
+                        displayH = h
+                        displayRotation = rot
+                        updateViewportDimensions()
+                        applyTextureTransform(textureView, textureView.width, textureView.height, rot)
+                    },
+                    onFrameRendered = { _, fps ->
+                        loadingSpinner.visibility = View.GONE
+                        measuredFps = fps
+                        updateHeaderTexts()
+                    },
+                    onIdle = {
+                        measuredFps = 0
+                        updateHeaderTexts()
+                    },
+                    onClosed = {
+                        stopSelf()
+                    },
+                    onFallbackToJpeg = {
+                        useJpegFallback = true
+                        startJpegStream()
+                    }
+                )
+            } else {
+                startJpegStream()
+            }
+        }
+    }
+
+    private fun startJpegStream() {
+        streamJob?.cancel()
+        textureView.visibility = View.GONE
+        jpegView.visibility = View.VISIBLE
+        streamJob = serviceScope.launch {
+            var windowStartMs = System.currentTimeMillis()
+            var windowFrames = 0
+            DaemonClient.streamPreview(
+                displayId = displayId,
+                maxEdge = 540,
+                quality = 72,
+                targetFps = 15
+            ).collect { ev ->
+                val now = System.currentTimeMillis()
+                when (ev) {
+                    is DaemonClient.PreviewStreamEvent.Frame -> {
+                        loadingSpinner.visibility = View.GONE
+                        jpegView.setImageBitmap(ev.bitmap)
+                        if (ev.displayWidth != displayW || ev.displayHeight != displayH) {
+                            displayW = ev.displayWidth
+                            displayH = ev.displayHeight
+                            updateViewportDimensions()
+                        }
+                        windowFrames++
+                        val elapsed = now - windowStartMs
+                        if (elapsed >= 1000L) {
+                            measuredFps = ((windowFrames * 1000L) / elapsed).toInt().coerceAtLeast(1)
+                            windowStartMs = now
+                            windowFrames = 0
+                            updateHeaderTexts()
+                        }
+                    }
+                    is DaemonClient.PreviewStreamEvent.Heartbeat -> {
+                        if (measuredFps != 0) {
+                            measuredFps = 0
+                            updateHeaderTexts()
+                        }
+                    }
+                    DaemonClient.PreviewStreamEvent.Closed -> stopSelf()
+                    is DaemonClient.PreviewStreamEvent.Error -> Unit
+                }
+            }
+        }
+    }
+
+    private fun stopStreamAndInput() {
+        streamJob?.cancel()
+        streamJob = null
+        inputSession?.close()
+        inputSession = null
+    }
+
+    private fun returnToMainDisplay() {
+        val targetTaskId = taskId
+        stopStreamAndInput()
+        if (targetTaskId > 0) {
+            serviceScope.launch(Dispatchers.IO) {
+                DaemonClient.sendCommand("UNSTAGE $targetTaskId")
+            }.invokeOnCompletion {
+                serviceScope.launch { stopSelf() }
+            }
+        } else {
+            stopSelf()
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * density).toInt()
+
+    companion object {
+        const val ACTION_START = "com.virtualstage.ACTION_FLOATING_START"
+        const val ACTION_STOP = "com.virtualstage.ACTION_FLOATING_STOP"
+        private const val EXTRA_TASK_ID = "task_id"
+        private const val EXTRA_DISPLAY_ID = "display_id"
+        private const val EXTRA_PACKAGE_NAME = "package_name"
+        private const val EXTRA_APP_LABEL = "app_label"
+
+        private val _activeDisplayId = MutableStateFlow<Int?>(null)
+        val activeDisplayId: StateFlow<Int?> = _activeDisplayId.asStateFlow()
+
+        fun start(
+            context: Context,
+            taskId: Int,
+            displayId: Int,
+            packageName: String,
+            appLabel: String
+        ) {
+            val intent = Intent(context, FloatingPreviewService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_TASK_ID, taskId)
+                putExtra(EXTRA_DISPLAY_ID, displayId)
+                putExtra(EXTRA_PACKAGE_NAME, packageName)
+                putExtra(EXTRA_APP_LABEL, appLabel)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, FloatingPreviewService::class.java))
+        }
+    }
+}

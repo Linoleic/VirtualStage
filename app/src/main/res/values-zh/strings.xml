@@ -237,4 +237,20 @@
     <string name="policy_dpi_label">DPI</string>
     <string name="policy_reset_default">恢复默认</string>
     <string name="action_save">保存</string>
+
+    <string name="action_floating_preview">全局悬浮小窗</string>
+    <string name="action_stop_floating_preview">关闭悬浮小窗</string>
+    <string name="msg_overlay_permission_needed">请先授予「显示在其他应用上层」权限以使用全局悬浮小窗预览。</string>
+    <string name="floating_channel_name">悬浮小窗预览</string>
+    <string name="floating_channel_desc">用于在任意应用上层持续显示虚拟屏实时悬浮预览。</string>
+    <string name="floating_notif_title">悬浮预览：%1$s</string>
+    <string name="floating_notif_text">正在预览虚拟屏 D#%1$d</string>
+    <string name="floating_notif_close">关闭</string>
+    <string name="floating_cd_touch">切换触控交互</string>
+    <string name="floating_cd_resize">切换小窗尺寸</string>
+    <string name="floating_cd_collapse">折叠为悬浮球</string>
+    <string name="floating_cd_return">归还主屏</string>
+    <string name="floating_cd_close">关闭悬浮窗</string>
+    <string name="floating_cd_expand">展开悬浮窗</string>
+    <string name="floating_touch_on_badge">触控</string>
 </resources>

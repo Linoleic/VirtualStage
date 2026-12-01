@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Visibility
@@ -160,7 +161,8 @@ fun StagedTaskThumbnail(
 fun DisplayPreviewDialog(
     task: StagedTaskInfo,
     onDismiss: () -> Unit,
-    onUnstageTask: (Int) -> Unit
+    onUnstageTask: (Int) -> Unit,
+    onPopOutFloating: (() -> Unit)? = null
 ) {
     val meta = rememberAppMeta(task.packageName)
     var transportMode by remember(task.displayId) { mutableStateOf(PreviewTransportMode.H264) }
@@ -321,6 +323,17 @@ fun DisplayPreviewDialog(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    if (onPopOutFloating != null) {
+                        IconButton(
+                            onClick = onPopOutFloating,
+                            enabled = !streamClosed
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PictureInPictureAlt,
+                                contentDescription = stringResource(R.string.action_floating_preview)
+                            )
+                        }
                     }
                     IconButton(
                         onClick = {
@@ -626,7 +639,7 @@ fun DisplayPreviewDialog(
     }
 }
 
-private fun applyTextureTransform(view: TextureView, viewW: Int, viewH: Int, surfaceRotation: Int) {
+internal fun applyTextureTransform(view: TextureView, viewW: Int, viewH: Int, surfaceRotation: Int) {
     if (viewW <= 0 || viewH <= 0) return
     val matrix = Matrix()
     val cx = viewW * 0.5f

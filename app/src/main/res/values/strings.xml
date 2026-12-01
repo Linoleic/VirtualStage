@@ -237,4 +237,20 @@
     <string name="policy_dpi_label">DPI</string>
     <string name="policy_reset_default">Reset to Default</string>
     <string name="action_save">Save</string>
+
+    <string name="action_floating_preview">Floating PiP</string>
+    <string name="action_stop_floating_preview">Close Floating PiP</string>
+    <string name="msg_overlay_permission_needed">Please grant \"Display over other apps\" permission for Floating PiP preview.</string>
+    <string name="floating_channel_name">Floating PiP Preview</string>
+    <string name="floating_channel_desc">Keeps the floating virtual-display preview window active over other apps.</string>
+    <string name="floating_notif_title">Floating Preview: %1$s</string>
+    <string name="floating_notif_text">Streaming virtual display D#%1$d</string>
+    <string name="floating_notif_close">Close</string>
+    <string name="floating_cd_touch">Toggle touch control</string>
+    <string name="floating_cd_resize">Resize floating window</string>
+    <string name="floating_cd_collapse">Collapse to bubble</string>
+    <string name="floating_cd_return">Return app to main display</string>
+    <string name="floating_cd_close">Close floating preview</string>
+    <string name="floating_cd_expand">Expand floating preview</string>
+    <string name="floating_touch_on_badge">Touch</string>
 </resources>

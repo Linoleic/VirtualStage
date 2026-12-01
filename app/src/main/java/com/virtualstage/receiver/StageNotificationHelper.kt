@@ -1,6 +1,7 @@
 package com.virtualstage.receiver
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -16,7 +17,9 @@ import com.virtualstage.R
 
 object StageNotificationHelper {
     private const val CHANNEL_SAFETY = "virtualstage_safety"
+    private const val CHANNEL_FLOATING = "virtualstage_floating"
     private const val NOTIF_ID_SAFETY = 1001
+    const val NOTIF_ID_FLOATING = 1002
 
     fun showSafetyAlert(context: Context, reason: String, value: Int, count: Int) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -71,6 +74,49 @@ object StageNotificationHelper {
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
             description = context.getString(R.string.safety_alert_channel_desc)
+        }
+        nm.createNotificationChannel(channel)
+    }
+
+    fun buildFloatingPreviewNotification(
+        context: Context,
+        appLabel: String,
+        displayId: Int,
+        stopPendingIntent: PendingIntent
+    ): Notification {
+        ensureFloatingChannel(context)
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val tapPending = PendingIntent.getActivity(
+            context,
+            1,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(context, CHANNEL_FLOATING)
+            .setSmallIcon(R.drawable.ic_qs_stage)
+            .setContentTitle(context.getString(R.string.floating_notif_title, appLabel))
+            .setContentText(context.getString(R.string.floating_notif_text, displayId))
+            .setOngoing(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(tapPending)
+            .addAction(0, context.getString(R.string.floating_notif_close), stopPendingIntent)
+            .build()
+    }
+
+    private fun ensureFloatingChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        if (nm.getNotificationChannel(CHANNEL_FLOATING) != null) return
+        val channel = NotificationChannel(
+            CHANNEL_FLOATING,
+            context.getString(R.string.floating_channel_name),
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = context.getString(R.string.floating_channel_desc)
+            setShowBadge(false)
         }
         nm.createNotificationChannel(channel)
     }

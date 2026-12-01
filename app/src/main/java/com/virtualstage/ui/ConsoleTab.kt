@@ -1,5 +1,9 @@
 package com.virtualstage.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +34,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PhonelinkSetup
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Visibility
@@ -44,12 +49,14 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +77,7 @@ import com.virtualstage.model.StageBeacon
 import com.virtualstage.model.StageConfig
 import com.virtualstage.model.StageSessionRecord
 import com.virtualstage.model.StagedTaskInfo
+import com.virtualstage.service.FloatingPreviewService
 import com.virtualstage.ui.theme.LocalStatusPalette
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -100,18 +109,47 @@ fun ConsoleTab(
     onClearSessionHistory: () -> Unit,
     onOpenDiagnostics: () -> Unit
 ) {
+    val context = LocalContext.current
+    val floatingDisplayId by FloatingPreviewService.activeDisplayId.collectAsState()
     var previewTask by remember { mutableStateOf<StagedTaskInfo?>(null) }
     var showHistoryDialog by remember { mutableStateOf(false) }
     var showClearHistoryConfirm by remember { mutableStateOf(false) }
+
+    val launchFloatingForTask: (StagedTaskInfo, String) -> Unit = { task, label ->
+        if (floatingDisplayId == task.displayId) {
+            FloatingPreviewService.stop(context)
+        } else if (!Settings.canDrawOverlays(context)) {
+            Toast.makeText(context, R.string.msg_overlay_permission_needed, Toast.LENGTH_LONG).show()
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(permIntent)
+        } else {
+            FloatingPreviewService.start(context, task.taskId, task.displayId, task.packageName, label)
+        }
+    }
+
+    val openDialogPreview: (StagedTaskInfo) -> Unit = { task ->
+        if (floatingDisplayId != null) {
+            FloatingPreviewService.stop(context)
+        }
+        previewTask = task
+    }
 
     val activePreviewTask = previewTask?.let { target ->
         daemonStatus.stagedTasks.firstOrNull { it.displayId == target.displayId } ?: target
     }
     if (activePreviewTask != null) {
+        val activeLabel = rememberAppMeta(activePreviewTask.packageName).label
         DisplayPreviewDialog(
             task = activePreviewTask,
             onDismiss = { previewTask = null },
-            onUnstageTask = onUnstageTask
+            onUnstageTask = onUnstageTask,
+            onPopOutFloating = {
+                previewTask = null
+                launchFloatingForTask(activePreviewTask, activeLabel)
+            }
         )
     }
 
@@ -188,7 +226,9 @@ fun ConsoleTab(
                 item {
                     StagedTasksCard(
                         daemonStatus = daemonStatus,
-                        onPreviewTask = { previewTask = it },
+                        floatingDisplayId = floatingDisplayId,
+                        onPreviewTask = openDialogPreview,
+                        onToggleFloating = launchFloatingForTask,
                         onUnstageTask = onUnstageTask,
                         onUnstageAll = onUnstageAll,
                         onToggleTaskMute = onToggleTaskMute
@@ -237,7 +277,9 @@ fun ConsoleTab(
             item {
                 StagedTasksCard(
                     daemonStatus = daemonStatus,
-                    onPreviewTask = { previewTask = it },
+                    floatingDisplayId = floatingDisplayId,
+                    onPreviewTask = openDialogPreview,
+                    onToggleFloating = launchFloatingForTask,
                     onUnstageTask = onUnstageTask,
                     onUnstageAll = onUnstageAll,
                     onToggleTaskMute = onToggleTaskMute
@@ -469,7 +511,9 @@ private fun StatusPill(text: String, isError: Boolean) {
 @Composable
 private fun StagedTasksCard(
     daemonStatus: DaemonStatus,
+    floatingDisplayId: Int?,
     onPreviewTask: (StagedTaskInfo) -> Unit,
+    onToggleFloating: (StagedTaskInfo, String) -> Unit,
     onUnstageTask: (Int) -> Unit,
     onUnstageAll: () -> Unit,
     onToggleTaskMute: (Int, Boolean) -> Unit
@@ -548,11 +592,14 @@ private fun StagedTasksCard(
             } else {
                 daemonStatus.stagedTasks.forEachIndexed { idx, task ->
                     if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    val taskLabel = rememberAppMeta(task.packageName).label
                     StagedTaskRow(
                         task = task,
                         okContainer = statusPalette.okContainer,
                         onOkContainer = statusPalette.onOkContainer,
+                        isFloating = floatingDisplayId == task.displayId,
                         onPreview = { onPreviewTask(task) },
+                        onToggleFloating = { onToggleFloating(task, taskLabel) },
                         onUnstage = { onUnstageTask(task.taskId) },
                         onToggleMute = { onToggleTaskMute(task.taskId, !task.metrics.muted) }
                     )
@@ -567,7 +614,9 @@ private fun StagedTaskRow(
     task: StagedTaskInfo,
     okContainer: Color,
     onOkContainer: Color,
+    isFloating: Boolean,
     onPreview: () -> Unit,
+    onToggleFloating: () -> Unit,
     onUnstage: () -> Unit,
     onToggleMute: () -> Unit
 ) {
@@ -691,6 +740,24 @@ private fun StagedTaskRow(
                 modifier = Modifier.weight(1f)
             ) {
                 Text(stringResource(R.string.action_unstage_one), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            FilledTonalIconButton(
+                onClick = onToggleFloating,
+                colors = if (isFloating) {
+                    IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                } else {
+                    IconButtonDefaults.filledTonalIconButtonColors()
+                }
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PictureInPictureAlt,
+                    contentDescription = stringResource(
+                        if (isFloating) R.string.action_stop_floating_preview else R.string.action_floating_preview
+                    )
+                )
             }
             FilledTonalIconButton(onClick = onToggleMute) {
                 Icon(
