@@ -13,6 +13,7 @@ import com.virtualstage.model.PreviewPacketCodec
 import com.virtualstage.model.StageBeacon
 import com.virtualstage.model.StageConfig
 import com.virtualstage.model.StageConstants
+import com.virtualstage.model.StageSessionRecord
 import com.virtualstage.util.RootShellExecutor
 import java.io.BufferedInputStream
 import java.io.BufferedReader
@@ -39,6 +40,21 @@ internal object DaemonClient {
     fun queryStatus(): DaemonStatus {
         val raw = sendCommand("STATUS") ?: return DaemonStatus(connected = false, error = "Daemon not running")
         return DaemonStatus.fromJson(raw)
+    }
+
+    fun setTaskMuted(taskId: Int, muted: Boolean): DaemonStatus? {
+        val raw = sendCommand("MUTE_TASK $taskId ${if (muted) 1 else 0}") ?: return null
+        return DaemonStatus.fromJson(raw)
+    }
+
+    fun fetchSessionHistory(): List<StageSessionRecord> {
+        val raw = sendCommand("HISTORY") ?: return emptyList()
+        return StageSessionRecord.listFromJson(raw)
+    }
+
+    fun clearSessionHistory(): Boolean {
+        val raw = sendCommand("CLEAR_HISTORY") ?: return false
+        return runCatching { org.json.JSONObject(raw).optBoolean("ok", false) }.getOrDefault(false)
     }
 
     fun ensureDaemonRunning(context: Context): Boolean {
@@ -312,6 +328,7 @@ internal object DaemonClient {
         }
         if (ok) {
             sendBlackoutBroadcast(context, StageConstants.ACTION_CONFIG_UPDATED, "config_saved")
+            sendCommand("SYNC_CONFIG")
         }
         return ok
     }

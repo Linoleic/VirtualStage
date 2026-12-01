@@ -136,4 +136,19 @@ class DaemonCommandParserTest {
         assertEquals(500, low.bitrateKbps)
         assertEquals(15, low.targetFps)
     }
+
+    @Test
+    fun parseMuteTask_validAndInvalid() {
+        val m1 = DaemonCommandParser.parseMuteTask("MUTE_TASK 42 1")!!
+        assertEquals(42, m1.taskId)
+        assertEquals(true, m1.muted)
+
+        val m0 = DaemonCommandParser.parseMuteTask("MUTE_TASK 42 false")!!
+        assertEquals(42, m0.taskId)
+        assertEquals(false, m0.muted)
+
+        assertNull(DaemonCommandParser.parseMuteTask("MUTE_TASK 0 1"))
+        assertNull(DaemonCommandParser.parseMuteTask("MUTE_TASK 42 maybe"))
+        assertNull(DaemonCommandParser.parseMuteTask("MUTE_TASK 42"))
+    }
 }

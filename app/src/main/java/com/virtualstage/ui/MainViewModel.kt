@@ -10,6 +10,7 @@ import com.virtualstage.model.DaemonStatus
 import com.virtualstage.model.StageBeacon
 import com.virtualstage.model.StageConfig
 import com.virtualstage.model.StageConstants
+import com.virtualstage.model.StageSessionRecord
 import com.virtualstage.util.DiagnosticReportCollector
 import com.virtualstage.util.SuHelper
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +31,7 @@ data class MainUiState(
     val rootAvailable: Boolean? = null,
     val beacon: StageBeacon? = null,
     val daemonStatus: DaemonStatus = DaemonStatus(),
+    val sessionHistory: List<StageSessionRecord> = emptyList(),
     val config: StageConfig = StageConfig(),
     val installedApps: List<AppEntry> = emptyList(),
     val homePackages: Set<String> = emptySet(),
@@ -51,6 +53,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val toastChannel = Channel<Int>(Channel.BUFFERED)
     val toastEvents: Flow<Int> = toastChannel.receiveAsFlow()
+    private var lastHistoryCount = -1
 
     init {
         viewModelScope.launch {
@@ -96,19 +99,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun refreshAll() {
         val app = getApplication<Application>()
         val needRootCheck = _uiState.value.rootAvailable == null
-        val (lsposed, root, beacon, status) = withContext(Dispatchers.IO) {
+        val (lsposed, root, beacon, status, history) = withContext(Dispatchers.IO) {
             val ls = SuHelper.isModuleActiveInLSPosed()
             val rt = if (needRootCheck) SuHelper.isRootAvailable() else null
             val bc = DaemonClient.readBeacon(app)
             val st = DaemonClient.queryStatus()
-            RefreshSnapshot(ls, rt, bc, st)
+            val hist = if (st.connected && (lastHistoryCount != st.sessionHistoryCount || lastHistoryCount < 0)) {
+                lastHistoryCount = st.sessionHistoryCount
+                DaemonClient.fetchSessionHistory()
+            } else {
+                null
+            }
+            RefreshSnapshot(ls, rt, bc, st, hist)
         }
         _uiState.update { prev ->
             prev.copy(
                 lsposedActive = lsposed,
                 rootAvailable = prev.rootAvailable ?: root,
                 beacon = beacon,
-                daemonStatus = status
+                daemonStatus = status,
+                sessionHistory = history ?: prev.sessionHistory
             )
         }
     }
@@ -222,6 +232,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun toggleTaskMute(taskId: Int, muted: Boolean) {
+        viewModelScope.launch {
+            val status = withContext(Dispatchers.IO) {
+                DaemonClient.setTaskMuted(taskId, muted)
+            }
+            if (status != null && status.connected) {
+                _uiState.update { it.copy(daemonStatus = status) }
+                emitToast(if (muted) R.string.msg_task_muted else R.string.msg_task_unmuted)
+            }
+            refreshAll()
+        }
+    }
+
+    fun clearSessionHistory() {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                DaemonClient.clearSessionHistory()
+            }
+            if (ok) {
+                lastHistoryCount = 0
+                _uiState.update { it.copy(sessionHistory = emptyList()) }
+                emitToast(R.string.msg_history_cleared)
+            }
+            refreshAll()
+        }
+    }
+
     fun togglePackage(pkg: String, enable: Boolean) {
         val current = _uiState.value.config
         val next = current.whitelistPackages.toMutableSet()
@@ -260,6 +297,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val lsposedActive: Boolean,
         val rootAvailable: Boolean?,
         val beacon: StageBeacon?,
-        val status: DaemonStatus
+        val status: DaemonStatus,
+        val history: List<StageSessionRecord>?
     )
 }

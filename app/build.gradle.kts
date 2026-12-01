@@ -98,7 +98,7 @@ fun computeHookContentHash(): String {
                 .filter { it.isFile && (it.extension == "kt" || it.extension == "java") }
                 .forEach { add("src/main/java/com/virtualstage/hook/" + it.relativeTo(hookDir).invariantSeparatorsPath) }
         }
-        add("src/main/java/com/virtualstage/model/StageModels.kt")
+        add("src/main/java/com/virtualstage/model/HookContractModels.kt")
     }.sorted()
 
     val md = MessageDigest.getInstance("SHA-256")

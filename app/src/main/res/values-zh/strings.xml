@@ -183,4 +183,25 @@
     <string name="about_license_label">开源协议</string>
     <string name="about_github_title">GitHub 开源仓库</string>
     <string name="about_open_link_cd">打开链接</string>
+
+    <string name="rule_mute_staged_title">挂起后自动静音</string>
+    <string name="rule_mute_staged_desc">应用转入后台虚拟屏时自动屏蔽音频输出并隔离音频焦点，避免与主屏媒体冲突，归还主屏后自动恢复。</string>
+    <string name="badge_muted">已静音</string>
+    <string name="action_mute_task">静音该应用</string>
+    <string name="action_unmute_task">取消静音</string>
+    <string name="msg_task_muted">已静音挂起应用</string>
+    <string name="msg_task_unmuted">已恢复挂起应用音频</string>
+    <string name="msg_history_cleared">已清空挂机记录</string>
+    <string name="device_charging">充电中</string>
+    <string name="section_session_history">近期挂机记录 (%1$d)</string>
+    <string name="action_view_all_history">查看全部</string>
+    <string name="action_clear_history">清空</string>
+    <string name="history_dialog_title">历史挂机记录</string>
+    <string name="history_clear_confirm_title">清空挂机记录？</string>
+    <string name="history_clear_confirm_desc">确认清除所有已保存的虚拟屏挂机统计摘要吗？</string>
+    <string name="history_reason_returned">已归还</string>
+    <string name="history_reason_unstaged">手动结束</string>
+    <string name="history_reason_exited">应用退出</string>
+    <string name="history_reason_released">释放虚拟屏</string>
+    <string name="history_reason_shutdown">服务停止</string>
 </resources>

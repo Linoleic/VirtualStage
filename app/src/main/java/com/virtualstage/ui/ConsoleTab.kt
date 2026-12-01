@@ -13,28 +13,35 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PhonelinkSetup
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -60,8 +67,12 @@ import com.virtualstage.R
 import com.virtualstage.model.DaemonStatus
 import com.virtualstage.model.StageBeacon
 import com.virtualstage.model.StageConfig
+import com.virtualstage.model.StageSessionRecord
 import com.virtualstage.model.StagedTaskInfo
 import com.virtualstage.ui.theme.LocalStatusPalette
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun ConsoleTab(
@@ -72,6 +83,7 @@ fun ConsoleTab(
     rootAvailable: Boolean?,
     beacon: StageBeacon?,
     daemonStatus: DaemonStatus,
+    sessionHistory: List<StageSessionRecord>,
     config: StageConfig,
     isStartingDaemon: Boolean,
     blackoutCountdownSec: Int,
@@ -84,9 +96,14 @@ fun ConsoleTab(
     onStageTask: (Int) -> Unit,
     onUnstageTask: (Int) -> Unit,
     onUnstageAll: () -> Unit,
+    onToggleTaskMute: (Int, Boolean) -> Unit,
+    onClearSessionHistory: () -> Unit,
     onOpenDiagnostics: () -> Unit
 ) {
     var previewTask by remember { mutableStateOf<StagedTaskInfo?>(null) }
+    var showHistoryDialog by remember { mutableStateOf(false) }
+    var showClearHistoryConfirm by remember { mutableStateOf(false) }
+
     val activePreviewTask = previewTask?.let { target ->
         daemonStatus.stagedTasks.firstOrNull { it.displayId == target.displayId } ?: target
     }
@@ -95,6 +112,38 @@ fun ConsoleTab(
             task = activePreviewTask,
             onDismiss = { previewTask = null },
             onUnstageTask = onUnstageTask
+        )
+    }
+
+    if (showClearHistoryConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearHistoryConfirm = false },
+            title = { Text(stringResource(R.string.history_clear_confirm_title)) },
+            text = { Text(stringResource(R.string.history_clear_confirm_desc)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearHistoryConfirm = false
+                        showHistoryDialog = false
+                        onClearSessionHistory()
+                    }
+                ) {
+                    Text(stringResource(R.string.dialog_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearHistoryConfirm = false }) {
+                    Text(stringResource(R.string.dialog_cancel))
+                }
+            }
+        )
+    }
+
+    if (showHistoryDialog) {
+        SessionHistoryDialog(
+            records = sessionHistory,
+            onRequestClear = { showClearHistoryConfirm = true },
+            onDismiss = { showHistoryDialog = false }
         )
     }
 
@@ -141,7 +190,8 @@ fun ConsoleTab(
                         daemonStatus = daemonStatus,
                         onPreviewTask = { previewTask = it },
                         onUnstageTask = onUnstageTask,
-                        onUnstageAll = onUnstageAll
+                        onUnstageAll = onUnstageAll,
+                        onToggleTaskMute = onToggleTaskMute
                     )
                 }
                 item {
@@ -152,6 +202,15 @@ fun ConsoleTab(
                         whitelist = config.whitelistPackages,
                         onStageTask = onStageTask
                     )
+                }
+                if (sessionHistory.isNotEmpty()) {
+                    item {
+                        SessionHistoryCard(
+                            records = sessionHistory,
+                            onViewAll = { showHistoryDialog = true },
+                            onRequestClear = { showClearHistoryConfirm = true }
+                        )
+                    }
                 }
             }
         }
@@ -180,7 +239,8 @@ fun ConsoleTab(
                     daemonStatus = daemonStatus,
                     onPreviewTask = { previewTask = it },
                     onUnstageTask = onUnstageTask,
-                    onUnstageAll = onUnstageAll
+                    onUnstageAll = onUnstageAll,
+                    onToggleTaskMute = onToggleTaskMute
                 )
             }
             item {
@@ -191,6 +251,15 @@ fun ConsoleTab(
                     whitelist = config.whitelistPackages,
                     onStageTask = onStageTask
                 )
+            }
+            if (sessionHistory.isNotEmpty()) {
+                item {
+                    SessionHistoryCard(
+                        records = sessionHistory,
+                        onViewAll = { showHistoryDialog = true },
+                        onRequestClear = { showClearHistoryConfirm = true }
+                    )
+                }
             }
             item {
                 QuickControlsCard(
@@ -399,9 +468,23 @@ private fun StagedTasksCard(
     daemonStatus: DaemonStatus,
     onPreviewTask: (StagedTaskInfo) -> Unit,
     onUnstageTask: (Int) -> Unit,
-    onUnstageAll: () -> Unit
+    onUnstageAll: () -> Unit,
+    onToggleTaskMute: (Int, Boolean) -> Unit
 ) {
     val statusPalette = LocalStatusPalette.current
+    val chargingLabel = stringResource(R.string.device_charging)
+    val telemetryLine = remember(daemonStatus.batteryTempC, daemonStatus.powerWatts, daemonStatus.batteryPercent, daemonStatus.isCharging, chargingLabel) {
+        buildList {
+            ResourceFormatters.formatTemp(daemonStatus.batteryTempC).takeIf { it.isNotEmpty() }?.let(::add)
+            if (daemonStatus.isCharging) {
+                add(chargingLabel)
+            } else {
+                ResourceFormatters.formatWatts(daemonStatus.powerWatts).takeIf { it.isNotEmpty() }?.let(::add)
+            }
+            if (daemonStatus.batteryPercent in 0..100) add("${daemonStatus.batteryPercent}%")
+        }.joinToString(" · ")
+    }
+
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp)
@@ -415,11 +498,21 @@ private fun StagedTasksCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = stringResource(R.string.section_staged_tasks, daemonStatus.stagedTasks.size),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = stringResource(R.string.section_staged_tasks, daemonStatus.stagedTasks.size),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (daemonStatus.stagedTasks.isNotEmpty() && telemetryLine.isNotEmpty()) {
+                        Text(
+                            text = telemetryLine,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
                 if (daemonStatus.stagedTasks.isNotEmpty()) {
                     TextButton(onClick = onUnstageAll) {
                         Text(stringResource(R.string.action_unstage_all))
@@ -457,7 +550,8 @@ private fun StagedTasksCard(
                         okContainer = statusPalette.okContainer,
                         onOkContainer = statusPalette.onOkContainer,
                         onPreview = { onPreviewTask(task) },
-                        onUnstage = { onUnstageTask(task.taskId) }
+                        onUnstage = { onUnstageTask(task.taskId) },
+                        onToggleMute = { onToggleTaskMute(task.taskId, !task.metrics.muted) }
                     )
                 }
             }
@@ -471,9 +565,22 @@ private fun StagedTaskRow(
     okContainer: Color,
     onOkContainer: Color,
     onPreview: () -> Unit,
-    onUnstage: () -> Unit
+    onUnstage: () -> Unit,
+    onToggleMute: () -> Unit
 ) {
     val meta = rememberAppMeta(task.packageName)
+    val metrics = task.metrics
+    val liveResourceText = remember(metrics) {
+        buildList {
+            if (metrics.sessionDurationSec > 0L) add(ResourceFormatters.formatDuration(metrics.sessionDurationSec))
+            if (metrics.fps >= 0f) add("${metrics.fps.toInt()} fps")
+            ResourceFormatters.formatCpu(metrics.cpuPercent).takeIf { it.isNotEmpty() }?.let { add("CPU $it") }
+            ResourceFormatters.formatMemoryMb(metrics.memoryPssKb).takeIf { it.isNotEmpty() }?.let(::add)
+            val totalNet = metrics.rxBytes + metrics.txBytes
+            if (totalNet > 0L) add("Net ${ResourceFormatters.formatBytes(totalNet)}")
+        }.joinToString(" · ")
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -496,8 +603,22 @@ private fun StagedTaskRow(
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (metrics.muted) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer
+                        ) {
+                            Text(
+                                text = stringResource(R.string.badge_muted),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     if (task.userId != 0) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -532,6 +653,16 @@ private fun StagedTaskRow(
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                     )
                 }
+                if (liveResourceText.isNotEmpty()) {
+                    Text(
+                        text = liveResourceText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             StagedTaskThumbnail(
                 displayId = task.displayId,
@@ -541,7 +672,8 @@ private fun StagedTaskRow(
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedButton(
                 onClick = onPreview,
@@ -556,6 +688,14 @@ private fun StagedTaskRow(
                 modifier = Modifier.weight(1f)
             ) {
                 Text(stringResource(R.string.action_unstage_one), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            FilledTonalIconButton(onClick = onToggleMute) {
+                Icon(
+                    imageVector = if (metrics.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                    contentDescription = stringResource(
+                        if (metrics.muted) R.string.action_unmute_task else R.string.action_mute_task
+                    )
+                )
             }
         }
     }
@@ -742,3 +882,177 @@ private data class Quad<A, B, C, D>(
     val third: C,
     val fourth: D
 )
+
+@Composable
+private fun SessionHistoryCard(
+    records: List<StageSessionRecord>,
+    onViewAll: () -> Unit,
+    onRequestClear: () -> Unit
+) {
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.section_session_history, records.size),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row {
+                    if (records.size > 3) {
+                        TextButton(onClick = onViewAll) {
+                            Text(stringResource(R.string.action_view_all_history))
+                        }
+                    }
+                    TextButton(onClick = onRequestClear) {
+                        Text(stringResource(R.string.action_clear_history))
+                    }
+                }
+            }
+
+            records.take(3).forEachIndexed { idx, rec ->
+                if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                SessionHistoryRow(record = rec)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionHistoryRow(record: StageSessionRecord) {
+    val meta = rememberAppMeta(record.packageName)
+    val timeLabel = remember(record.endTimeMs) {
+        SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(record.endTimeMs))
+    }
+    val reasonLabel = when (record.endReason) {
+        "returned" -> stringResource(R.string.history_reason_returned)
+        "unstaged" -> stringResource(R.string.history_reason_unstaged)
+        "released" -> stringResource(R.string.history_reason_released)
+        "shutdown" -> stringResource(R.string.history_reason_shutdown)
+        else -> stringResource(R.string.history_reason_exited)
+    }
+    val metricsLine = remember(record) {
+        buildList {
+            if (record.avgCpuPercent >= 0f) {
+                add("CPU ${ResourceFormatters.formatCpu(record.avgCpuPercent)}")
+            }
+            if (record.peakMemoryPssKb > 0L) {
+                add("RAM ${ResourceFormatters.formatMemoryMb(record.peakMemoryPssKb)}")
+            }
+            if (record.avgFps >= 0f) {
+                add("${record.avgFps.toInt()} fps")
+            }
+            if (record.startBatteryPercent in 0..100 && record.endBatteryPercent in 0..100) {
+                add("${record.startBatteryPercent}%→${record.endBatteryPercent}%")
+            }
+            ResourceFormatters.formatTemp(record.peakBatteryTempC).takeIf { it.isNotEmpty() }?.let { add("Max $it") }
+            val netTotal = record.rxBytes + record.txBytes
+            if (netTotal > 0L) add("Net ${ResourceFormatters.formatBytes(netTotal)}")
+        }.joinToString(" · ")
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        AppIconThumb(packageName = record.packageName, contentDescription = meta.label, size = 34.dp)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = meta.label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "${ResourceFormatters.formatDuration(record.durationSec)} · $reasonLabel · $timeLabel",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (metricsLine.isNotEmpty()) {
+                Text(
+                    text = metricsLine,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionHistoryDialog(
+    records: List<StageSessionRecord>,
+    onRequestClear: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.history_dialog_title)) },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(records, key = { it.id }) { rec ->
+                    SessionHistoryRow(record = rec)
+                    HorizontalDivider(
+                        modifier = Modifier.padding(top = 6.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.preview_close))
+            }
+        },
+        dismissButton = {
+            if (records.isNotEmpty()) {
+                TextButton(onClick = onRequestClear) {
+                    Text(stringResource(R.string.action_clear_history))
+                }
+            }
+        }
+    )
+}

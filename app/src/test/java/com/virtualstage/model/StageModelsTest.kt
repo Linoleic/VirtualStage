@@ -24,6 +24,7 @@ class StageModelsTest {
             lockScreenKeepAlive = true,
             powerKeyStageAndLock = false,
             keepScreenOnWhileStaged = false,
+            muteStagedApps = true,
             blackoutTimeoutMinutes = 90,
             minBatteryPercent = 20,
             matchMainDisplay = false,
@@ -34,6 +35,7 @@ class StageModelsTest {
         val parsed = StageConfig.fromJson(original.toJson())
         assertEquals(original, parsed)
         assertTrue(StageConfig().matchMainDisplay)
+        assertFalse(StageConfig().muteStagedApps)
     }
 
     @Test
@@ -48,6 +50,7 @@ class StageModelsTest {
             goToSleepHooked = true,
             freezerHooked = true,
             displayControlReady = true,
+            audioFocusHooked = true,
             oemHooksCount = 8,
             lockScreenHooksCount = 6,
             blackoutActive = true,
@@ -58,6 +61,41 @@ class StageModelsTest {
         val parsed = StageBeacon.fromJson(beacon.toJson())
         assertNotNull(parsed)
         assertEquals(beacon, parsed)
+    }
+
+    @Test
+    fun mutedAppEntryAndSessionRecordRoundTrip() {
+        val entries = listOf(
+            MutedAppEntry(uid = 10234, packageName = "com.example.game", prevMode = 3),
+            MutedAppEntry(uid = 10235, packageName = "com.example.other", prevMode = 0)
+        )
+        val raw = MutedAppEntry.toJsonArrayString(entries)
+        assertEquals(entries, MutedAppEntry.fromJsonArrayString(raw))
+        assertEquals(setOf(10234, 10235), MutedAppEntry.parseUids(raw))
+
+        val session = StageSessionRecord(
+            id = "42_1000",
+            packageName = "com.example.game",
+            userId = 0,
+            startTimeMs = 1000L,
+            endTimeMs = 61000L,
+            durationSec = 60L,
+            endReason = "returned",
+            startBatteryPercent = 85,
+            endBatteryPercent = 83,
+            peakBatteryTempC = 36.5f,
+            avgCpuPercent = 18.5f,
+            peakCpuPercent = 31.0f,
+            avgMemoryPssKb = 450000L,
+            peakMemoryPssKb = 520000L,
+            avgFps = 59.2f,
+            rxBytes = 1048576L,
+            txBytes = 65536L,
+            wasMuted = true
+        )
+        val parsedList = StageSessionRecord.listFromJson("""{"ok":true,"sessions":[${session.toJson()}]}""")
+        assertEquals(1, parsedList.size)
+        assertEquals(session, parsedList[0])
     }
 
     @Test
@@ -84,8 +122,32 @@ class StageModelsTest {
               "lastFrameMs": 999999,
               "wakeLockHeld": true,
               "batteryPercent": 88,
+              "batteryTempC": 34.5,
+              "powerWatts": 2.4,
+              "isCharging": false,
+              "sessionHistoryCount": 3,
               "stagedTasks": [
-                {"taskId": 42, "packageName": "com.virtualstage.probe", "topActivity": "ProbeActivity", "displayId": 5, "userId": 0, "visible": true, "isRunning": true, "slotFrames": 70},
+                {
+                  "taskId": 42,
+                  "packageName": "com.virtualstage.probe",
+                  "topActivity": "ProbeActivity",
+                  "displayId": 5,
+                  "userId": 0,
+                  "visible": true,
+                  "isRunning": true,
+                  "slotFrames": 70,
+                  "metrics": {
+                    "uid": 10200,
+                    "pidCount": 2,
+                    "cpuPercent": 14.5,
+                    "memoryPssKb": 262144,
+                    "fps": 58.0,
+                    "rxBytes": 4096,
+                    "txBytes": 1024,
+                    "sessionDurationSec": 95,
+                    "muted": true
+                  }
+                },
                 {"taskId": 43, "packageName": "com.virtualstage.probe", "topActivity": "ProbeActivity", "displayId": 6, "userId": 10, "visible": true, "isRunning": true, "slotFrames": 50}
               ],
               "display0Tasks": []
@@ -100,11 +162,20 @@ class StageModelsTest {
         assertEquals(120L, status.frameCount)
         assertTrue(status.wakeLockHeld)
         assertEquals(88, status.batteryPercent)
+        assertEquals(34.5f, status.batteryTempC, 0.01f)
+        assertEquals(2.4f, status.powerWatts, 0.01f)
+        assertFalse(status.isCharging)
+        assertEquals(3, status.sessionHistoryCount)
         assertEquals(2, status.stagedTasks.size)
         assertEquals(42, status.stagedTasks[0].taskId)
         assertEquals(70L, status.stagedTasks[0].slotFrames)
+        assertTrue(status.stagedTasks[0].metrics.muted)
+        assertEquals(14.5f, status.stagedTasks[0].metrics.cpuPercent, 0.01f)
+        assertEquals(262144L, status.stagedTasks[0].metrics.memoryPssKb)
+        assertEquals(58.0f, status.stagedTasks[0].metrics.fps, 0.01f)
         assertEquals(10, status.stagedTasks[1].userId)
         assertEquals(50L, status.stagedTasks[1].slotFrames)
+        assertFalse(status.stagedTasks[1].metrics.muted)
         assertFalse(status.display0Tasks.isNotEmpty())
     }
 

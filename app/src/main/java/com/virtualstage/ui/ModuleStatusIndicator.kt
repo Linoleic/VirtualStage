@@ -216,7 +216,7 @@ internal fun ModuleDiagnosticsOverlay(
                     } else {
                         Text(
                             text = "SysServer pid=${beacon.systemPid} | build=${beacon.buildId} | hash=${beacon.hookHash.ifEmpty { "-" }} | stage=${beacon.stage}\n" +
-                                "powerKey=${beacon.powerKeyHooked} sleep=${beacon.goToSleepHooked} freezer=${beacon.freezerHooked} dispCtrl=${beacon.displayControlReady}\n" +
+                                "powerKey=${beacon.powerKeyHooked} sleep=${beacon.goToSleepHooked} freezer=${beacon.freezerHooked} dispCtrl=${beacon.displayControlReady} audioFocus=${beacon.audioFocusHooked}\n" +
                                 "oemHooks=${beacon.oemHooksCount} lockHooks=${beacon.lockScreenHooksCount} blackout=${beacon.blackoutActive} staged=${beacon.stagedCount}",
                             style = MaterialTheme.typography.bodySmall,
                             fontFamily = FontFamily.Monospace,

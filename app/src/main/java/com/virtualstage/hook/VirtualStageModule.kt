@@ -1,6 +1,7 @@
 package com.virtualstage.hook
 
 import android.annotation.SuppressLint
+import android.app.AppOpsManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -14,6 +15,7 @@ import android.os.Looper
 import android.os.Process
 import android.util.Log
 import com.virtualstage.BuildConfig
+import com.virtualstage.model.MutedAppEntry
 import com.virtualstage.model.StageConfig
 import com.virtualstage.model.StageConstants
 import io.github.libxposed.api.XposedInterface
@@ -38,6 +40,7 @@ class VirtualStageModule : XposedModule() {
     @Volatile private var powerKeyHooked = false
     @Volatile private var goToSleepHooked = false
     @Volatile private var freezerHooked = false
+    @Volatile private var audioFocusHooked = false
     @Volatile private var oemHooksCount = 0
     @Volatile private var lockScreenHooksCount = 0
     @Volatile private var topDisplay0Package = ""
@@ -47,6 +50,8 @@ class VirtualStageModule : XposedModule() {
     @Volatile private var stagedCount = 0
 
     @Volatile private var stagedUids: Set<Int> = emptySet()
+    @Volatile private var mutedUids: Set<Int> = emptySet()
+    @Volatile private var hasMutedSettingSynced = false
     @Volatile private var stagedPackages: Set<String> = emptySet()
     private val stagedTaskDisplays = ConcurrentHashMap<Int, Int>()
     private val phantomDisplayToGroup = ConcurrentHashMap<Int, Int>()
@@ -98,6 +103,15 @@ class VirtualStageModule : XposedModule() {
         installPowerKeyHook(cl)
         installGoToSleepHook(cl)
         installFreezerHook(cl)
+        audioFocusHooked = AudioFocusHooks.install(this, cl) { uid, _ ->
+            AudioFocusHooks.shouldBlockFocus(
+                callingUid = uid,
+                stagedUids = stagedUids,
+                mutedUids = mutedUids,
+                globalMuteEnabled = cachedConfig.muteStagedApps,
+                hasMutedSettingSynced = hasMutedSettingSynced
+            )
+        }
         oemHooksCount = HyperOsKeepAliveHooks.install(this, cl, ::isUidExempt, ::shouldExemptProcessFromFreeze)
         lockScreenHooksCount = LockScreenKeepAliveHooks.install(
             xposed = this,
@@ -314,6 +328,9 @@ class VirtualStageModule : XposedModule() {
 
     private fun refreshRuntimeState(forceWhitelistRefresh: Boolean = false) {
         cachedConfig = SystemServerEnv.readConfig(null)
+        val mutedRaw = SystemServerEnv.readMutedAppsRaw(null)
+        hasMutedSettingSynced = !mutedRaw.isNullOrEmpty()
+        mutedUids = MutedAppEntry.parseUids(mutedRaw)
         syncWhitelistUids(force = forceWhitelistRefresh)
         refreshTaskStateSnapshot()
     }
@@ -458,6 +475,7 @@ class VirtualStageModule : XposedModule() {
             try {
                 Thread.sleep(10_000L)
                 awaitBootCompleted()
+                recoverStaleMutedAppsOnBoot()
                 registerCommandReceiver()
                 registerDisplayListener()
                 registerTaskListener()
@@ -698,6 +716,32 @@ class VirtualStageModule : XposedModule() {
         }
     }
 
+    private fun recoverStaleMutedAppsOnBoot() {
+        runCatching {
+            val raw = SystemServerEnv.readMutedAppsRaw(null)
+            val stale = MutedAppEntry.fromJsonArrayString(raw)
+            if (stale.isEmpty()) return
+            val ctx = SystemServerEnv.systemContext() ?: return
+            val appOps = ctx.getSystemService(AppOpsManager::class.java) ?: return
+            val setMode = AppOpsManager::class.java.getMethod(
+                "setMode",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                String::class.java,
+                Int::class.javaPrimitiveType
+            )
+            var restored = 0
+            for (entry in stale) {
+                runCatching {
+                    setMode.invoke(appOps, 28 /* OP_PLAY_AUDIO */, entry.uid, entry.packageName, entry.prevMode)
+                    restored++
+                }
+            }
+            SystemServerEnv.writeMutedAppsRaw(null, "")
+            log(Log.INFO, StageConstants.HOOK_TAG, "[AudioFocus] Boot recovered $restored stale muted app(s)")
+        }
+    }
+
     private fun publishCurrentBeacon(stage: String) {
         SystemServerEnv.publishBeacon(
             ctx = null,
@@ -706,6 +750,7 @@ class VirtualStageModule : XposedModule() {
             goToSleepHooked = goToSleepHooked,
             freezerHooked = freezerHooked,
             displayControlReady = blackoutController?.isDisplayControlReady == true,
+            audioFocusHooked = audioFocusHooked,
             oemHooksCount = oemHooksCount,
             lockScreenHooksCount = lockScreenHooksCount,
             blackoutActive = blackoutController?.isBlackoutActive() == true,

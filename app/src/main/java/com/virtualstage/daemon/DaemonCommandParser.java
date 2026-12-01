@@ -74,6 +74,16 @@ final class DaemonCommandParser {
         }
     }
 
+    static final class MuteTaskRequest {
+        final int taskId;
+        final boolean muted;
+
+        MuteTaskRequest(int taskId, boolean muted) {
+            this.taskId = taskId;
+            this.muted = muted;
+        }
+    }
+
     static final class InputStreamEvent {
         enum Type { TOUCH, KEY, RESET }
 
@@ -135,6 +145,23 @@ final class DaemonCommandParser {
             return null;
         }
         return new InputKeyRequest(displayId, keyCode);
+    }
+
+    static MuteTaskRequest parseMuteTask(String cmdLine) {
+        String[] parts = splitTokens(cmdLine);
+        if (parts.length < 3) return null;
+        int taskId = parseIntOrDefault(parts, 1, -1);
+        if (taskId <= 0) return null;
+        String flag = parts[2].trim().toLowerCase();
+        boolean muted;
+        if ("1".equals(flag) || "true".equals(flag) || "on".equals(flag)) {
+            muted = true;
+        } else if ("0".equals(flag) || "false".equals(flag) || "off".equals(flag)) {
+            muted = false;
+        } else {
+            return null;
+        }
+        return new MuteTaskRequest(taskId, muted);
     }
 
     static InputStreamEvent parseInputStreamLine(String line) {

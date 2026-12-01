@@ -6,175 +6,31 @@ import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONObject
 
-object StageConstants {
-    const val HOOK_TAG = "VirtualStage-Hook"
-    const val DAEMON_TAG = "VirtualStage-Daemon"
-    const val DAEMON_SOCKET_NAME = "virtualstage_daemon_v1"
-
-    // Settings.Global keys readable by app without root; written by system_server / root
-    const val SETTING_BEACON = "virtualstage_beacon"
-    const val SETTING_CONFIG = "virtualstage_config"
-
-    // Broadcast actions handled by system_server SystemCommandReceiver
-    const val ACTION_BLACKOUT_ON = "com.virtualstage.ACTION_BLACKOUT_ON"
-    const val ACTION_BLACKOUT_OFF = "com.virtualstage.ACTION_BLACKOUT_OFF"
-    const val ACTION_BLACKOUT_TOGGLE = "com.virtualstage.ACTION_BLACKOUT_TOGGLE"
-    const val ACTION_CONFIG_UPDATED = "com.virtualstage.ACTION_CONFIG_UPDATED"
-    const val ACTION_PING_SYSTEM = "com.virtualstage.ACTION_PING_SYSTEM"
-
-    const val EXTRA_REASON = "reason"
-
-    // Binary preview framing ("PSF1") shared between StageDaemon and DaemonClient
-    const val PREVIEW_MAGIC = 0x50534631
-    const val PREVIEW_STATUS_FRAME = 1
-    const val PREVIEW_STATUS_UNCHANGED = 0
-    const val PREVIEW_STATUS_UNAVAILABLE = -1
-    const val PREVIEW_STATUS_CLOSED = -2
-}
-
-data class StageConfig(
-    val whitelistPackages: Set<String> = emptySet(),
-    val powerKeyBlackoutOnStaged: Boolean = true,
-    val powerKeyBlackoutOnWhitelistFront: Boolean = true,
-    val autoStageOnLeave: Boolean = false,
-    val lockScreenKeepAlive: Boolean = true,
-    val powerKeyStageAndLock: Boolean = true,
-    val keepScreenOnWhileStaged: Boolean = false,
-    val blackoutTimeoutMinutes: Int = 120,
-    val minBatteryPercent: Int = 15,
-    val matchMainDisplay: Boolean = true,
-    val virtualWidth: Int = 720,
-    val virtualHeight: Int = 1280,
-    val virtualDpi: Int = 320
+data class TaskResourceMetrics(
+    val uid: Int = -1,
+    val pidCount: Int = 0,
+    val cpuPercent: Float = -1f,
+    val memoryPssKb: Long = -1L,
+    val fps: Float = -1f,
+    val rxBytes: Long = 0L,
+    val txBytes: Long = 0L,
+    val sessionDurationSec: Long = 0L,
+    val muted: Boolean = false
 ) {
-    fun toJson(): String = JSONObject().apply {
-        put("whitelistPackages", JSONArray(whitelistPackages.sorted()))
-        put("powerKeyBlackoutOnStaged", powerKeyBlackoutOnStaged)
-        put("powerKeyBlackoutOnWhitelistFront", powerKeyBlackoutOnWhitelistFront)
-        put("autoStageOnLeave", autoStageOnLeave)
-        put("lockScreenKeepAlive", lockScreenKeepAlive)
-        put("powerKeyStageAndLock", powerKeyStageAndLock)
-        put("keepScreenOnWhileStaged", keepScreenOnWhileStaged)
-        put("blackoutTimeoutMinutes", blackoutTimeoutMinutes)
-        put("minBatteryPercent", minBatteryPercent)
-        put("matchMainDisplay", matchMainDisplay)
-        put("virtualWidth", virtualWidth)
-        put("virtualHeight", virtualHeight)
-        put("virtualDpi", virtualDpi)
-    }.toString()
-
     companion object {
-        const val MIN_VIRTUAL_WIDTH = 360
-        const val MAX_VIRTUAL_WIDTH = 4096
-        const val MIN_VIRTUAL_HEIGHT = 360
-        const val MAX_VIRTUAL_HEIGHT = 4096
-        const val MIN_VIRTUAL_DPI = 120
-        const val MAX_VIRTUAL_DPI = 640
-
-        fun sanitizeDimension(value: Int, min: Int, max: Int): Int =
-            value.coerceIn(min, max) and 1.inv()
-
-        fun fromJson(raw: String?): StageConfig {
-            if (raw.isNullOrBlank()) return StageConfig()
-            return try {
-                val obj = JSONObject(raw)
-                val arr = obj.optJSONArray("whitelistPackages")
-                val pkgs = linkedSetOf<String>()
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val pkg = arr.optString(i).trim()
-                        if (pkg.isNotEmpty()) pkgs.add(pkg)
-                    }
-                }
-                StageConfig(
-                    whitelistPackages = pkgs,
-                    powerKeyBlackoutOnStaged = obj.optBoolean("powerKeyBlackoutOnStaged", true),
-                    powerKeyBlackoutOnWhitelistFront = obj.optBoolean("powerKeyBlackoutOnWhitelistFront", true),
-                    autoStageOnLeave = obj.optBoolean("autoStageOnLeave", false),
-                    lockScreenKeepAlive = obj.optBoolean("lockScreenKeepAlive", true),
-                    powerKeyStageAndLock = obj.optBoolean("powerKeyStageAndLock", true),
-                    keepScreenOnWhileStaged = obj.optBoolean("keepScreenOnWhileStaged", false),
-                    blackoutTimeoutMinutes = obj.optInt("blackoutTimeoutMinutes", 120).coerceIn(1, 1440),
-                    minBatteryPercent = obj.optInt("minBatteryPercent", 15).coerceIn(0, 80),
-                    matchMainDisplay = obj.optBoolean("matchMainDisplay", true),
-                    virtualWidth = sanitizeDimension(obj.optInt("virtualWidth", 720), MIN_VIRTUAL_WIDTH, MAX_VIRTUAL_WIDTH),
-                    virtualHeight = sanitizeDimension(obj.optInt("virtualHeight", 1280), MIN_VIRTUAL_HEIGHT, MAX_VIRTUAL_HEIGHT),
-                    virtualDpi = obj.optInt("virtualDpi", 320).coerceIn(MIN_VIRTUAL_DPI, MAX_VIRTUAL_DPI)
-                )
-            } catch (_: Throwable) {
-                StageConfig()
-            }
-        }
-    }
-}
-
-data class StageBeacon(
-    val systemPid: Int = -1,
-    val moduleVersionCode: Long = -1L,
-    val buildId: String = "",
-    val hookHash: String = "",
-    val stage: String = "",
-    val powerKeyHooked: Boolean = false,
-    val goToSleepHooked: Boolean = false,
-    val freezerHooked: Boolean = false,
-    val displayControlReady: Boolean = false,
-    val oemHooksCount: Int = 0,
-    val lockScreenHooksCount: Int = 0,
-    val blackoutActive: Boolean = false,
-    val topDisplay0Package: String = "",
-    val stagedCount: Int = 0,
-    val writtenAtMs: Long = 0L
-) {
-    fun isBuildMismatched(expectedBuildId: String, expectedHookHash: String): Boolean {
-        if (hookHash.isNotEmpty() && expectedHookHash.isNotEmpty()) {
-            return hookHash != expectedHookHash
-        }
-        return buildId.isNotEmpty() && buildId != expectedBuildId
-    }
-
-    fun toJson(): String = JSONObject().apply {
-        put("systemPid", systemPid)
-        put("moduleVersionCode", moduleVersionCode)
-        put("buildId", buildId)
-        put("hookHash", hookHash)
-        put("stage", stage)
-        put("powerKeyHooked", powerKeyHooked)
-        put("goToSleepHooked", goToSleepHooked)
-        put("freezerHooked", freezerHooked)
-        put("displayControlReady", displayControlReady)
-        put("oemHooksCount", oemHooksCount)
-        put("lockScreenHooksCount", lockScreenHooksCount)
-        put("blackoutActive", blackoutActive)
-        put("topDisplay0Package", topDisplay0Package)
-        put("stagedCount", stagedCount)
-        put("writtenAtMs", writtenAtMs)
-    }.toString()
-
-    companion object {
-        fun fromJson(raw: String?): StageBeacon? {
-            if (raw.isNullOrBlank()) return null
-            return try {
-                val obj = JSONObject(raw)
-                StageBeacon(
-                    systemPid = obj.optInt("systemPid", -1),
-                    moduleVersionCode = obj.optLong("moduleVersionCode", -1L),
-                    buildId = obj.optString("buildId", ""),
-                    hookHash = obj.optString("hookHash", ""),
-                    stage = obj.optString("stage", ""),
-                    powerKeyHooked = obj.optBoolean("powerKeyHooked", false),
-                    goToSleepHooked = obj.optBoolean("goToSleepHooked", false),
-                    freezerHooked = obj.optBoolean("freezerHooked", false),
-                    displayControlReady = obj.optBoolean("displayControlReady", false),
-                    oemHooksCount = obj.optInt("oemHooksCount", 0),
-                    lockScreenHooksCount = obj.optInt("lockScreenHooksCount", 0),
-                    blackoutActive = obj.optBoolean("blackoutActive", false),
-                    topDisplay0Package = obj.optString("topDisplay0Package", ""),
-                    stagedCount = obj.optInt("stagedCount", 0),
-                    writtenAtMs = obj.optLong("writtenAtMs", 0L)
-                )
-            } catch (_: Throwable) {
-                null
-            }
+        fun fromJson(obj: JSONObject?): TaskResourceMetrics {
+            if (obj == null) return TaskResourceMetrics()
+            return TaskResourceMetrics(
+                uid = obj.optInt("uid", -1),
+                pidCount = obj.optInt("pidCount", 0),
+                cpuPercent = optFloatOrDefault(obj, "cpuPercent", -1f),
+                memoryPssKb = obj.optLong("memoryPssKb", -1L),
+                fps = optFloatOrDefault(obj, "fps", -1f),
+                rxBytes = obj.optLong("rxBytes", 0L).coerceAtLeast(0L),
+                txBytes = obj.optLong("txBytes", 0L).coerceAtLeast(0L),
+                sessionDurationSec = obj.optLong("sessionDurationSec", 0L).coerceAtLeast(0L),
+                muted = obj.optBoolean("muted", false)
+            )
         }
     }
 }
@@ -187,7 +43,8 @@ data class StagedTaskInfo(
     val userId: Int = 0,
     val visible: Boolean,
     val isRunning: Boolean,
-    val slotFrames: Long = 0L
+    val slotFrames: Long = 0L,
+    val metrics: TaskResourceMetrics = TaskResourceMetrics()
 )
 
 data class DaemonStatus(
@@ -200,6 +57,10 @@ data class DaemonStatus(
     val lastFrameMs: Long = 0L,
     val wakeLockHeld: Boolean = false,
     val batteryPercent: Int = -1,
+    val batteryTempC: Float = Float.NaN,
+    val powerWatts: Float = Float.NaN,
+    val isCharging: Boolean = false,
+    val sessionHistoryCount: Int = 0,
     val stagedTasks: List<StagedTaskInfo> = emptyList(),
     val display0Tasks: List<StagedTaskInfo> = emptyList(),
     val error: String = ""
@@ -223,7 +84,8 @@ data class DaemonStatus(
                                 userId = t.optInt("userId", 0),
                                 visible = t.optBoolean("visible", false),
                                 isRunning = t.optBoolean("isRunning", false),
-                                slotFrames = t.optLong("slotFrames", 0L)
+                                slotFrames = t.optLong("slotFrames", 0L),
+                                metrics = TaskResourceMetrics.fromJson(t.optJSONObject("metrics"))
                             )
                         )
                     }
@@ -251,6 +113,10 @@ data class DaemonStatus(
                     lastFrameMs = obj.optLong("lastFrameMs", 0L),
                     wakeLockHeld = obj.optBoolean("wakeLockHeld", false),
                     batteryPercent = obj.optInt("batteryPercent", -1),
+                    batteryTempC = optFloatOrDefault(obj, "batteryTempC", Float.NaN),
+                    powerWatts = optFloatOrDefault(obj, "powerWatts", Float.NaN),
+                    isCharging = obj.optBoolean("isCharging", false),
+                    sessionHistoryCount = obj.optInt("sessionHistoryCount", 0).coerceAtLeast(0),
                     stagedTasks = parseTaskList("stagedTasks"),
                     display0Tasks = parseTaskList("display0Tasks"),
                     error = obj.optString("error", "")
@@ -260,6 +126,101 @@ data class DaemonStatus(
             }
         }
     }
+}
+
+data class StageSessionRecord(
+    val id: String,
+    val packageName: String,
+    val userId: Int = 0,
+    val startTimeMs: Long,
+    val endTimeMs: Long,
+    val durationSec: Long,
+    val endReason: String,
+    val startBatteryPercent: Int = -1,
+    val endBatteryPercent: Int = -1,
+    val peakBatteryTempC: Float = Float.NaN,
+    val avgCpuPercent: Float = -1f,
+    val peakCpuPercent: Float = -1f,
+    val avgMemoryPssKb: Long = -1L,
+    val peakMemoryPssKb: Long = -1L,
+    val avgFps: Float = -1f,
+    val rxBytes: Long = 0L,
+    val txBytes: Long = 0L,
+    val wasMuted: Boolean = false
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("packageName", packageName)
+        put("userId", userId)
+        put("startTimeMs", startTimeMs)
+        put("endTimeMs", endTimeMs)
+        put("durationSec", durationSec)
+        put("endReason", endReason)
+        put("startBatteryPercent", startBatteryPercent)
+        put("endBatteryPercent", endBatteryPercent)
+        if (peakBatteryTempC.isFinite()) put("peakBatteryTempC", peakBatteryTempC.toDouble())
+        put("avgCpuPercent", avgCpuPercent.toDouble())
+        put("peakCpuPercent", peakCpuPercent.toDouble())
+        put("avgMemoryPssKb", avgMemoryPssKb)
+        put("peakMemoryPssKb", peakMemoryPssKb)
+        put("avgFps", avgFps.toDouble())
+        put("rxBytes", rxBytes)
+        put("txBytes", txBytes)
+        put("wasMuted", wasMuted)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): StageSessionRecord? {
+            if (obj == null) return null
+            val pkg = obj.optString("packageName", "").trim()
+            if (pkg.isEmpty()) return null
+            val id = obj.optString("id", "").ifEmpty { "${pkg}_${obj.optLong("startTimeMs", 0L)}" }
+            return StageSessionRecord(
+                id = id,
+                packageName = pkg,
+                userId = obj.optInt("userId", 0),
+                startTimeMs = obj.optLong("startTimeMs", 0L),
+                endTimeMs = obj.optLong("endTimeMs", 0L),
+                durationSec = obj.optLong("durationSec", 0L).coerceAtLeast(0L),
+                endReason = obj.optString("endReason", ""),
+                startBatteryPercent = obj.optInt("startBatteryPercent", -1),
+                endBatteryPercent = obj.optInt("endBatteryPercent", -1),
+                peakBatteryTempC = optFloatOrDefault(obj, "peakBatteryTempC", Float.NaN),
+                avgCpuPercent = optFloatOrDefault(obj, "avgCpuPercent", -1f),
+                peakCpuPercent = optFloatOrDefault(obj, "peakCpuPercent", -1f),
+                avgMemoryPssKb = obj.optLong("avgMemoryPssKb", -1L),
+                peakMemoryPssKb = obj.optLong("peakMemoryPssKb", -1L),
+                avgFps = optFloatOrDefault(obj, "avgFps", -1f),
+                rxBytes = obj.optLong("rxBytes", 0L).coerceAtLeast(0L),
+                txBytes = obj.optLong("txBytes", 0L).coerceAtLeast(0L),
+                wasMuted = obj.optBoolean("wasMuted", false)
+            )
+        }
+
+        fun listFromJson(raw: String?): List<StageSessionRecord> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return try {
+                val arr: JSONArray = if (raw.trimStart().startsWith("[")) {
+                    JSONArray(raw)
+                } else {
+                    JSONObject(raw).optJSONArray("sessions") ?: return emptyList()
+                }
+                val out = ArrayList<StageSessionRecord>(arr.length())
+                for (i in 0 until arr.length()) {
+                    fromJson(arr.optJSONObject(i))?.let { out.add(it) }
+                }
+                out
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+    }
+}
+
+private fun optFloatOrDefault(obj: JSONObject, key: String, fallback: Float): Float {
+    if (!obj.has(key) || obj.isNull(key)) return fallback
+    val d = obj.optDouble(key, Double.NaN)
+    return if (d.isFinite()) d.toFloat() else fallback
 }
 
 data class PreviewPacket(

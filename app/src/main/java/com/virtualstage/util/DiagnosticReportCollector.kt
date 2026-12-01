@@ -38,12 +38,20 @@ internal object DiagnosticReportCollector {
             appendLine("--- StageDaemon Status ---")
             appendLine(
                 "connected=${status.connected} pid=${status.pid} vdCount=${status.vdCount} vdIds=${status.vdIds} " +
-                    "frames=${status.frameCount} wakeLock=${status.wakeLockHeld} bat=${status.batteryPercent}%"
+                    "frames=${status.frameCount} wakeLock=${status.wakeLockHeld} bat=${status.batteryPercent}% " +
+                    "temp=${if (status.batteryTempC.isFinite()) "${status.batteryTempC}C" else "-"} " +
+                    "power=${if (status.powerWatts.isFinite()) "${status.powerWatts}W" else "-"} " +
+                    "history=${status.sessionHistoryCount}"
             )
             if (status.error.isNotEmpty()) {
                 appendLine("error=${status.error}")
             }
-            appendLine("stagedTasks(${status.stagedTasks.size}): ${status.stagedTasks.joinToString { "#${it.taskId}:${it.packageName}@D${it.displayId}" }}")
+            appendLine(
+                "stagedTasks(${status.stagedTasks.size}): " + status.stagedTasks.joinToString { t ->
+                    val m = t.metrics
+                    "#${t.taskId}:${t.packageName}@D${t.displayId}[cpu=${m.cpuPercent}%,pss=${m.memoryPssKb}KB,fps=${m.fps},muted=${m.muted}]"
+                }
+            )
             appendLine()
 
             appendLine("--- StageConfig ---")

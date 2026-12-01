@@ -209,6 +209,13 @@ private fun PowerAndLockCard(
                 checked = config.autoStageOnLeave,
                 onCheckedChange = { onChange(config.copy(autoStageOnLeave = it)) }
             )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            RuleToggleItem(
+                title = stringResource(R.string.rule_mute_staged_title),
+                description = stringResource(R.string.rule_mute_staged_desc),
+                checked = config.muteStagedApps,
+                onCheckedChange = { onChange(config.copy(muteStagedApps = it)) }
+            )
         }
     }
 }

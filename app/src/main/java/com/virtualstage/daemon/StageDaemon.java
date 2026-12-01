@@ -30,7 +30,12 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
@@ -65,6 +70,9 @@ public final class StageDaemon {
     private final FrameCaptureService captureService;
     private final H264PreviewService h264Service;
     private final InputInjectionService inputService;
+    private final StagedAudioMuteManager muteManager;
+    private final StageResourceMonitor resourceMonitor;
+    private final Map<String, Integer> uidCache = new HashMap<>();
     private final VirtualDisplayPool.TaskQuery taskQuery = this::queryTasksOnDisplay;
 
     private volatile LocalServerSocket serverSocket;
@@ -90,6 +98,9 @@ public final class StageDaemon {
         this.captureService = new FrameCaptureService(displayPool, running);
         this.h264Service = new H264PreviewService(displayPool, running);
         this.inputService = new InputInjectionService(displayPool, running);
+        this.muteManager = new StagedAudioMuteManager(ctx, () -> sendSystemBroadcast(StageConstants.ACTION_CONFIG_UPDATED, "mute_changed"));
+        this.resourceMonitor = new StageResourceMonitor();
+        this.muteManager.recoverStaleMutes(Collections.emptySet());
         refreshAppUid();
     }
 
@@ -152,7 +163,8 @@ public final class StageDaemon {
                     Thread.sleep(5000L);
                     if (!running.get()) break;
                     StageConfig cfg = readConfig();
-                    int pct = readBatteryPercent();
+                    StageResourceMonitor.DeviceBatteryInfo bat = readDeviceBatteryInfo();
+                    int pct = bat.percent;
                     if (pct >= 0 && cfg.getMinBatteryPercent() > 0 && pct <= cfg.getMinBatteryPercent()) {
                         if (isBlackoutActiveFromBeacon()) {
                             Log.w(TAG, "Battery " + pct + "% <= min " + cfg.getMinBatteryPercent() + "%, forcing blackout off");
@@ -160,6 +172,7 @@ public final class StageDaemon {
                         }
                     }
                     displayPool.reapDeadSlots(taskQuery);
+                    reconcileResourceAndMuteState(cfg, bat, false, null);
                     syncWakeLock();
                 } catch (InterruptedException e) {
                     break;
@@ -192,21 +205,69 @@ public final class StageDaemon {
     }
 
     private int readBatteryPercent() {
+        return readDeviceBatteryInfo().percent;
+    }
+
+    private StageResourceMonitor.DeviceBatteryInfo readDeviceBatteryInfo() {
+        int pct = -1;
+        float tempC = Float.NaN;
+        int voltageMv = 0;
+        int currentRaw = 0;
+        boolean charging = false;
         try {
             Intent intent = systemContext.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
             if (intent != null) {
                 int level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
                 int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
-                if (level >= 0 && scale > 0) return (level * 100) / scale;
+                if (level >= 0 && scale > 0) pct = (level * 100) / scale;
+                int tempTenths = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
+                if (tempTenths != Integer.MIN_VALUE && tempTenths > -500 && tempTenths < 1500) {
+                    tempC = tempTenths / 10f;
+                }
+                voltageMv = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0);
+                int status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+                int plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
+                charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                        || status == BatteryManager.BATTERY_STATUS_FULL
+                        || plugged != 0;
             }
             BatteryManager bm = systemContext.getSystemService(BatteryManager.class);
             if (bm != null) {
-                int cap = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-                if (cap >= 0 && cap <= 100) return cap;
+                if (pct < 0) {
+                    int cap = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+                    if (cap >= 0 && cap <= 100) pct = cap;
+                }
+                currentRaw = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
             }
-            return -1;
-        } catch (Throwable t) {
-            return -1;
+        } catch (Throwable ignored) {
+        }
+        if (pct < 0) {
+            int cap = ProcStatsParser.parseSysfsInt(readSysfsText("/sys/class/power_supply/battery/capacity"), -1);
+            if (cap >= 0 && cap <= 100) pct = cap;
+        }
+        if (!Float.isFinite(tempC)) {
+            tempC = ProcStatsParser.parseSysfsTempC(readSysfsText("/sys/class/power_supply/battery/temp"));
+        }
+        if (voltageMv <= 0) {
+            voltageMv = ProcStatsParser.parseSysfsVoltageMv(readSysfsText("/sys/class/power_supply/battery/voltage_now"));
+        }
+        if (currentRaw == 0 || currentRaw == Integer.MIN_VALUE) {
+            currentRaw = ProcStatsParser.parseSysfsInt(readSysfsText("/sys/class/power_supply/battery/current_now"), 0);
+        }
+        if (!charging) {
+            charging = ProcStatsParser.parseSysfsCharging(readSysfsText("/sys/class/power_supply/battery/status"));
+        }
+        float watts = ProcStatsParser.computePowerWatts(currentRaw, voltageMv);
+        return new StageResourceMonitor.DeviceBatteryInfo(pct, tempC, watts, charging);
+    }
+
+    private static String readSysfsText(String path) {
+        try {
+            java.io.File file = new java.io.File(path);
+            if (!file.isFile()) return null;
+            return new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 
@@ -325,7 +386,7 @@ public final class StageDaemon {
                     return buildStatusJson().put("vdId", id).toString();
                 }
                 case "RELEASE_VD":
-                    unstageAllTasks();
+                    unstageAllTasks("released");
                     displayPool.releaseAll();
                     releaseWakeLock();
                     return buildStatusJson().toString();
@@ -351,14 +412,31 @@ public final class StageDaemon {
                     return buildStatusJson().toString();
                 }
                 case "UNSTAGE_ALL":
-                    unstageAllTasks();
+                    unstageAllTasks("unstaged");
                     return buildStatusJson().toString();
                 case "REAP": {
                     int tid = parts.length >= 2 ? Integer.parseInt(parts[1]) : -1;
                     displayPool.reapReturnedTaskSlot(tid, taskQuery);
+                    reconcileResourceAndMuteState(readConfig(), readDeviceBatteryInfo(), false, "returned");
                     syncWakeLock();
                     return buildStatusJson().toString();
                 }
+                case "MUTE_TASK": {
+                    DaemonCommandParser.MuteTaskRequest req = DaemonCommandParser.parseMuteTask(cmdLine);
+                    if (req == null) return errorJson("invalid MUTE_TASK args");
+                    StageConfig cfg = readConfig();
+                    List<StagedAudioMuteManager.TaskUidInfo> stagedUids = collectStagedUidInfos();
+                    boolean ok = muteManager.setTaskMuted(req.taskId, req.muted, stagedUids, cfg.getMuteStagedApps());
+                    return buildStatusJson().put("muted", req.muted).put("updated", ok).toString();
+                }
+                case "HISTORY":
+                    return resourceMonitor.buildHistoryJson().toString();
+                case "CLEAR_HISTORY":
+                    resourceMonitor.clearHistory();
+                    return new JSONObject().put("ok", true).toString();
+                case "SYNC_CONFIG":
+                    reconcileResourceAndMuteState(readConfig(), readDeviceBatteryInfo(), false, null);
+                    return buildStatusJson().toString();
                 case "BLACKOUT": {
                     String mode = parts.length >= 2 ? parts[1].toLowerCase() : "toggle";
                     String action = "on".equals(mode)
@@ -388,7 +466,7 @@ public final class StageDaemon {
                     return new JSONObject().put("ok", rot >= 0).put("displayId", did).put("rotation", rot).toString();
                 }
                 case "SHUTDOWN":
-                    unstageAllTasks();
+                    unstageAllTasks("shutdown");
                     displayPool.releaseAll();
                     releaseWakeLock();
                     running.set(false);
@@ -445,6 +523,7 @@ public final class StageDaemon {
         }
         int targetVd = displayPool.allocateSlotForTask(taskId, cfg, preferLandscape, taskQuery);
         moveRootTaskMethod.invoke(atm, taskId, targetVd);
+        reconcileResourceAndMuteState(cfg, readDeviceBatteryInfo(), false, null);
         syncWakeLock();
         Log.i(TAG, "Staged task #" + taskId + " -> D#" + targetVd + " (preferLand=" + preferLandscape + ", active VDs=" + displayPool.snapshotSlots().size() + ")");
         return taskId;
@@ -462,11 +541,12 @@ public final class StageDaemon {
                 displayPool.releaseSlotIfPresent(slot.displayId);
             }
         }
+        reconcileResourceAndMuteState(readConfig(), readDeviceBatteryInfo(), false, "unstaged");
         syncWakeLock();
         Log.i(TAG, "Unstaged task #" + taskId + " -> D#0");
     }
 
-    private void unstageAllTasks() {
+    private void unstageAllTasks(String reason) {
         for (VirtualDisplayPool.StageSlot slot : displayPool.snapshotSlots()) {
             try {
                 List<TaskSummary> staged = queryTasksOnDisplay(slot.displayId);
@@ -482,6 +562,8 @@ public final class StageDaemon {
             }
             displayPool.releaseSlotIfPresent(slot.displayId);
         }
+        resourceMonitor.finalizeAllSessions(readDeviceBatteryInfo(), reason);
+        muteManager.restoreAll();
         syncWakeLock();
     }
 
@@ -538,8 +620,103 @@ public final class StageDaemon {
         }
     }
 
+    private void reconcileResourceAndMuteState(
+            StageConfig cfg,
+            StageResourceMonitor.DeviceBatteryInfo battery,
+            boolean forceSample,
+            String explicitEndReason
+    ) {
+        try {
+            List<VirtualDisplayPool.StageSlot> activeSlots = displayPool.snapshotSlots();
+            List<TaskSummary> staged = new ArrayList<>();
+            for (VirtualDisplayPool.StageSlot slot : activeSlots) {
+                long sf = slot.frameCount.get();
+                for (TaskSummary t : queryTasksOnDisplay(slot.displayId)) {
+                    t.slotFrames = sf;
+                    staged.add(t);
+                }
+            }
+            List<TaskSummary> d0 = queryTasksOnDisplay(0);
+            reconcileWithTasks(staged, d0, cfg, battery, forceSample, explicitEndReason);
+        } catch (Throwable t) {
+            Log.w(TAG, "reconcileResourceAndMuteState failed: " + t.getMessage());
+        }
+    }
+
+    private void reconcileWithTasks(
+            List<TaskSummary> staged,
+            List<TaskSummary> d0,
+            StageConfig cfg,
+            StageResourceMonitor.DeviceBatteryInfo battery,
+            boolean forceSample,
+            String explicitEndReason
+    ) {
+        List<StagedAudioMuteManager.TaskUidInfo> uidInfos = new ArrayList<>(staged.size());
+        for (TaskSummary t : staged) {
+            t.uid = resolveUid(t.packageName, t.userId);
+            uidInfos.add(new StagedAudioMuteManager.TaskUidInfo(t.taskId, t.uid, t.packageName));
+        }
+        muteManager.syncStagedTasks(uidInfos, cfg.getMuteStagedApps());
+
+        Set<Integer> d0Ids = new HashSet<>(d0.size());
+        for (TaskSummary t : d0) {
+            d0Ids.add(t.taskId);
+        }
+        List<StageResourceMonitor.TaskSampleInput> inputs = new ArrayList<>(staged.size());
+        for (TaskSummary t : staged) {
+            boolean muted = muteManager.isMuted(t.uid, t.packageName);
+            inputs.add(new StageResourceMonitor.TaskSampleInput(t.taskId, t.packageName, t.userId, t.uid, t.slotFrames, muted));
+        }
+        resourceMonitor.sampleAndReconcile(inputs, d0Ids, battery, forceSample, explicitEndReason);
+    }
+
+    private List<StagedAudioMuteManager.TaskUidInfo> collectStagedUidInfos() throws Exception {
+        List<VirtualDisplayPool.StageSlot> activeSlots = displayPool.snapshotSlots();
+        List<StagedAudioMuteManager.TaskUidInfo> out = new ArrayList<>();
+        for (VirtualDisplayPool.StageSlot slot : activeSlots) {
+            for (TaskSummary t : queryTasksOnDisplay(slot.displayId)) {
+                int uid = resolveUid(t.packageName, t.userId);
+                out.add(new StagedAudioMuteManager.TaskUidInfo(t.taskId, uid, t.packageName));
+            }
+        }
+        return out;
+    }
+
+    private int resolveUid(String pkg, int userId) {
+        if (pkg == null || pkg.isEmpty()) return -1;
+        String key = userId + ":" + pkg;
+        synchronized (uidCache) {
+            Integer cached = uidCache.get(key);
+            if (cached != null) return cached;
+        }
+        int uid = -1;
+        try {
+            PackageManager pm = systemContext.getPackageManager();
+            if (userId != 0) {
+                try {
+                    Method m = PackageManager.class.getMethod("getPackageUidAsUser", String.class, int.class);
+                    Object res = m.invoke(pm, pkg, userId);
+                    if (res instanceof Integer) uid = (Integer) res;
+                } catch (Throwable ignored) {
+                }
+            }
+            if (uid <= 0) {
+                uid = pm.getPackageUid(pkg, 0);
+            }
+        } catch (Throwable ignored) {
+        }
+        if (uid > 0) {
+            synchronized (uidCache) {
+                uidCache.put(key, uid);
+            }
+        }
+        return uid;
+    }
+
     private JSONObject buildStatusJson() throws Exception {
         displayPool.reapDeadSlots(taskQuery);
+        StageConfig cfg = readConfig();
+        StageResourceMonitor.DeviceBatteryInfo bat = readDeviceBatteryInfo();
         List<VirtualDisplayPool.StageSlot> activeSlots = displayPool.snapshotSlots();
         JSONArray vdIdsArr = new JSONArray();
         List<TaskSummary> staged = new ArrayList<>();
@@ -554,7 +731,9 @@ public final class StageDaemon {
             }
         }
         List<TaskSummary> d0 = queryTasksOnDisplay(0);
-        return new JSONObject()
+        reconcileWithTasks(staged, d0, cfg, bat, true, null);
+
+        JSONObject root = new JSONObject()
                 .put("ok", true)
                 .put("pid", Process.myPid())
                 .put("vdId", primaryVd)
@@ -563,11 +742,20 @@ public final class StageDaemon {
                 .put("frameCount", displayPool.getTotalFrameCount())
                 .put("lastFrameMs", displayPool.getLastFrameMs())
                 .put("wakeLockHeld", wakeLock != null && wakeLock.isHeld())
-                .put("batteryPercent", readBatteryPercent())
+                .put("batteryPercent", bat.percent)
+                .put("isCharging", bat.charging)
+                .put("sessionHistoryCount", resourceMonitor.getHistoryCount())
                 .put("inputReady", inputService.isReady())
                 .put("inputBackend", inputService.getBackendName())
-                .put("stagedTasks", toJsonArray(staged))
-                .put("display0Tasks", toJsonArray(d0));
+                .put("stagedTasks", toJsonArray(staged, true))
+                .put("display0Tasks", toJsonArray(d0, false));
+        if (Float.isFinite(bat.tempC)) {
+            root.put("batteryTempC", bat.tempC);
+        }
+        if (Float.isFinite(bat.powerWatts)) {
+            root.put("powerWatts", bat.powerWatts);
+        }
+        return root;
     }
 
     private JSONObject buildPreviewJson() throws Exception {
@@ -580,10 +768,10 @@ public final class StageDaemon {
                 .put("frameCount", displayPool.getTotalFrameCount());
     }
 
-    private JSONArray toJsonArray(List<TaskSummary> tasks) throws Exception {
+    private JSONArray toJsonArray(List<TaskSummary> tasks, boolean includeMetrics) throws Exception {
         JSONArray arr = new JSONArray();
         for (TaskSummary t : tasks) {
-            arr.put(new JSONObject()
+            JSONObject obj = new JSONObject()
                     .put("taskId", t.taskId)
                     .put("packageName", t.packageName)
                     .put("topActivity", t.topActivity)
@@ -591,7 +779,12 @@ public final class StageDaemon {
                     .put("userId", t.userId)
                     .put("visible", t.visible)
                     .put("isRunning", t.isRunning)
-                    .put("slotFrames", t.slotFrames));
+                    .put("slotFrames", t.slotFrames);
+            if (includeMetrics) {
+                boolean muted = muteManager.isMuted(t.uid, t.packageName);
+                obj.put("metrics", resourceMonitor.toMetricsJson(t.taskId, muted));
+            }
+            arr.put(obj);
         }
         return arr;
     }
@@ -664,6 +857,7 @@ public final class StageDaemon {
         final boolean isHome;
         final Boolean isLandscape;
         long slotFrames = 0L;
+        int uid = -1;
 
         TaskSummary(int taskId, String packageName, String topActivity, int displayId, int userId, boolean visible, boolean isRunning, boolean isHome, Boolean isLandscape) {
             this.taskId = taskId;

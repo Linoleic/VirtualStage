@@ -183,4 +183,25 @@
     <string name="about_license_label">License</string>
     <string name="about_github_title">GitHub Repository</string>
     <string name="about_open_link_cd">Open link</string>
+
+    <string name="rule_mute_staged_title">Mute Staged Apps Automatically</string>
+    <string name="rule_mute_staged_desc">Mute audio output and isolate audio focus for apps while staged in a virtual display, automatically restoring when they return.</string>
+    <string name="badge_muted">Muted</string>
+    <string name="action_mute_task">Mute app audio</string>
+    <string name="action_unmute_task">Unmute app audio</string>
+    <string name="msg_task_muted">Muted staged app audio</string>
+    <string name="msg_task_unmuted">Restored staged app audio</string>
+    <string name="msg_history_cleared">Cleared session history</string>
+    <string name="device_charging">Charging</string>
+    <string name="section_session_history">Recent Stage Sessions (%1$d)</string>
+    <string name="action_view_all_history">View All</string>
+    <string name="action_clear_history">Clear</string>
+    <string name="history_dialog_title">Stage Session History</string>
+    <string name="history_clear_confirm_title">Clear Session History?</string>
+    <string name="history_clear_confirm_desc">Remove all saved virtual-display session summaries?</string>
+    <string name="history_reason_returned">Returned</string>
+    <string name="history_reason_unstaged">Unstaged</string>
+    <string name="history_reason_exited">Exited</string>
+    <string name="history_reason_released">Released</string>
+    <string name="history_reason_shutdown">Stopped</string>
 </resources>

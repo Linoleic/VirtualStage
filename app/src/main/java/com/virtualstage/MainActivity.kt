@@ -276,6 +276,7 @@ private fun VirtualStageScreen(vm: MainViewModel = viewModel()) {
                             rootAvailable = state.rootAvailable,
                             beacon = state.beacon,
                             daemonStatus = state.daemonStatus,
+                            sessionHistory = state.sessionHistory,
                             config = state.config,
                             isStartingDaemon = state.isStartingDaemon,
                             blackoutCountdownSec = state.blackoutCountdownSec,
@@ -288,6 +289,8 @@ private fun VirtualStageScreen(vm: MainViewModel = viewModel()) {
                             onStageTask = vm::stageTask,
                             onUnstageTask = vm::unstageTask,
                             onUnstageAll = vm::unstageAll,
+                            onToggleTaskMute = vm::toggleTaskMute,
+                            onClearSessionHistory = vm::clearSessionHistory,
                             onOpenDiagnostics = { showDiagnostics = true }
                         )
 

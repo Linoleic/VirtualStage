@@ -27,6 +27,23 @@ internal object SystemServerEnv {
         }
     }
 
+    fun readMutedAppsRaw(ctx: Context?): String? {
+        val context = ctx ?: systemContext() ?: return null
+        return try {
+            Settings.Global.getString(context.contentResolver, StageConstants.SETTING_MUTED_APPS)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun writeMutedAppsRaw(ctx: Context?, raw: String) {
+        val context = ctx ?: systemContext() ?: return
+        try {
+            Settings.Global.putString(context.contentResolver, StageConstants.SETTING_MUTED_APPS, raw)
+        } catch (_: Throwable) {
+        }
+    }
+
     fun publishBeacon(
         ctx: Context?,
         stage: String,
@@ -34,6 +51,7 @@ internal object SystemServerEnv {
         goToSleepHooked: Boolean,
         freezerHooked: Boolean,
         displayControlReady: Boolean,
+        audioFocusHooked: Boolean,
         oemHooksCount: Int,
         lockScreenHooksCount: Int,
         blackoutActive: Boolean,
@@ -52,6 +70,7 @@ internal object SystemServerEnv {
                 goToSleepHooked = goToSleepHooked,
                 freezerHooked = freezerHooked,
                 displayControlReady = displayControlReady,
+                audioFocusHooked = audioFocusHooked,
                 oemHooksCount = oemHooksCount,
                 lockScreenHooksCount = lockScreenHooksCount,
                 blackoutActive = blackoutActive,
