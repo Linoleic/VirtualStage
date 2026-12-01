@@ -277,15 +277,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateConfig(_uiState.value.config.copy(whitelistPackages = emptySet()))
     }
 
-    fun updateAppPolicy(pkg: String, policy: com.virtualstage.model.AppStagePolicy?) {
+    fun updateAppPolicy(
+        pkg: String,
+        policy: com.virtualstage.model.AppStagePolicy?,
+        enableWhitelist: Boolean? = null
+    ) {
         val current = _uiState.value.config
-        val next = current.perAppPolicies.toMutableMap()
+        val nextPolicies = current.perAppPolicies.toMutableMap()
         if (policy == null || policy.isDefault()) {
-            next.remove(pkg)
+            nextPolicies.remove(pkg)
         } else {
-            next[pkg] = policy
+            nextPolicies[pkg] = policy
         }
-        updateConfig(current.copy(perAppPolicies = next))
+        val nextWhitelist = when (enableWhitelist) {
+            true -> current.whitelistPackages + pkg
+            false -> current.whitelistPackages - pkg
+            null -> current.whitelistPackages
+        }
+        updateConfig(current.copy(whitelistPackages = nextWhitelist, perAppPolicies = nextPolicies))
     }
 
     fun updateConfig(newCfg: StageConfig, @StringRes feedbackRes: Int = R.string.msg_config_saved) {
@@ -304,8 +313,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetRules() {
+        val current = _uiState.value.config
         updateConfig(
-            StageConfig(whitelistPackages = _uiState.value.config.whitelistPackages),
+            StageConfig(
+                whitelistPackages = current.whitelistPackages,
+                perAppPolicies = current.perAppPolicies
+            ),
             feedbackRes = R.string.msg_rules_reset
         )
     }

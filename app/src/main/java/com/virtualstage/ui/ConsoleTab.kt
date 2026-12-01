@@ -45,6 +45,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -52,9 +53,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -609,6 +615,7 @@ private fun StagedTasksCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StagedTaskRow(
     task: StagedTaskInfo,
@@ -741,31 +748,45 @@ private fun StagedTaskRow(
             ) {
                 Text(stringResource(R.string.action_unstage_one), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            FilledTonalIconButton(
-                onClick = onToggleFloating,
-                colors = if (isFloating) {
-                    IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                } else {
-                    IconButtonDefaults.filledTonalIconButtonColors()
-                }
+            val floatingLabel = stringResource(
+                if (isFloating) R.string.action_stop_floating_preview else R.string.action_floating_preview
+            )
+            TooltipBox(
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                tooltip = { PlainTooltip { Text(floatingLabel) } },
+                state = rememberTooltipState()
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.PictureInPictureAlt,
-                    contentDescription = stringResource(
-                        if (isFloating) R.string.action_stop_floating_preview else R.string.action_floating_preview
+                FilledTonalIconButton(
+                    onClick = onToggleFloating,
+                    colors = if (isFloating) {
+                        IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    } else {
+                        IconButtonDefaults.filledTonalIconButtonColors()
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PictureInPictureAlt,
+                        contentDescription = floatingLabel
                     )
-                )
+                }
             }
-            FilledTonalIconButton(onClick = onToggleMute) {
-                Icon(
-                    imageVector = if (metrics.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                    contentDescription = stringResource(
-                        if (metrics.muted) R.string.action_unmute_task else R.string.action_mute_task
+            val muteLabel = stringResource(
+                if (metrics.muted) R.string.action_unmute_task else R.string.action_mute_task
+            )
+            TooltipBox(
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                tooltip = { PlainTooltip { Text(muteLabel) } },
+                state = rememberTooltipState()
+            ) {
+                FilledTonalIconButton(onClick = onToggleMute) {
+                    Icon(
+                        imageVector = if (metrics.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                        contentDescription = muteLabel
                     )
-                )
+                }
             }
         }
     }

@@ -12,7 +12,7 @@
     <string name="tile_stage_tap_stage">点击挂起当前应用</string>
 
     <string name="tab_console">控制台</string>
-    <string name="tab_apps">白名单</string>
+    <string name="tab_apps">应用</string>
     <string name="tab_rules">设置</string>
 
     <string name="status_ready">已就绪</string>
@@ -57,28 +57,29 @@
     <string name="preview_touch_hint">支持触控 · 可直接点击或滑动画面</string>
     <string name="preview_close">关闭</string>
     <string name="empty_staged_title">暂无挂机中的应用</string>
-    <string name="empty_staged_desc">白名单应用位于前台时，按电源键锁屏即可转入后台继续运行；也可直接从下方列表手动挂起。</string>
+    <string name="empty_staged_desc">开启自动挂起的应用位于前台时，按电源键锁屏即可转入后台继续运行；也可直接从下方列表手动挂起。</string>
     <string name="badge_display_frames">虚拟屏 #%1$d · %2$d 帧</string>
     <string name="badge_running">运行中</string>
     <string name="badge_user_profile">分身 U%1$d</string>
 
     <string name="section_display0_tasks">主屏正在运行</string>
     <string name="empty_display0_tasks">主屏当前没有可挂起的其他应用。</string>
-    <string name="badge_whitelisted">白名单</string>
+    <string name="badge_whitelisted">自动挂起</string>
     <string name="action_stage_task">挂起后台</string>
 
     <string name="section_diagnostics">系统诊断与高级控制</string>
     <string name="diag_sys_waiting">尚未收到系统框架状态回报：请确认已在 LSPosed 中启用本模块、勾选「系统框架」并重启设备。</string>
 
-    <string name="apps_title_count">应用白名单（已选 %1$d 个）</string>
+    <string name="apps_title_count">自动挂起名单（已启用 %1$d 个）</string>
+    <string name="apps_subtitle_hint">开启右侧开关后，锁屏或切出该应用时自动挂入虚拟屏；点击左侧卡片可配置独立预设（未开启也可手动挂起）。</string>
     <string name="apps_search_hint">搜索应用名称或包名</string>
     <string name="apps_clear_search">清除搜索</string>
     <string name="apps_filter_all">全部 (%1$d)</string>
-    <string name="apps_filter_selected">已选 (%1$d)</string>
+    <string name="apps_filter_selected">已启用 (%1$d)</string>
     <string name="apps_filter_system">系统与隐藏组件</string>
-    <string name="apps_action_clear_all">清空已选</string>
-    <string name="apps_clear_confirm_title">清空应用白名单？</string>
-    <string name="apps_clear_confirm_desc">确认从白名单中移除全部 %1$d 个已选应用吗？</string>
+    <string name="apps_action_clear_all">全部关闭</string>
+    <string name="apps_clear_confirm_title">关闭全部自动挂起？</string>
+    <string name="apps_clear_confirm_desc">确认关闭全部 %1$d 个应用的自动挂起开关吗？已配置的应用独立预设会保留。</string>
     <string name="apps_loading">正在读取应用列表…</string>
     <string name="apps_empty_match">没有找到符合条件的应用。</string>
     <string name="badge_staged_now">运行中</string>
@@ -87,16 +88,17 @@
     <string name="rule_lock_keep_alive_title">锁屏后保持后台运行</string>
     <string name="rule_lock_keep_alive_desc">主屏正常熄屏并锁屏时，保持后台虚拟屏持续渲染，并自动豁免系统休眠（Doze）与后台断网限制。</string>
     <string name="rule_power_stage_lock_title">按电源键自动挂起并锁屏</string>
-    <string name="rule_power_stage_lock_desc">白名单应用位于主屏前台时按下电源键，自动先将其转入后台虚拟屏，随后主屏正常熄屏上锁。</string>
+    <string name="rule_power_stage_lock_desc">已开启自动挂起的应用位于主屏前台时按下电源键，自动先将其转入后台虚拟屏，随后主屏正常熄屏上锁。</string>
     <string name="rule_auto_leave_title">切换应用时自动挂起</string>
-    <string name="rule_auto_leave_desc">从白名单应用返回桌面或切往其他应用时，自动将其保留在后台虚拟屏继续运行。</string>
+    <string name="rule_auto_leave_desc">从已开启自动挂起的应用返回桌面或切往其他应用时，自动将其保留在后台虚拟屏继续运行。</string>
 
     <string name="rules_section_blackout">仅熄灭屏幕（兼容模式）</string>
     <string name="rules_blackout_overridden_hint">上方已开启「按电源键自动挂起并锁屏」，以下兼容项暂不生效。</string>
+    <string name="rules_blackout_expand_cd">展开或收起兼容模式选项</string>
     <string name="rule_blackout_staged_title">存在后台任务时按电源键仅熄屏</string>
     <string name="rule_blackout_staged_desc">未开启「按电源键自动挂起并锁屏」且存在后台任务时，按电源键仅关闭主屏面板供电，不触发系统锁屏。</string>
-    <string name="rule_blackout_front_title">白名单在前台时按电源键仅熄屏</string>
-    <string name="rule_blackout_front_desc">未开启「按电源键自动挂起并锁屏」且白名单应用在前台时，按电源键直接关闭主屏面板供电。</string>
+    <string name="rule_blackout_front_title">托管应用在前台时按电源键仅熄屏</string>
+    <string name="rule_blackout_front_desc">未开启「按电源键自动挂起并锁屏」且已开启自动挂起的应用在前台时，按电源键直接关闭主屏面板供电。</string>
 
     <string name="rules_section_safety">安全保护</string>
     <string name="rule_timeout_title">单次熄屏超时保护</string>
@@ -125,7 +127,7 @@
 
     <string name="action_reset_defaults">恢复默认规则</string>
     <string name="reset_confirm_title">恢复默认规则？</string>
-    <string name="reset_confirm_desc">将开关策略、安全保护与虚拟屏尺寸恢复为默认配置，已选中的白名单应用会保留。</string>
+    <string name="reset_confirm_desc">将开关策略、安全保护与虚拟屏尺寸恢复为默认配置，已启用的自动挂起名单与单应用独立预设都会保留。</string>
     <string name="dialog_confirm">确认</string>
     <string name="dialog_cancel">取消</string>
 
@@ -237,6 +239,13 @@
     <string name="policy_dpi_label">DPI</string>
     <string name="policy_reset_default">恢复默认</string>
     <string name="action_save">保存</string>
+    <string name="policy_summary_mute_on">静音</string>
+    <string name="policy_summary_mute_off">不静音</string>
+    <string name="policy_summary_autostage_on">切出挂起</string>
+    <string name="policy_summary_autostage_off">不切出挂起</string>
+    <string name="policy_summary_match_main">跟随主屏</string>
+    <string name="policy_autostage_requires_switch_hint">当前应用尚未开启右侧「自动挂起」开关，否则切出自动挂起不会生效。</string>
+    <string name="policy_enable_autostage_on_save">保存时同时开启自动挂起开关</string>
 
     <string name="action_floating_preview">全局悬浮小窗</string>
     <string name="action_stop_floating_preview">关闭悬浮小窗</string>
@@ -268,13 +277,16 @@
     <string name="staged_notif_action_unmute">取消静音</string>
     <string name="staged_notif_action_mute_all">全部静音</string>
     <string name="staged_notif_action_unmute_all">全部取消静音</string>
+    <string name="notif_permission_missing_title">尚未授予通知权限</string>
+    <string name="notif_permission_missing_desc">需要通知权限才能显示常驻挂起控制栏与高温/低电量安全提醒。</string>
+    <string name="notif_permission_action_grant">去授权</string>
 
     <string name="preview_protected_hint">当前画面可能受防截屏保护 (FLAG_SECURE) 或暂无内容</string>
     <string name="preview_protected_waiting_hint">若目标页面开启了防截屏保护 (FLAG_SECURE)，预览画面可能保持黑屏</string>
     <string name="floating_protected_hint">受保护画面或黑屏</string>
 
     <string name="rules_section_backup">配置备份与恢复</string>
-    <string name="backup_desc">将白名单、全局规则与单应用独立策略导出或导入为 JSON 文件。</string>
+    <string name="backup_desc">将自动挂起名单、全局规则与单应用独立预设导出或导入为 JSON 文件。</string>
     <string name="action_export_config">导出配置</string>
     <string name="action_import_config">导入配置</string>
     <string name="msg_backup_exported">配置已导出</string>
@@ -282,7 +294,7 @@
     <string name="msg_backup_imported">配置已恢复</string>
     <string name="msg_backup_invalid">无效或不支持的备份文件</string>
     <string name="backup_import_confirm_title">恢复配置？</string>
-    <string name="backup_import_confirm_desc">确认使用该备份覆盖当前设置吗？（包含 %1$d 个白名单应用与 %2$d 条独立策略）</string>
+    <string name="backup_import_confirm_desc">确认使用该备份覆盖当前设置吗？（包含 %1$d 个自动挂起应用与 %2$d 条独立预设）</string>
 
     <string name="action_check_update">检查更新</string>
     <string name="update_checking">正在检查更新…</string>

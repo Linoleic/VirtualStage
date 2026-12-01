@@ -92,6 +92,12 @@ private enum class PreviewTransportMode {
     JPEG
 }
 
+internal fun computeThumbnailSizeDp(bitmapWidth: Int, bitmapHeight: Int): Pair<Int, Int> = when {
+    bitmapWidth <= 0 || bitmapHeight <= 0 -> 56 to 56
+    bitmapWidth > bitmapHeight -> 84 to 56
+    else -> 52 to 70
+}
+
 @Composable
 fun StagedTaskThumbnail(
     displayId: Int,
@@ -118,9 +124,14 @@ fun StagedTaskThumbnail(
         }
     }
 
+    val (thumbW, thumbH) = computeThumbnailSizeDp(
+        thumbBitmap?.width ?: 0,
+        thumbBitmap?.height ?: 0
+    )
+
     Surface(
         modifier = modifier
-            .size(width = 48.dp, height = 68.dp)
+            .size(width = thumbW.dp, height = thumbH.dp)
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(10.dp),
         color = Color(0xFF13161E),

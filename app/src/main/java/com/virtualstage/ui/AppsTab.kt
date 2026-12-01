@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,12 +24,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -39,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,7 +79,7 @@ fun AppsTab(
     perAppPolicies: Map<String, AppStagePolicy>,
     globalConfig: StageConfig,
     onTogglePackage: (String, Boolean) -> Unit,
-    onUpdateAppPolicy: (String, AppStagePolicy?) -> Unit,
+    onUpdateAppPolicy: (String, AppStagePolicy?, Boolean?) -> Unit,
     onClearWhitelist: () -> Unit
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -105,10 +109,19 @@ fun AppsTab(
             }
             .sortedWith(
                 compareByDescending<AppEntry> { it.packageName in whitelist }
+                    .thenByDescending { perAppPolicies[it.packageName]?.isDefault() == false }
                     .thenBy { it.label.lowercase() }
             )
             .toList()
     }
+
+    val summaryLabels = PolicySummaryLabels(
+        muteOn = stringResource(R.string.policy_summary_mute_on),
+        muteOff = stringResource(R.string.policy_summary_mute_off),
+        autoStageOn = stringResource(R.string.policy_summary_autostage_on),
+        autoStageOff = stringResource(R.string.policy_summary_autostage_off),
+        matchMain = stringResource(R.string.policy_summary_match_main)
+    )
 
     if (showClearDialog) {
         AlertDialog(
@@ -157,6 +170,12 @@ fun AppsTab(
                 }
             }
         }
+        Text(
+            text = stringResource(R.string.apps_subtitle_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(6.dp))
 
         OutlinedTextField(
             value = searchQuery,
@@ -238,12 +257,15 @@ fun AppsTab(
                     items(filtered, key = { it.packageName }) { app ->
                         val checked = app.packageName in whitelist
                         val isStagedNow = app.packageName in stagedPackages
-                        val hasCustomPolicy = perAppPolicies[app.packageName]?.isDefault() == false
+                        val policy = perAppPolicies[app.packageName]
+                        val hasCustomPolicy = policy?.isDefault() == false
+                        val policySummary = AppPolicySummaryFormatter.format(policy, globalConfig, summaryLabels)
                         WhitelistAppRow(
                             app = app,
                             checked = checked,
                             isStagedNow = isStagedNow,
                             hasCustomPolicy = hasCustomPolicy,
+                            policySummary = policySummary,
                             onToggle = { onTogglePackage(app.packageName, !checked) },
                             onEditPolicy = { policyTargetApp = app }
                         )
@@ -258,9 +280,10 @@ fun AppsTab(
             app = target,
             initialPolicy = perAppPolicies[target.packageName] ?: AppStagePolicy(),
             globalConfig = globalConfig,
+            isAutoStageEnabled = target.packageName in whitelist,
             onDismiss = { policyTargetApp = null },
-            onSave = { updated ->
-                onUpdateAppPolicy(target.packageName, updated)
+            onSave = { updated, enableAutoStage ->
+                onUpdateAppPolicy(target.packageName, updated, enableAutoStage)
                 policyTargetApp = null
             }
         )
@@ -273,6 +296,7 @@ private fun WhitelistAppRow(
     checked: Boolean,
     isStagedNow: Boolean,
     hasCustomPolicy: Boolean,
+    policySummary: String,
     onToggle: () -> Unit,
     onEditPolicy: () -> Unit
 ) {
@@ -288,82 +312,109 @@ private fun WhitelistAppRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .clickable(onClick = onToggle)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .height(IntrinsicSize.Min),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            AppIconThumb(packageName = app.packageName, contentDescription = app.label, size = 40.dp)
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = app.label,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (isStagedNow) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = statusPalette.okContainer
-                        ) {
-                            Text(
-                                text = stringResource(R.string.badge_staged_now),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = statusPalette.onOkContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                            )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clickable(onClick = onEditPolicy)
+                    .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                AppIconThumb(packageName = app.packageName, contentDescription = app.label, size = 40.dp)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = app.label,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (isStagedNow) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = statusPalette.okContainer
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.badge_staged_now),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = statusPalette.onOkContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                        if (hasCustomPolicy) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.badge_custom_policy),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
                         }
                     }
-                    if (hasCustomPolicy) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Text(
-                                text = stringResource(R.string.badge_custom_policy),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                            )
-                        }
+                    Text(
+                        text = app.packageName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (policySummary.isNotEmpty()) {
+                        Text(
+                            text = policySummary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
-                Text(
-                    text = app.packageName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = stringResource(R.string.action_app_policy),
+                    tint = if (hasCustomPolicy) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(22.dp)
                 )
             }
-            if (checked || hasCustomPolicy) {
-                IconButton(onClick = onEditPolicy) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = stringResource(R.string.action_app_policy),
-                        tint = if (hasCustomPolicy) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                }
-            }
-            Switch(
-                checked = checked,
-                onCheckedChange = { onToggle() }
+            VerticalDivider(
+                modifier = Modifier.height(28.dp),
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
             )
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Switch(
+                    checked = checked,
+                    onCheckedChange = { onToggle() }
+                )
+            }
         }
     }
 }
@@ -374,11 +425,13 @@ private fun AppPolicyDialog(
     app: AppEntry,
     initialPolicy: AppStagePolicy,
     globalConfig: StageConfig,
+    isAutoStageEnabled: Boolean,
     onDismiss: () -> Unit,
-    onSave: (AppStagePolicy?) -> Unit
+    onSave: (AppStagePolicy?, Boolean?) -> Unit
 ) {
     var muteOverride by remember(app.packageName) { mutableStateOf(initialPolicy.muteOverride) }
     var autoStageOverride by remember(app.packageName) { mutableStateOf(initialPolicy.autoStageOnLeaveOverride) }
+    var enableAutoStageOnSave by remember(app.packageName) { mutableStateOf(true) }
     var matchMainOverride by remember(app.packageName) { mutableStateOf(initialPolicy.matchMainDisplayOverride) }
     var widthText by remember(app.packageName) {
         mutableStateOf((initialPolicy.virtualWidth ?: globalConfig.virtualWidth).toString())
@@ -420,6 +473,39 @@ private fun AppPolicyDialog(
                     value = autoStageOverride,
                     onChange = { autoStageOverride = it }
                 )
+                if (!isAutoStageEnabled && autoStageOverride == true) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.policy_autostage_requires_switch_hint),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { enableAutoStageOnSave = !enableAutoStageOnSave },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = enableAutoStageOnSave,
+                                    onCheckedChange = { enableAutoStageOnSave = it }
+                                )
+                                Text(
+                                    text = stringResource(R.string.policy_enable_autostage_on_save),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    }
+                }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
@@ -482,7 +568,7 @@ private fun AppPolicyDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = { onSave(null) }) {
+            TextButton(onClick = { onSave(null, null) }) {
                 Text(stringResource(R.string.policy_reset_default))
             }
         },
@@ -520,7 +606,12 @@ private fun AppPolicyDialog(
                             virtualHeight = h,
                             virtualDpi = d
                         )
-                        onSave(if (result.isDefault()) null else result)
+                        val enableFlag = if (!isAutoStageEnabled && autoStageOverride == true && enableAutoStageOnSave) {
+                            true
+                        } else {
+                            null
+                        }
+                        onSave(if (result.isDefault()) null else result, enableFlag)
                     }
                 ) {
                     Text(stringResource(R.string.action_save))

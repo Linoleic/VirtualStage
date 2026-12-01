@@ -1,5 +1,6 @@
 package com.virtualstage.ui
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
@@ -8,6 +9,11 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,7 +33,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,6 +53,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -67,6 +77,7 @@ import com.virtualstage.BuildConfig
 import com.virtualstage.R
 import com.virtualstage.model.ConfigBackupCodec
 import com.virtualstage.model.StageConfig
+import com.virtualstage.receiver.StageNotificationHelper
 import com.virtualstage.ui.theme.ThemeSettings
 import com.virtualstage.util.AppLocaleHelper
 import com.virtualstage.util.UpdateChecker
@@ -100,7 +111,8 @@ fun RulesTab(
     isWide: Boolean,
     config: StageConfig,
     onChange: (StageConfig) -> Unit,
-    onResetDefaults: () -> Unit
+    onResetDefaults: () -> Unit,
+    onNotificationPermissionGranted: () -> Unit = {}
 ) {
     var showResetDialog by remember { mutableStateOf(false) }
 
@@ -139,7 +151,13 @@ fun RulesTab(
                 contentPadding = PaddingValues(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                item { PowerAndLockCard(config = config, onChange = onChange) }
+                item {
+                    PowerAndLockCard(
+                        config = config,
+                        onChange = onChange,
+                        onNotificationPermissionGranted = onNotificationPermissionGranted
+                    )
+                }
                 item { BlackoutFallbackCard(config = config, onChange = onChange) }
                 item { BackupRestoreCard(config = config, onImportConfig = onChange) }
                 item { AboutCard() }
@@ -170,7 +188,13 @@ fun RulesTab(
             contentPadding = PaddingValues(vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item { PowerAndLockCard(config = config, onChange = onChange) }
+            item {
+                PowerAndLockCard(
+                    config = config,
+                    onChange = onChange,
+                    onNotificationPermissionGranted = onNotificationPermissionGranted
+                )
+            }
             item { BlackoutFallbackCard(config = config, onChange = onChange) }
             item { SafetyCard(config = config, onChange = onChange) }
             item { VirtualDisplayCard(config = config, onChange = onChange) }
@@ -193,8 +217,58 @@ fun RulesTab(
 @Composable
 private fun PowerAndLockCard(
     config: StageConfig,
-    onChange: (StageConfig) -> Unit
+    onChange: (StageConfig) -> Unit,
+    onNotificationPermissionGranted: () -> Unit
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasNotifPerm by remember {
+        mutableStateOf(StageNotificationHelper.hasNotificationPermission(context))
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val nowGranted = StageNotificationHelper.hasNotificationPermission(context)
+                val becameGranted = !hasNotifPerm && nowGranted
+                hasNotifPerm = nowGranted
+                if (becameGranted) {
+                    onNotificationPermissionGranted()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val nowGranted = granted || StageNotificationHelper.hasNotificationPermission(context)
+        hasNotifPerm = nowGranted
+        if (nowGranted) {
+            onNotificationPermissionGranted()
+        }
+    }
+
+    fun requestOrOpenNotifPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || hasNotifPerm) return
+        val activity = context as? Activity
+        val prompted = StageNotificationHelper.hasPromptedNotificationPermission(context)
+        val canAskAgain = !prompted || (
+            activity != null && ActivityCompat.shouldShowRequestPermissionRationale(
+                activity,
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+            )
+        if (canAskAgain) {
+            StageNotificationHelper.markNotificationPermissionPrompted(context)
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            StageNotificationHelper.openNotificationSettings(context)
+        }
+    }
+
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp)
@@ -238,8 +312,57 @@ private fun PowerAndLockCard(
                 title = stringResource(R.string.rule_persistent_notif_title),
                 description = stringResource(R.string.rule_persistent_notif_desc),
                 checked = config.persistentStageNotification,
-                onCheckedChange = { onChange(config.copy(persistentStageNotification = it)) }
+                onCheckedChange = { enabled ->
+                    onChange(config.copy(persistentStageNotification = enabled))
+                    if (enabled && !hasNotifPerm) {
+                        requestOrOpenNotifPermission()
+                    }
+                }
             )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPerm) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { requestOrOpenNotifPermission() }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsOff,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.notif_permission_missing_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = stringResource(R.string.notif_permission_missing_desc),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.notif_permission_action_grant),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -250,38 +373,61 @@ private fun BlackoutFallbackCard(
     onChange: (StageConfig) -> Unit
 ) {
     val planAOverridesPowerKey = config.lockScreenKeepAlive && config.powerKeyStageAndLock
+    var expanded by remember(planAOverridesPowerKey) { mutableStateOf(!planAOverridesPowerKey) }
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = stringResource(R.string.rules_section_blackout),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            if (planAOverridesPowerKey) {
-                Text(
-                    text = stringResource(R.string.rules_blackout_overridden_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.rules_section_blackout),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (planAOverridesPowerKey) {
+                        Text(
+                            text = stringResource(R.string.rules_blackout_overridden_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = stringResource(R.string.rules_blackout_expand_cd),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            RuleToggleItem(
-                title = stringResource(R.string.rule_blackout_staged_title),
-                description = stringResource(R.string.rule_blackout_staged_desc),
-                checked = config.powerKeyBlackoutOnStaged,
-                enabled = !planAOverridesPowerKey,
-                onCheckedChange = { onChange(config.copy(powerKeyBlackoutOnStaged = it)) }
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-            RuleToggleItem(
-                title = stringResource(R.string.rule_blackout_front_title),
-                description = stringResource(R.string.rule_blackout_front_desc),
-                checked = config.powerKeyBlackoutOnWhitelistFront,
-                enabled = !planAOverridesPowerKey,
-                onCheckedChange = { onChange(config.copy(powerKeyBlackoutOnWhitelistFront = it)) }
-            )
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RuleToggleItem(
+                        title = stringResource(R.string.rule_blackout_staged_title),
+                        description = stringResource(R.string.rule_blackout_staged_desc),
+                        checked = config.powerKeyBlackoutOnStaged,
+                        enabled = !planAOverridesPowerKey,
+                        onCheckedChange = { onChange(config.copy(powerKeyBlackoutOnStaged = it)) }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    RuleToggleItem(
+                        title = stringResource(R.string.rule_blackout_front_title),
+                        description = stringResource(R.string.rule_blackout_front_desc),
+                        checked = config.powerKeyBlackoutOnWhitelistFront,
+                        enabled = !planAOverridesPowerKey,
+                        onCheckedChange = { onChange(config.copy(powerKeyBlackoutOnWhitelistFront = it)) }
+                    )
+                }
+            }
         }
     }
 }

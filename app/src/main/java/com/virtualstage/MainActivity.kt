@@ -1,14 +1,18 @@
 package com.virtualstage
 
+import android.Manifest
 import android.content.Context
 import android.database.ContentObserver
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -59,6 +63,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.virtualstage.model.StageConstants
+import com.virtualstage.receiver.StageNotificationHelper
 import com.virtualstage.ui.AppsTab
 import com.virtualstage.ui.ConsoleTab
 import com.virtualstage.ui.DiagnosticLogsDialog
@@ -125,6 +130,22 @@ private fun VirtualStageScreen(vm: MainViewModel = viewModel()) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val latestStagedCount by rememberUpdatedState(state.daemonStatus.stagedTasks.size)
     val latestBlackout by rememberUpdatedState(state.beacon?.blackoutActive == true)
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) vm.triggerRefresh()
+    }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !StageNotificationHelper.hasNotificationPermission(context) &&
+            !StageNotificationHelper.hasPromptedNotificationPermission(context)
+        ) {
+            StageNotificationHelper.markNotificationPermissionPrompted(context)
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     val pagerState = rememberPagerState(initialPage = activeTab.ordinal) { MainTab.entries.size }
     var programmaticTarget by remember { mutableStateOf<Int?>(null) }
@@ -303,7 +324,9 @@ private fun VirtualStageScreen(vm: MainViewModel = viewModel()) {
                             perAppPolicies = state.config.perAppPolicies,
                             globalConfig = state.config,
                             onTogglePackage = vm::togglePackage,
-                            onUpdateAppPolicy = vm::updateAppPolicy,
+                            onUpdateAppPolicy = { pkg, policy, enableAutoStage ->
+                                vm.updateAppPolicy(pkg, policy, enableAutoStage)
+                            },
                             onClearWhitelist = vm::clearWhitelist
                         )
 
@@ -311,7 +334,8 @@ private fun VirtualStageScreen(vm: MainViewModel = viewModel()) {
                             isWide = isWide,
                             config = state.config,
                             onChange = { vm.updateConfig(it) },
-                            onResetDefaults = vm::resetRules
+                            onResetDefaults = vm::resetRules,
+                            onNotificationPermissionGranted = vm::triggerRefresh
                         )
                     }
                 }

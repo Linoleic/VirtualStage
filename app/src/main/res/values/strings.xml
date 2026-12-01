@@ -12,7 +12,7 @@
     <string name="tile_stage_tap_stage">Tap to stage front app</string>
 
     <string name="tab_console">Console</string>
-    <string name="tab_apps">Whitelist</string>
+    <string name="tab_apps">Apps</string>
     <string name="tab_rules">Settings</string>
 
     <string name="status_ready">Ready</string>
@@ -57,28 +57,29 @@
     <string name="preview_touch_hint">Interactive · Tap or drag preview</string>
     <string name="preview_close">Close</string>
     <string name="empty_staged_title">No apps staged yet</string>
-    <string name="empty_staged_desc">Open a whitelisted app and press Power to lock and keep it running, or stage an active app from the list below.</string>
+    <string name="empty_staged_desc">Open an auto-stage app and press Power to lock and keep it running, or stage an active app from the list below.</string>
     <string name="badge_display_frames">Virtual Display #%1$d · %2$d frames</string>
     <string name="badge_running">Active</string>
     <string name="badge_user_profile">Profile U%1$d</string>
 
     <string name="section_display0_tasks">Active Apps on Main Screen</string>
     <string name="empty_display0_tasks">No eligible foreground apps running on the main screen.</string>
-    <string name="badge_whitelisted">Whitelisted</string>
+    <string name="badge_whitelisted">Auto-Stage</string>
     <string name="action_stage_task">Stage</string>
 
     <string name="section_diagnostics">Diagnostics &amp; Advanced Controls</string>
     <string name="diag_sys_waiting">Waiting for System Framework status. Enable VirtualStage in LSPosed, select System Framework, and reboot.</string>
 
-    <string name="apps_title_count">App Whitelist (%1$d selected)</string>
+    <string name="apps_title_count">Auto-Stage Apps (%1$d enabled)</string>
+    <string name="apps_subtitle_hint">Toggle the right switch to auto-stage on lock or leave. Tap an app row for per-app presets (manual staging always works).</string>
     <string name="apps_search_hint">Search by app name or package</string>
     <string name="apps_clear_search">Clear search</string>
     <string name="apps_filter_all">All (%1$d)</string>
-    <string name="apps_filter_selected">Selected (%1$d)</string>
+    <string name="apps_filter_selected">Auto-Stage (%1$d)</string>
     <string name="apps_filter_system">System &amp; Hidden</string>
-    <string name="apps_action_clear_all">Clear All</string>
-    <string name="apps_clear_confirm_title">Clear Whitelist?</string>
-    <string name="apps_clear_confirm_desc">Remove all %1$d selected apps from the keep-alive whitelist?</string>
+    <string name="apps_action_clear_all">Disable All</string>
+    <string name="apps_clear_confirm_title">Disable All Auto-Stage Apps?</string>
+    <string name="apps_clear_confirm_desc">Turn off auto-stage for all %1$d enabled apps? Per-app presets will be kept.</string>
     <string name="apps_loading">Loading installed apps…</string>
     <string name="apps_empty_match">No apps match your search or filter.</string>
     <string name="badge_staged_now">Running</string>
@@ -87,16 +88,17 @@
     <string name="rule_lock_keep_alive_title">Keep Running While Locked</string>
     <string name="rule_lock_keep_alive_desc">Allow isolated virtual displays to stay awake, render frames, and retain Doze/network exemptions even while the main screen sleeps and locks.</string>
     <string name="rule_power_stage_lock_title">Power Key Auto-Stage &amp; Lock</string>
-    <string name="rule_power_stage_lock_desc">When a whitelisted app is in front, pressing Power moves it to a virtual display first, then lets the main screen sleep and lock.</string>
+    <string name="rule_power_stage_lock_desc">When an auto-stage app is in front, pressing Power moves it to a virtual display first, then lets the main screen sleep and lock.</string>
     <string name="rule_auto_leave_title">Auto-Stage When Leaving App</string>
-    <string name="rule_auto_leave_desc">Automatically move a whitelisted app to the background virtual display when you return Home or switch apps.</string>
+    <string name="rule_auto_leave_desc">Automatically move an auto-stage app to the background virtual display when you return Home or switch apps.</string>
 
     <string name="rules_section_blackout">Screen-Off Only (Compatibility Mode)</string>
     <string name="rules_blackout_overridden_hint">Disabled while “Power Key Auto-Stage &amp; Lock” is active above.</string>
+    <string name="rules_blackout_expand_cd">Expand or collapse compatibility options</string>
     <string name="rule_blackout_staged_title">Turn Off Panel When Staged</string>
     <string name="rule_blackout_staged_desc">When “Power Key Auto-Stage &amp; Lock” is off and tasks are staged, pressing Power cuts panel power without triggering lock screen.</string>
-    <string name="rule_blackout_front_title">Turn Off Panel for Front Whitelisted App</string>
-    <string name="rule_blackout_front_desc">When “Power Key Auto-Stage &amp; Lock” is off and a whitelisted app is in front, pressing Power cuts only panel power.</string>
+    <string name="rule_blackout_front_title">Turn Off Panel for Front Auto-Stage App</string>
+    <string name="rule_blackout_front_desc">When “Power Key Auto-Stage &amp; Lock” is off and an auto-stage app is in front, pressing Power cuts only panel power.</string>
 
     <string name="rules_section_safety">Safety Guards</string>
     <string name="rule_timeout_title">Screen Blackout Time Limit</string>
@@ -125,7 +127,7 @@
 
     <string name="action_reset_defaults">Reset Rules to Defaults</string>
     <string name="reset_confirm_title">Reset Rule Settings?</string>
-    <string name="reset_confirm_desc">Restore switches, safety limits, and virtual display profile to defaults. Your whitelisted apps will be preserved.</string>
+    <string name="reset_confirm_desc">Restore switches, safety limits, and virtual display profile to defaults. Your auto-stage apps and per-app presets will be preserved.</string>
     <string name="dialog_confirm">Confirm</string>
     <string name="dialog_cancel">Cancel</string>
 
@@ -237,6 +239,13 @@
     <string name="policy_dpi_label">DPI</string>
     <string name="policy_reset_default">Reset to Default</string>
     <string name="action_save">Save</string>
+    <string name="policy_summary_mute_on">Mute</string>
+    <string name="policy_summary_mute_off">Unmuted</string>
+    <string name="policy_summary_autostage_on">Auto-leave</string>
+    <string name="policy_summary_autostage_off">No auto-leave</string>
+    <string name="policy_summary_match_main">Main size</string>
+    <string name="policy_autostage_requires_switch_hint">Auto-stage switch is currently off for this app, so auto-stage on leave will not trigger unless enabled.</string>
+    <string name="policy_enable_autostage_on_save">Enable Auto-Stage when saving</string>
 
     <string name="action_floating_preview">Floating PiP</string>
     <string name="action_stop_floating_preview">Close Floating PiP</string>
@@ -268,13 +277,16 @@
     <string name="staged_notif_action_unmute">Unmute</string>
     <string name="staged_notif_action_mute_all">Mute All</string>
     <string name="staged_notif_action_unmute_all">Unmute All</string>
+    <string name="notif_permission_missing_title">Notification permission required</string>
+    <string name="notif_permission_missing_desc">Allow notifications so ongoing stage controls and thermal/battery alerts can appear.</string>
+    <string name="notif_permission_action_grant">Allow</string>
 
     <string name="preview_protected_hint">Protected content (FLAG_SECURE) or blank screen</string>
     <string name="preview_protected_waiting_hint">If the app is on a secure page (FLAG_SECURE), preview frames may stay blank</string>
     <string name="floating_protected_hint">Protected / blank frame</string>
 
     <string name="rules_section_backup">Backup &amp; Restore</string>
-    <string name="backup_desc">Export or import your whitelist, global rules, and per-app policies as JSON.</string>
+    <string name="backup_desc">Export or import your auto-stage list, global rules, and per-app presets as JSON.</string>
     <string name="action_export_config">Export JSON</string>
     <string name="action_import_config">Import JSON</string>
     <string name="msg_backup_exported">Configuration exported</string>
@@ -282,7 +294,7 @@
     <string name="msg_backup_imported">Configuration restored</string>
     <string name="msg_backup_invalid">Invalid or unsupported backup file</string>
     <string name="backup_import_confirm_title">Restore Configuration?</string>
-    <string name="backup_import_confirm_desc">Replace current settings with %1$d whitelisted app(s) and %2$d custom app policy(s)?</string>
+    <string name="backup_import_confirm_desc">Replace current settings with %1$d auto-stage app(s) and %2$d custom app preset(s)?</string>
 
     <string name="action_check_update">Check for Updates</string>
     <string name="update_checking">Checking for updates…</string>

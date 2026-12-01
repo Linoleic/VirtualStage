@@ -31,17 +31,52 @@ object StageNotificationHelper {
     private const val GROUP_STAGED = "com.virtualstage.GROUP_STAGED"
     private const val PREFS_NOTIF_STATE = "virtualstage_notif_state"
     private const val KEY_CHILD_IDS = "child_ids"
+    private const val KEY_NOTIF_PERM_PROMPTED = "notif_perm_prompted"
     private const val NOTIF_ID_SAFETY = 1001
     const val NOTIF_ID_FLOATING = 1002
 
-    fun showSafetyAlert(context: Context, reason: String, value: Int, count: Int) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
+    fun hasNotificationPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasPromptedNotificationPermission(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NOTIF_STATE, Context.MODE_PRIVATE)
+            .getBoolean(KEY_NOTIF_PERM_PROMPTED, false)
+
+    fun markNotificationPermissionPrompted(context: Context) {
+        context.getSharedPreferences(PREFS_NOTIF_STATE, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_NOTIF_PERM_PROMPTED, true)
+            .apply()
+    }
+
+    fun openNotificationSettings(context: Context) {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+        } else {
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")
+            )
+        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        runCatching { context.startActivity(intent) }.onFailure {
+            val fallback = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(fallback) }
         }
+    }
+
+    fun showSafetyAlert(context: Context, reason: String, value: Int, count: Int) {
+        if (!hasNotificationPermission(context)) return
 
         ensureChannel(context)
 
@@ -140,13 +175,7 @@ object StageNotificationHelper {
             cancelAllStagedNotifications(context)
             return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
-        }
+        if (!hasNotificationPermission(context)) return
 
         ensureStagedChannel(context)
         val nm = NotificationManagerCompat.from(context)
