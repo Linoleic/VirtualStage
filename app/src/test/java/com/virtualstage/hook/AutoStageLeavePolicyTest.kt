@@ -45,7 +45,7 @@ class AutoStageLeavePolicyTest {
                 returnedCooldownUntilMs = 0L
             )
         )
-        assertFalse(
+        assertTrue(
             AutoStageLeavePolicy.shouldSchedule(
                 autoStageEnabled = true,
                 inWhitelist = true,
@@ -150,11 +150,23 @@ class AutoStageLeavePolicyTest {
             )
         )
         assertEquals(
-            AutoStageReadiness.ABORT,
+            AutoStageReadiness.WAIT_TRANSITION,
             AutoStageLeavePolicy.evaluateReadiness(
                 autoStageEnabled = true,
                 inWhitelist = true,
                 snapshot = readySnapshot,
+                transitionActive = false,
+                elapsedMs = 650L,
+                nowUptimeMs = 5000L,
+                returnedCooldownUntilMs = 5500L
+            )
+        )
+        assertEquals(
+            AutoStageReadiness.ABORT,
+            AutoStageLeavePolicy.evaluateReadiness(
+                autoStageEnabled = true,
+                inWhitelist = true,
+                snapshot = readySnapshot.copy(isTopOnDisplay0 = true),
                 transitionActive = false,
                 elapsedMs = 650L,
                 nowUptimeMs = 5000L,
@@ -238,6 +250,55 @@ class AutoStageLeavePolicyTest {
                 elapsedMs = 700L,
                 nowUptimeMs = 5000L,
                 returnedCooldownUntilMs = 0L
+            )
+        )
+    }
+
+    @Test
+    fun `fast exit after return schedules cleanly and waits for settle floor`() {
+        val returnAtMs = 5000L
+        val cooldownUntil = returnAtMs + AutoStageLeavePolicy.RETURN_COOLDOWN_MS
+        assertTrue(
+            AutoStageLeavePolicy.shouldSchedule(
+                autoStageEnabled = true,
+                inWhitelist = true,
+                leftTaskId = 42,
+                leftPkg = "com.tencent.mobileqq",
+                enteredPkg = "com.android.launcher",
+                selfPkg = "io.github.linoleic.virtualstage",
+                nowUptimeMs = returnAtMs + 200L,
+                returnedCooldownUntilMs = cooldownUntil
+            )
+        )
+        val settledHidden = LeaveTaskSnapshot(
+            existsOnDisplay0 = true,
+            isTopOnDisplay0 = false,
+            visibleOnDisplay0 = false,
+            isRunning = true,
+            topActivityState = LeaveActivityState.STOPPED
+        )
+        assertEquals(
+            AutoStageReadiness.WAIT_TRANSITION,
+            AutoStageLeavePolicy.evaluateReadiness(
+                autoStageEnabled = true,
+                inWhitelist = true,
+                snapshot = settledHidden,
+                transitionActive = false,
+                elapsedMs = 200L,
+                nowUptimeMs = returnAtMs + 200L,
+                returnedCooldownUntilMs = cooldownUntil
+            )
+        )
+        assertEquals(
+            AutoStageReadiness.STAGE_NOW,
+            AutoStageLeavePolicy.evaluateReadiness(
+                autoStageEnabled = true,
+                inWhitelist = true,
+                snapshot = settledHidden,
+                transitionActive = false,
+                elapsedMs = 650L,
+                nowUptimeMs = returnAtMs + 600L,
+                returnedCooldownUntilMs = cooldownUntil
             )
         )
     }

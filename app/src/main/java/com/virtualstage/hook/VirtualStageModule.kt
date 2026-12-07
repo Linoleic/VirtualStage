@@ -57,6 +57,8 @@ class VirtualStageModule : XposedModule() {
     @Volatile private var hasMutedSettingSynced = false
     @Volatile private var stagedPackages: Set<String> = emptySet()
     private val stagedTaskDisplays = ConcurrentHashMap<Int, Int>()
+    private val stagedTaskPackages = ConcurrentHashMap<Int, String>()
+    private val topTaskLock = Any()
     private val phantomDisplayToGroup = ConcurrentHashMap<Int, Int>()
     private val receiverRegistered = AtomicBoolean(false)
     private val taskListenerRegistered = AtomicBoolean(false)
@@ -407,6 +409,7 @@ class VirtualStageModule : XposedModule() {
             val newStagedUids = HashSet<Int>()
             val newStagedPackages = HashSet<String>()
             val newStagedTaskDisplays = HashMap<Int, Int>()
+            val newStagedTaskPackages = HashMap<Int, String>()
             val ctx = SystemServerEnv.systemContext()
             val pm = ctx?.packageManager
 
@@ -425,6 +428,7 @@ class VirtualStageModule : XposedModule() {
                     newStagedCount++
                     newStagedPackages.add(pkg)
                     newStagedTaskDisplays[taskId] = dId
+                    newStagedTaskPackages[taskId] = pkg
                     if (pm != null) {
                         val userId = runCatching { cls.getField("userId").getInt(obj) }.getOrDefault(0)
                         val uid = runCatching {
@@ -436,19 +440,33 @@ class VirtualStageModule : XposedModule() {
                 }
             }
 
-            if (newTopD0.isNotEmpty() && newTopD0TaskId > 0 && newTopD0TaskId != topDisplay0TaskId) {
-                prevDisplay0Package = topDisplay0Package
-                prevDisplay0TaskId = topDisplay0TaskId
-                topDisplay0Package = newTopD0
-                topDisplay0TaskId = newTopD0TaskId
-                cancelPendingAutoStageIfTask(newTopD0TaskId)
-                handleAutoStageOnLeave(prevDisplay0TaskId, prevDisplay0Package, newTopD0)
+            var leftTaskId = -1
+            var leftPkg = ""
+            var enteredPkg = ""
+            var enteredTaskId = -1
+            synchronized(topTaskLock) {
+                if (newTopD0.isNotEmpty() && newTopD0TaskId > 0 && newTopD0TaskId != topDisplay0TaskId) {
+                    prevDisplay0Package = topDisplay0Package
+                    prevDisplay0TaskId = topDisplay0TaskId
+                    topDisplay0Package = newTopD0
+                    topDisplay0TaskId = newTopD0TaskId
+                    leftTaskId = prevDisplay0TaskId
+                    leftPkg = prevDisplay0Package
+                    enteredPkg = newTopD0
+                    enteredTaskId = newTopD0TaskId
+                }
+            }
+            if (enteredTaskId > 0) {
+                cancelPendingAutoStageIfTask(enteredTaskId)
+                handleAutoStageOnLeave(leftTaskId, leftPkg, enteredPkg)
             }
             stagedCount = newStagedCount
             stagedUids = newStagedUids
             stagedPackages = newStagedPackages
             stagedTaskDisplays.keys.retainAll(newStagedTaskDisplays.keys)
             stagedTaskDisplays.putAll(newStagedTaskDisplays)
+            stagedTaskPackages.keys.retainAll(newStagedTaskPackages.keys)
+            stagedTaskPackages.putAll(newStagedTaskPackages)
         } catch (_: Throwable) {
         }
     }
@@ -456,11 +474,22 @@ class VirtualStageModule : XposedModule() {
     private fun onTaskReturnedToDisplay0(taskId: Int, reason: String) {
         markTaskReturnedCooldown(taskId)
         stagedTaskDisplays.remove(taskId)
-        stateExecutor.execute {
-            sendDaemonSocketCommand("REAP $taskId", timeoutMs = 400)
-            syncPhantomDisplays()
-            refreshTaskStateSnapshot()
-            publishCurrentBeacon("returned_$reason")
+        val returnedPkg = stagedTaskPackages.remove(taskId)
+        if (taskId > 0 && !returnedPkg.isNullOrEmpty()) {
+            synchronized(topTaskLock) {
+                prevDisplay0Package = topDisplay0Package
+                prevDisplay0TaskId = topDisplay0TaskId
+                topDisplay0Package = returnedPkg
+                topDisplay0TaskId = taskId
+            }
+        }
+        daemonIpcExecutor.execute {
+            sendDaemonSocketCommand("REAP $taskId", timeoutMs = 600)
+            stateExecutor.execute {
+                syncPhantomDisplays()
+                refreshTaskStateSnapshot()
+                publishCurrentBeacon("returned_$reason")
+            }
         }
     }
 
@@ -564,14 +593,13 @@ class VirtualStageModule : XposedModule() {
                     StageConstants.HOOK_TAG,
                     "[AutoStage] Staging settled task #$leftTaskId ($leftPkg) after ${elapsedMs}ms (activityState=${snapshot.topActivityState})"
                 )
-                Thread {
+                daemonIpcExecutor.execute {
                     sendDaemonSocketCommand("STAGE_TASK $leftTaskId")
-                    syncPhantomDisplays()
-                    refreshTaskStateSnapshot()
-                    publishCurrentBeacon("auto_staged")
-                }.apply {
-                    isDaemon = true
-                    start()
+                    stateExecutor.execute {
+                        syncPhantomDisplays()
+                        refreshTaskStateSnapshot()
+                        publishCurrentBeacon("auto_staged")
+                    }
                 }
             }
         }
@@ -922,6 +950,9 @@ class VirtualStageModule : XposedModule() {
 
     private val stateExecutor = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "VirtualStage-StateWorker").apply { isDaemon = true }
+    }
+    private val daemonIpcExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "VirtualStage-DaemonIpc").apply { isDaemon = true }
     }
     private val refreshScheduler = CoalescingRefreshScheduler(
         minIntervalMs = 200L,
