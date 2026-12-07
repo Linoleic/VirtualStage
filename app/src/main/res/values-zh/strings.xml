@@ -262,6 +262,8 @@
     <string name="floating_cd_close">关闭悬浮窗</string>
     <string name="floating_cd_expand">展开悬浮窗</string>
     <string name="floating_touch_on_badge">触控</string>
+    <string name="floating_hint_touch_on">触控已开启 · 拖顶栏移动，拖底角缩放</string>
+    <string name="floating_hint_touch_off">拖动模式 · 双击画面归还主屏</string>
 
     <string name="rule_persistent_notif_title">常驻通知栏快捷控制</string>
     <string name="rule_persistent_notif_desc">有应用挂起时在通知栏显示实时资源占用与快捷按钮（收起显示汇总，展开显示各应用独立控制）。</string>

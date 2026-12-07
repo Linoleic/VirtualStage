@@ -6,8 +6,11 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -66,7 +69,7 @@ class FloatingPreviewService : Service() {
     private var packageNameTarget: String = ""
     private var appLabel: String = ""
 
-    private var sizePreset = FloatingSizePreset.MEDIUM
+    private var currentShortEdgeDp = FloatingPreviewMath.DEFAULT_SHORT_EDGE_DP
     private var collapsed = false
     private var touchInteractive = false
     private var displayW = 0
@@ -79,6 +82,7 @@ class FloatingPreviewService : Service() {
     private lateinit var layoutParams: WindowManager.LayoutParams
     private lateinit var rootContainer: FrameLayout
     private lateinit var expandedCard: LinearLayout
+    private lateinit var cardBackground: GradientDrawable
     private lateinit var collapsedBubble: FrameLayout
     private lateinit var titleView: TextView
     private lateinit var statusBadge: TextView
@@ -87,12 +91,14 @@ class FloatingPreviewService : Service() {
     private lateinit var textureView: TextureView
     private lateinit var jpegView: ImageView
     private lateinit var loadingSpinner: ProgressBar
+    private lateinit var feedbackPillView: TextView
     private lateinit var protectedHintView: TextView
     private lateinit var bubbleIconView: ImageView
 
     private val textureSurfaceFlow = MutableStateFlow<Surface?>(null)
     private var streamJob: Job? = null
     private var probeJob: Job? = null
+    private var feedbackJob: Job? = null
     private var inputSession: DaemonClient.InputSession? = null
     private var hasRenderedFrame = false
 
@@ -101,6 +107,7 @@ class FloatingPreviewService : Service() {
         windowManager = getSystemService(WindowManager::class.java)
         density = resources.displayMetrics.density.coerceAtLeast(1f)
         touchSlopPx = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
+        loadWindowPrefs()
         buildOverlayViews()
     }
 
@@ -191,14 +198,15 @@ class FloatingPreviewService : Service() {
         rootContainer = FrameLayout(this)
 
         // Expanded card
+        cardBackground = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(14).toFloat()
+            setColor(0xE8141820.toInt())
+            setStroke(dp(1), 0x44FFFFFF)
+        }
         expandedCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(14).toFloat()
-                setColor(0xE8141820.toInt())
-                setStroke(dp(1), 0x44FFFFFF)
-            }
+            background = cardBackground
             elevation = dp(10).toFloat()
             clipToOutline = true
         }
@@ -233,10 +241,12 @@ class FloatingPreviewService : Service() {
             touchInteractive = !touchInteractive
             updateTouchButtonAppearance()
             updateHeaderTexts()
-        }
-        val btnResize = createBarButton(R.drawable.ic_pip_resize, R.string.floating_cd_resize) {
-            sizePreset = sizePreset.next()
-            updateViewportDimensions()
+            updateCardBorder()
+            showFeedbackPill(
+                getString(
+                    if (touchInteractive) R.string.floating_hint_touch_on else R.string.floating_hint_touch_off
+                )
+            )
         }
         val btnCollapse = createBarButton(R.drawable.ic_pip_collapse, R.string.floating_cd_collapse) {
             setCollapsed(true)
@@ -251,7 +261,6 @@ class FloatingPreviewService : Service() {
         topBar.addView(titleView)
         topBar.addView(statusBadge)
         topBar.addView(btnTouch)
-        topBar.addView(btnResize)
         topBar.addView(btnCollapse)
         topBar.addView(btnReturn)
         topBar.addView(btnClose)
@@ -300,6 +309,20 @@ class FloatingPreviewService : Service() {
             indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
         }
 
+        feedbackPillView = TextView(this).apply {
+            textSize = 10f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(12).toFloat()
+                setColor(0xC80F141D.toInt())
+                setStroke(dp(1), 0x44FFFFFF)
+            }
+            visibility = View.GONE
+        }
+
         protectedHintView = TextView(this).apply {
             text = getString(R.string.floating_protected_hint)
             textSize = 10f
@@ -327,6 +350,16 @@ class FloatingPreviewService : Service() {
             FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER)
         )
         viewport.addView(
+            feedbackPillView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                setMargins(dp(8), dp(8), dp(8), 0)
+            }
+        )
+        viewport.addView(
             protectedHintView,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -335,6 +368,24 @@ class FloatingPreviewService : Service() {
             ).apply {
                 setMargins(dp(8), 0, dp(8), dp(8))
             }
+        )
+
+        val handleSizePx = dp(32)
+        val leftResizeHandle = CornerArcHandleView(this, isLeft = true).apply {
+            contentDescription = getString(R.string.floating_cd_resize)
+        }
+        val rightResizeHandle = CornerArcHandleView(this, isLeft = false).apply {
+            contentDescription = getString(R.string.floating_cd_resize)
+        }
+        attachCornerResizeListener(leftResizeHandle, ResizeCorner.BOTTOM_LEFT)
+        attachCornerResizeListener(rightResizeHandle, ResizeCorner.BOTTOM_RIGHT)
+        viewport.addView(
+            leftResizeHandle,
+            FrameLayout.LayoutParams(handleSizePx, handleSizePx, Gravity.BOTTOM or Gravity.START)
+        )
+        viewport.addView(
+            rightResizeHandle,
+            FrameLayout.LayoutParams(handleSizePx, handleSizePx, Gravity.BOTTOM or Gravity.END)
         )
 
         attachViewportTouchListener(viewport)
@@ -394,8 +445,8 @@ class FloatingPreviewService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(16)
-            y = dp(96)
+            x = savedWinX ?: dp(16)
+            y = savedWinY ?: dp(96)
         }
     }
 
@@ -448,13 +499,14 @@ class FloatingPreviewService : Service() {
 
     private fun updateViewportDimensions() {
         val metrics = resources.displayMetrics
-        val box = FloatingPreviewMath.computeVideoBoxPx(
+        val box = FloatingPreviewMath.computeVideoBoxForShortEdgeDp(
             displayW = displayW,
             displayH = displayH,
-            preset = sizePreset,
+            shortEdgeDp = currentShortEdgeDp,
             density = density,
             screenW = metrics.widthPixels,
-            screenH = metrics.heightPixels
+            screenH = metrics.heightPixels,
+            topBarPx = dp(35)
         )
         viewport.layoutParams = LinearLayout.LayoutParams(box.width, box.height).apply {
             gravity = Gravity.CENTER_HORIZONTAL
@@ -473,6 +525,51 @@ class FloatingPreviewService : Service() {
             layoutParams.y = clamped.y
             windowManager.updateViewLayout(rootContainer, layoutParams)
         }
+    }
+
+    private fun updateCardBorder(resizing: Boolean = false) {
+        if (!::cardBackground.isInitialized) return
+        if (touchInteractive || resizing) {
+            cardBackground.setStroke(dp(2), 0xFF64B5F6.toInt())
+        } else {
+            cardBackground.setStroke(dp(1), 0x44FFFFFF)
+        }
+    }
+
+    private fun showFeedbackPill(text: String, autoHideMs: Long = 1600L) {
+        if (!::feedbackPillView.isInitialized) return
+        feedbackJob?.cancel()
+        feedbackPillView.text = text
+        feedbackPillView.visibility = View.VISIBLE
+        if (autoHideMs > 0L) {
+            feedbackJob = serviceScope.launch {
+                delay(autoHideMs)
+                feedbackPillView.visibility = View.GONE
+            }
+        }
+    }
+
+    private var savedWinX: Int? = null
+    private var savedWinY: Int? = null
+
+    private fun loadWindowPrefs() {
+        val prefs = getSharedPreferences(PREFS_FLOATING, MODE_PRIVATE)
+        val storedShort = prefs.getFloat(KEY_SHORT_EDGE_DP, FloatingPreviewMath.DEFAULT_SHORT_EDGE_DP)
+        currentShortEdgeDp = storedShort.coerceAtLeast(FloatingPreviewMath.MIN_SHORT_EDGE_DP)
+        if (prefs.contains(KEY_WIN_X) && prefs.contains(KEY_WIN_Y)) {
+            savedWinX = prefs.getInt(KEY_WIN_X, dp(16))
+            savedWinY = prefs.getInt(KEY_WIN_Y, dp(96))
+        }
+    }
+
+    private fun saveWindowPrefs() {
+        if (!::layoutParams.isInitialized) return
+        getSharedPreferences(PREFS_FLOATING, MODE_PRIVATE)
+            .edit()
+            .putFloat(KEY_SHORT_EDGE_DP, currentShortEdgeDp)
+            .putInt(KEY_WIN_X, layoutParams.x)
+            .putInt(KEY_WIN_Y, layoutParams.y)
+            .apply()
     }
 
     private fun setCollapsed(nextCollapsed: Boolean) {
@@ -510,6 +607,7 @@ class FloatingPreviewService : Service() {
         var downRawY = 0f
         var startX = 0
         var startY = 0
+        var moved = false
         view.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -517,13 +615,92 @@ class FloatingPreviewService : Service() {
                     downRawY = ev.rawY
                     startX = layoutParams.x
                     startY = layoutParams.y
+                    moved = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    moveOverlayWindow(
-                        startX + (ev.rawX - downRawX).toInt(),
-                        startY + (ev.rawY - downRawY).toInt()
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    if (!moved && FloatingPreviewMath.isDragGesture(dx, dy, touchSlopPx)) {
+                        moved = true
+                    }
+                    if (moved) {
+                        moveOverlayWindow(startX + dx.toInt(), startY + dy.toInt())
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (moved) saveWindowPrefs()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachCornerResizeListener(handle: CornerArcHandleView, corner: ResizeCorner) {
+        var downRawX = 0f
+        var downRawY = 0f
+        var startX = 0
+        var startBox = BoxSizePx(dp(196), dp(348))
+        handle.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
+                    startX = layoutParams.x
+                    startBox = BoxSizePx(
+                        viewport.width.coerceAtLeast(dp(112)),
+                        viewport.height.coerceAtLeast(dp(112))
                     )
+                    handle.setActive(true)
+                    updateCardBorder(resizing = true)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val metrics = resources.displayMetrics
+                    val res = FloatingPreviewMath.computeCornerResize(
+                        corner = corner,
+                        startX = startX,
+                        startBox = startBox,
+                        deltaX = ev.rawX - downRawX,
+                        deltaY = ev.rawY - downRawY,
+                        displayW = displayW,
+                        displayH = displayH,
+                        density = density,
+                        screenW = metrics.widthPixels,
+                        screenH = metrics.heightPixels,
+                        topBarPx = dp(35),
+                        marginPx = dp(8)
+                    )
+                    currentShortEdgeDp = res.shortEdgeDp
+                    viewport.layoutParams = LinearLayout.LayoutParams(res.box.width, res.box.height).apply {
+                        gravity = Gravity.CENTER_HORIZONTAL
+                    }
+                    val maxY = (metrics.heightPixels - (res.box.height + dp(36)) - dp(8)).coerceAtLeast(dp(8))
+                    layoutParams.x = res.windowX
+                    layoutParams.y = layoutParams.y.coerceIn(dp(8), maxY)
+                    if (overlayAdded) {
+                        windowManager.updateViewLayout(rootContainer, layoutParams)
+                    }
+                    showFeedbackPill(
+                        "${(res.box.width / density).toInt()}×${(res.box.height / density).toInt()} dp",
+                        autoHideMs = 0L
+                    )
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    handle.setActive(false)
+                    updateCardBorder(resizing = false)
+                    saveWindowPrefs()
+                    feedbackJob?.cancel()
+                    feedbackJob = serviceScope.launch {
+                        delay(900L)
+                        if (::feedbackPillView.isInitialized) {
+                            feedbackPillView.visibility = View.GONE
+                        }
+                    }
                     true
                 }
                 else -> false
@@ -550,6 +727,7 @@ class FloatingPreviewService : Service() {
         var downRawY = 0f
         var startX = 0
         var startY = 0
+        var dragged = false
 
         view.setOnTouchListener { v, ev ->
             if (!touchInteractive) {
@@ -560,13 +738,18 @@ class FloatingPreviewService : Service() {
                         downRawY = ev.rawY
                         startX = layoutParams.x
                         startY = layoutParams.y
+                        dragged = false
                     }
                     MotionEvent.ACTION_MOVE -> {
                         val dx = ev.rawX - downRawX
                         val dy = ev.rawY - downRawY
                         if (FloatingPreviewMath.isDragGesture(dx, dy, touchSlopPx)) {
+                            dragged = true
                             moveOverlayWindow(startX + dx.toInt(), startY + dy.toInt())
                         }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (dragged) saveWindowPrefs()
                     }
                 }
                 return@setOnTouchListener true
@@ -850,9 +1033,51 @@ class FloatingPreviewService : Service() {
         }
     }
 
+    private inner class CornerArcHandleView(
+        context: Context,
+        private val isLeft: Boolean
+    ) : View(context) {
+        private var active = false
+        private val arcBounds = RectF()
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = density * 2.5f
+            color = 0xAAFFFFFF.toInt()
+        }
+
+        fun setActive(isActive: Boolean) {
+            if (active == isActive) return
+            active = isActive
+            paint.color = if (isActive) 0xFF64B5F6.toInt() else 0xAAFFFFFF.toInt()
+            paint.strokeWidth = density * (if (isActive) 3.5f else 2.5f)
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val inset = density * 5f
+            val diameter = (minOf(w, h) - inset * 2f).coerceAtLeast(density * 10f)
+            if (isLeft) {
+                arcBounds.set(inset, h - inset - diameter, inset + diameter, h - inset)
+                canvas.drawArc(arcBounds, 90f, 90f, false, paint)
+            } else {
+                arcBounds.set(w - inset - diameter, h - inset - diameter, w - inset, h - inset)
+                canvas.drawArc(arcBounds, 0f, 90f, false, paint)
+            }
+        }
+    }
+
     private fun dp(value: Int): Int = (value * density).toInt()
 
     companion object {
+        private const val PREFS_FLOATING = "virtualstage_floating_prefs"
+        private const val KEY_SHORT_EDGE_DP = "short_edge_dp"
+        private const val KEY_WIN_X = "win_x"
+        private const val KEY_WIN_Y = "win_y"
         const val ACTION_START = "com.virtualstage.ACTION_FLOATING_START"
         const val ACTION_STOP = "com.virtualstage.ACTION_FLOATING_STOP"
         private const val EXTRA_TASK_ID = "task_id"

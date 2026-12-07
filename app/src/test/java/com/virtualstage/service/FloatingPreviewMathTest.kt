@@ -97,4 +97,68 @@ class FloatingPreviewMathTest {
         assertEquals(FloatingSizePreset.LARGE, FloatingSizePreset.MEDIUM.next())
         assertEquals(FloatingSizePreset.SMALL, FloatingSizePreset.LARGE.next())
     }
+
+    @Test
+    fun freeformShortEdgeClampsToMinAndMaxBounds() {
+        val tooSmall = FloatingPreviewMath.computeVideoBoxForShortEdgeDp(
+            displayW = 1080,
+            displayH = 2400,
+            shortEdgeDp = 40f,
+            density = 2f,
+            screenW = 1080,
+            screenH = 2400,
+            topBarPx = 70
+        )
+        assertEquals(224, tooSmall.width)
+
+        val tooLarge = FloatingPreviewMath.computeVideoBoxForShortEdgeDp(
+            displayW = 2400,
+            displayH = 1080,
+            shortEdgeDp = 900f,
+            density = 2f,
+            screenW = 1080,
+            screenH = 2400,
+            topBarPx = 70
+        )
+        assertTrue(tooLarge.width <= (1080 * FloatingPreviewMath.MAX_WIDTH_FRACTION).toInt() + 1)
+    }
+
+    @Test
+    fun cornerResizeAnchorsOppositeEdgeAndScales() {
+        val startBox = BoxSizePx(400, 700)
+        val brGrow = FloatingPreviewMath.computeCornerResize(
+            corner = ResizeCorner.BOTTOM_RIGHT,
+            startX = 120,
+            startBox = startBox,
+            deltaX = 100f,
+            deltaY = 175f,
+            displayW = 1080,
+            displayH = 1890,
+            density = 2f,
+            screenW = 1080,
+            screenH = 2400,
+            topBarPx = 70,
+            marginPx = 16
+        )
+        assertEquals(120, brGrow.windowX)
+        assertTrue(brGrow.box.width > startBox.width)
+        assertTrue(brGrow.box.height > startBox.height)
+
+        val blGrow = FloatingPreviewMath.computeCornerResize(
+            corner = ResizeCorner.BOTTOM_LEFT,
+            startX = 300,
+            startBox = startBox,
+            deltaX = -100f,
+            deltaY = 175f,
+            displayW = 1080,
+            displayH = 1890,
+            density = 2f,
+            screenW = 1080,
+            screenH = 2400,
+            topBarPx = 70,
+            marginPx = 16
+        )
+        assertEquals(300 + startBox.width, blGrow.windowX + blGrow.box.width)
+        assertTrue(blGrow.box.width > startBox.width)
+    }
 }

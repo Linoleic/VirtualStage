@@ -15,11 +15,27 @@ enum class FloatingSizePreset(val shortEdgeDp: Int) {
     }
 }
 
+enum class ResizeCorner {
+    BOTTOM_LEFT,
+    BOTTOM_RIGHT
+}
+
 data class BoxSizePx(val width: Int, val height: Int)
 
 data class WindowPos(val x: Int, val y: Int)
 
+data class FreeformResizeResult(
+    val box: BoxSizePx,
+    val windowX: Int,
+    val shortEdgeDp: Float
+)
+
 object FloatingPreviewMath {
+
+    const val MIN_SHORT_EDGE_DP = 112f
+    const val DEFAULT_SHORT_EDGE_DP = 196f
+    const val MAX_WIDTH_FRACTION = 0.88f
+    const val MAX_HEIGHT_FRACTION = 0.72f
 
     fun computeVideoBoxPx(
         displayW: Int,
@@ -28,12 +44,35 @@ object FloatingPreviewMath {
         density: Float,
         screenW: Int,
         screenH: Int
+    ): BoxSizePx = computeVideoBoxForShortEdgeDp(
+        displayW = displayW,
+        displayH = displayH,
+        shortEdgeDp = preset.shortEdgeDp.toFloat(),
+        density = density,
+        screenW = screenW,
+        screenH = screenH,
+        topBarPx = 0,
+        maxWidthFraction = 0.82f,
+        maxHeightFraction = 0.58f
+    )
+
+    fun computeVideoBoxForShortEdgeDp(
+        displayW: Int,
+        displayH: Int,
+        shortEdgeDp: Float,
+        density: Float,
+        screenW: Int,
+        screenH: Int,
+        topBarPx: Int = 0,
+        maxWidthFraction: Float = MAX_WIDTH_FRACTION,
+        maxHeightFraction: Float = MAX_HEIGHT_FRACTION
     ): BoxSizePx {
         val safeDensity = density.coerceAtLeast(1f)
         val w = if (displayW > 0 && displayH > 0) displayW else 9
         val h = if (displayW > 0 && displayH > 0) displayH else 16
 
-        val shortTarget = preset.shortEdgeDp * safeDensity
+        val clampedShortDp = shortEdgeDp.coerceAtLeast(MIN_SHORT_EDGE_DP)
+        val shortTarget = clampedShortDp * safeDensity
         val scaleFromShort = if (w <= h) {
             shortTarget / w.toFloat()
         } else {
@@ -43,8 +82,8 @@ object FloatingPreviewMath {
         var rawW = w * scaleFromShort
         var rawH = h * scaleFromShort
 
-        val maxW = (screenW * 0.82f).coerceAtLeast(120f * safeDensity)
-        val maxH = (screenH * 0.58f).coerceAtLeast(120f * safeDensity)
+        val maxW = (screenW * maxWidthFraction).coerceAtLeast(120f * safeDensity)
+        val maxH = (screenH * maxHeightFraction - topBarPx.coerceAtLeast(0)).coerceAtLeast(120f * safeDensity)
         val downScale = min(1f, min(maxW / rawW, maxH / rawH))
         rawW *= downScale
         rawH *= downScale
@@ -53,6 +92,52 @@ object FloatingPreviewMath {
         return BoxSizePx(
             width = rawW.roundToInt().coerceAtLeast(minPx),
             height = rawH.roundToInt().coerceAtLeast(minPx)
+        )
+    }
+
+    fun computeCornerResize(
+        corner: ResizeCorner,
+        startX: Int,
+        startBox: BoxSizePx,
+        deltaX: Float,
+        deltaY: Float,
+        displayW: Int,
+        displayH: Int,
+        density: Float,
+        screenW: Int,
+        screenH: Int,
+        topBarPx: Int,
+        marginPx: Int
+    ): FreeformResizeResult {
+        val safeDensity = density.coerceAtLeast(1f)
+        val growX = if (corner == ResizeCorner.BOTTOM_RIGHT) deltaX else -deltaX
+        val growY = deltaY
+        val sw = startBox.width.toFloat().coerceAtLeast(1f)
+        val sh = startBox.height.toFloat().coerceAtLeast(1f)
+        val denom = (sw * sw + sh * sh).coerceAtLeast(1f)
+        val scale = (1f + (growX * sw + growY * sh) / denom).coerceAtLeast(0.25f)
+        val candidateShortDp = (min(sw, sh) * scale) / safeDensity
+
+        val newBox = computeVideoBoxForShortEdgeDp(
+            displayW = displayW,
+            displayH = displayH,
+            shortEdgeDp = candidateShortDp,
+            density = safeDensity,
+            screenW = screenW,
+            screenH = screenH,
+            topBarPx = topBarPx
+        )
+        val effectiveShortDp = min(newBox.width, newBox.height) / safeDensity
+        val rawX = if (corner == ResizeCorner.BOTTOM_RIGHT) {
+            startX
+        } else {
+            startX + startBox.width - newBox.width
+        }
+        val maxX = (screenW - newBox.width - marginPx).coerceAtLeast(marginPx)
+        return FreeformResizeResult(
+            box = newBox,
+            windowX = rawX.coerceIn(marginPx, maxX),
+            shortEdgeDp = effectiveShortDp
         )
     }
 

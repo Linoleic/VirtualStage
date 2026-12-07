@@ -262,6 +262,8 @@
     <string name="floating_cd_close">Close floating preview</string>
     <string name="floating_cd_expand">Expand floating preview</string>
     <string name="floating_touch_on_badge">Touch</string>
+    <string name="floating_hint_touch_on">Touch ON · Drag bar to move, corners to resize</string>
+    <string name="floating_hint_touch_off">Drag mode · Double-tap to return</string>
 
     <string name="rule_persistent_notif_title">Ongoing Control Notification</string>
     <string name="rule_persistent_notif_desc">Show a grouped notification with live CPU/RAM stats and quick Blackout, PiP, Mute, and Return buttons while apps are staged.</string>
