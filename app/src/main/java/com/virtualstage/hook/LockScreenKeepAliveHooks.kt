@@ -19,8 +19,42 @@ import java.lang.reflect.Method
  */
 internal object LockScreenKeepAliveHooks {
 
+    private const val WAKEFULNESS_ASLEEP = 0
+    private const val WAKEFULNESS_AWAKE = 1
+    private const val WAKEFULNESS_DREAMING = 2
+    private const val WAKEFULNESS_DOZING = 3
+
     @Volatile private var powerGroupGetIdMethod: Method? = null
+    @Volatile private var powerGroupGetWakefulnessMethod: Method? = null
+    @Volatile private var pmsPowerGroupsField: Field? = null
     @Volatile private var displayContentIdField: Field? = null
+
+    internal fun computeGlobalWakefulnessIgnoringPhantom(
+        groupWakefulness: List<Pair<Int, Int>>,
+        isPhantomGroup: (Int) -> Boolean
+    ): Int? {
+        if (groupWakefulness.none { (gid, _) -> gid > 0 && isPhantomGroup(gid) }) {
+            return null
+        }
+        val nonPhantom = groupWakefulness.filterNot { (gid, _) -> gid > 0 && isPhantomGroup(gid) }
+        if (nonPhantom.isEmpty()) {
+            return null
+        }
+        var result = WAKEFULNESS_ASLEEP
+        for ((_, w) in nonPhantom) {
+            if (w == WAKEFULNESS_AWAKE) return WAKEFULNESS_AWAKE
+            if (w == WAKEFULNESS_DREAMING) {
+                if (result == WAKEFULNESS_ASLEEP || result == WAKEFULNESS_DOZING || result > WAKEFULNESS_DOZING) {
+                    result = WAKEFULNESS_DREAMING
+                }
+            } else if (w == WAKEFULNESS_DOZING) {
+                if (result == WAKEFULNESS_ASLEEP) result = WAKEFULNESS_DOZING
+            } else if (w > WAKEFULNESS_DOZING) {
+                if (result == WAKEFULNESS_ASLEEP) result = w
+            }
+        }
+        return result
+    }
 
     fun install(
         xposed: XposedInterface,
@@ -105,6 +139,12 @@ internal object LockScreenKeepAliveHooks {
         powerGroupGetIdMethod = runCatching {
             pgClass.getDeclaredMethod("getGroupId").apply { isAccessible = true }
         }.getOrNull()
+        powerGroupGetWakefulnessMethod = runCatching {
+            pgClass.getDeclaredMethod("getWakefulnessLocked").apply { isAccessible = true }
+        }.getOrNull()
+        pmsPowerGroupsField = runCatching {
+            pmsClass.getDeclaredField("mPowerGroups").apply { isAccessible = true }
+        }.getOrNull()
 
         var hooked = 0
         for (methodName in listOf("sleepPowerGroupLocked", "dozePowerGroupLocked")) {
@@ -132,6 +172,51 @@ internal object LockScreenKeepAliveHooks {
                     val gid = readPowerGroupId(chain.args.firstOrNull())
                     if (gid > 0 && isPhantomGroup(gid)) {
                         return@hookMethodSafe true
+                    }
+                }
+                chain.proceed()
+            }
+            if (ok) hooked++
+        }
+
+        // Deoptimize callers of recalculateGlobalWakefulnessLocked so ART does not inline it.
+        for (callerName in listOf("updateGlobalWakefulnessLocked", "onPowerGroupEventLocked", "removePowerGroupLocked")) {
+            pmsClass.declaredMethods.filter { it.name == callerName }.forEach { m ->
+                runCatching {
+                    m.isAccessible = true
+                    xposed.deoptimize(m)
+                }
+            }
+        }
+
+        pmsClass.declaredMethods.firstOrNull {
+            it.name == "recalculateGlobalWakefulnessLocked" &&
+                it.parameterTypes.isEmpty() &&
+                it.returnType == Int::class.javaPrimitiveType
+        }?.let { m ->
+            val ok = hookMethodSafe(xposed, m) { chain ->
+                if (isEnabled()) {
+                    val groupsField = pmsPowerGroupsField
+                    val wakeMethod = powerGroupGetWakefulnessMethod
+                    if (groupsField != null && wakeMethod != null) {
+                        val groups = runCatching {
+                            groupsField.get(chain.thisObject) as? android.util.SparseArray<*>
+                        }.getOrNull()
+                        if (groups != null && groups.size() > 1) {
+                            val pairs = ArrayList<Pair<Int, Int>>(groups.size())
+                            for (i in 0 until groups.size()) {
+                                val pg = groups.valueAt(i) ?: continue
+                                val gid = readPowerGroupId(pg)
+                                val w = runCatching {
+                                    (wakeMethod.invoke(pg) as? Number)?.toInt()
+                                }.getOrNull() ?: continue
+                                pairs.add(gid to w)
+                            }
+                            val computed = computeGlobalWakefulnessIgnoringPhantom(pairs, isPhantomGroup)
+                            if (computed != null) {
+                                return@hookMethodSafe computed
+                            }
+                        }
                     }
                 }
                 chain.proceed()
