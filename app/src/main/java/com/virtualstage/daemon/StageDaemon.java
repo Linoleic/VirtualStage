@@ -11,6 +11,7 @@ import android.net.LocalServerSocket;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
 import android.os.BatteryManager;
+import android.os.Bundle;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Process;
@@ -63,6 +64,7 @@ public final class StageDaemon {
     private final Object atm;
     private final Method moveRootTaskMethod;
     private final Method getTasksOnDisplayMethod;
+    private final Method startActivityFromRecentsMethod;
 
     private final AtomicBoolean running = new AtomicBoolean(true);
     private final VirtualDisplayPool displayPool;
@@ -97,6 +99,13 @@ public final class StageDaemon {
         this.atm = atmClass.getMethod("getService").invoke(null);
         this.moveRootTaskMethod = atm.getClass().getMethod("moveRootTaskToDisplay", int.class, int.class);
         this.getTasksOnDisplayMethod = atm.getClass().getMethod("getAllRootTaskInfosOnDisplay", int.class);
+        Method recentsMethod = null;
+        try {
+            recentsMethod = atm.getClass().getMethod("startActivityFromRecents", int.class, Bundle.class);
+        } catch (Throwable t) {
+            Log.w(TAG, "startActivityFromRecents unavailable: " + t.getMessage());
+        }
+        this.startActivityFromRecentsMethod = recentsMethod;
 
         this.displayPool = new VirtualDisplayPool(displayManager, powerManager);
         this.captureService = new FrameCaptureService(displayPool, running);
@@ -567,20 +576,50 @@ public final class StageDaemon {
     }
 
     private void unstageTask(int taskId) throws Exception {
-        moveRootTaskMethod.invoke(atm, taskId, 0);
-        for (VirtualDisplayPool.StageSlot slot : displayPool.snapshotSlots()) {
-            boolean empty = false;
+        boolean animatedReturn = false;
+        if (startActivityFromRecentsMethod != null) {
             try {
-                empty = queryTasksOnDisplay(slot.displayId).isEmpty();
-            } catch (Throwable ignored) {
+                startActivityFromRecentsMethod.invoke(atm, taskId, null);
+                boolean stillOnSlot = false;
+                for (VirtualDisplayPool.StageSlot slot : displayPool.snapshotSlots()) {
+                    try {
+                        for (TaskSummary t : queryTasksOnDisplay(slot.displayId)) {
+                            if (t.taskId == taskId) {
+                                stillOnSlot = true;
+                                break;
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    if (stillOnSlot) break;
+                }
+                animatedReturn = !stillOnSlot;
+            } catch (Throwable t) {
+                Log.w(TAG, "startActivityFromRecents failed for unstage #" + taskId + ", falling back: " + t.getMessage());
             }
-            if (slot.ownerTaskId == taskId || (slot.ownerTaskId > 0 && empty)) {
-                displayPool.releaseSlotIfPresent(slot.displayId);
+        }
+        if (animatedReturn) {
+            for (VirtualDisplayPool.StageSlot slot : displayPool.snapshotSlots()) {
+                if (slot.ownerTaskId == taskId) {
+                    slot.stagingDeadlineMs = 0L;
+                }
+            }
+        } else {
+            moveRootTaskMethod.invoke(atm, taskId, 0);
+            for (VirtualDisplayPool.StageSlot slot : displayPool.snapshotSlots()) {
+                boolean empty = false;
+                try {
+                    empty = queryTasksOnDisplay(slot.displayId).isEmpty();
+                } catch (Throwable ignored) {
+                }
+                if (slot.ownerTaskId == taskId || (slot.ownerTaskId > 0 && empty)) {
+                    displayPool.releaseSlotIfPresent(slot.displayId);
+                }
             }
         }
         reconcileResourceAndMuteState(readConfig(), readDeviceBatteryInfo(), false, "unstaged");
         syncWakeLock();
-        Log.i(TAG, "Unstaged task #" + taskId + " -> D#0");
+        Log.i(TAG, "Unstaged task #" + taskId + " -> D#0 (animated=" + animatedReturn + ")");
     }
 
     private void unstageAllTasks(String reason) {
