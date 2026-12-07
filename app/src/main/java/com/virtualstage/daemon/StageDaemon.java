@@ -14,7 +14,6 @@ import android.os.BatteryManager;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Process;
-import android.provider.Settings;
 import android.util.Log;
 import com.virtualstage.model.StageConfig;
 import com.virtualstage.model.StageConstants;
@@ -70,6 +69,7 @@ public final class StageDaemon {
     private final FrameCaptureService captureService;
     private final H264PreviewService h264Service;
     private final InputInjectionService inputService;
+    private final DaemonSettingsBridge settingsBridge;
     private final StagedAudioMuteManager muteManager;
     private final StageResourceMonitor resourceMonitor;
     private final StageSafetyPolicy safetyPolicy = new StageSafetyPolicy();
@@ -102,7 +102,12 @@ public final class StageDaemon {
         this.captureService = new FrameCaptureService(displayPool, running);
         this.h264Service = new H264PreviewService(displayPool, running);
         this.inputService = new InputInjectionService(displayPool, running);
-        this.muteManager = new StagedAudioMuteManager(ctx, () -> sendSystemBroadcast(StageConstants.ACTION_CONFIG_UPDATED, "mute_changed"));
+        this.settingsBridge = new DaemonSettingsBridge(ctx);
+        this.muteManager = new StagedAudioMuteManager(
+                ctx,
+                settingsBridge,
+                () -> sendSystemBroadcast(StageConstants.ACTION_CONFIG_UPDATED, "mute_changed")
+        );
         this.resourceMonitor = new StageResourceMonitor();
         this.muteManager.recoverStaleMutes(Collections.emptySet());
         refreshAppUid();
@@ -204,7 +209,7 @@ public final class StageDaemon {
 
     private boolean isBlackoutActiveFromBeacon() {
         try {
-            String raw = Settings.Global.getString(systemContext.getContentResolver(), StageConstants.SETTING_BEACON);
+            String raw = settingsBridge.readBeaconRaw();
             if (raw == null || raw.isEmpty()) return false;
             return new JSONObject(raw).optBoolean("blackoutActive", false);
         } catch (Throwable t) {
@@ -213,12 +218,7 @@ public final class StageDaemon {
     }
 
     private StageConfig readConfig() {
-        try {
-            String raw = Settings.Global.getString(systemContext.getContentResolver(), StageConstants.SETTING_CONFIG);
-            return StageConfig.Companion.fromJson(raw);
-        } catch (Throwable t) {
-            return new StageConfig();
-        }
+        return settingsBridge.readConfig(false);
     }
 
     private int readBatteryPercent() {
@@ -355,7 +355,7 @@ public final class StageDaemon {
             }
             InputStream rawIn = new BufferedInputStream(s.getInputStream());
             OutputStream rawOut = s.getOutputStream();
-            String line = DaemonCommandParser.readAsciiLine(rawIn, 4096);
+            String line = DaemonCommandParser.readAsciiLine(rawIn, 65536);
             String trimmed = line == null ? "" : line.trim();
             String upper = trimmed.toUpperCase();
             if (upper.startsWith("SNAPSHOT_BIN")) {
@@ -451,9 +451,18 @@ public final class StageDaemon {
                 case "CLEAR_HISTORY":
                     resourceMonitor.clearHistory();
                     return new JSONObject().put("ok", true).toString();
-                case "SYNC_CONFIG":
-                    reconcileResourceAndMuteState(readConfig(), readDeviceBatteryInfo(), false, null);
+                case "SYNC_CONFIG": {
+                    String payload = cmdLine.length() > 11 ? cmdLine.substring(11).trim() : "";
+                    StageConfig cfg;
+                    if (payload.startsWith("{")) {
+                        cfg = StageConfig.Companion.fromJson(payload);
+                        settingsBridge.updateConfigCache(cfg, payload);
+                    } else {
+                        cfg = settingsBridge.readConfig(true);
+                    }
+                    reconcileResourceAndMuteState(cfg, readDeviceBatteryInfo(), false, null);
                     return buildStatusJson().toString();
+                }
                 case "BLACKOUT": {
                     String mode = parts.length >= 2 ? parts[1].toLowerCase() : "toggle";
                     String action = "on".equals(mode)

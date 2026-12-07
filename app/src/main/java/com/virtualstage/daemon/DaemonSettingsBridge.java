@@ -1,0 +1,228 @@
+package com.virtualstage.daemon;
+
+import android.content.Context;
+import android.provider.Settings;
+import android.util.Log;
+import com.virtualstage.model.StageConfig;
+import com.virtualstage.model.StageConstants;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Bridges {@code Settings.Global} reads for UID 0 {@code app_process}.
+ * On Android 16+, {@code Settings.Global.getString} from a non-registered
+ * {@code app_process} caller can throw {@code SecurityException} /
+ * {@code IllegalStateException} ("Unable to find app for caller ...").
+ * This bridge latches to {@code settings get global} + cached JSON + backup file
+ * so config, beacon, and stale mute recovery keep working cleanly.
+ */
+final class DaemonSettingsBridge {
+    private static final String TAG = StageConstants.DAEMON_TAG;
+    private static final long CONFIG_CACHE_TTL_MS = 3000L;
+    private static final long BEACON_CACHE_TTL_MS = 1500L;
+    private static final String DEFAULT_CONFIG_BACKUP_PATH = "/data/local/tmp/virtualstage_config.json";
+
+    interface DirectReader {
+        String read(String key) throws Throwable;
+    }
+
+    interface CmdReader {
+        String read(String key) throws Throwable;
+    }
+
+    interface Clock {
+        long nowMs();
+    }
+
+    private final DirectReader directReader;
+    private final CmdReader cmdReader;
+    private final Clock clock;
+    private final File configBackupFile;
+
+    private volatile boolean directBlocked = false;
+    private volatile boolean loggedFallback = false;
+
+    private StageConfig cachedConfig = null;
+    private long cachedConfigAtMs = 0L;
+    private String cachedBeaconRaw = null;
+    private long cachedBeaconAtMs = 0L;
+
+    DaemonSettingsBridge(Context systemContext) {
+        this(
+                key -> Settings.Global.getString(systemContext.getContentResolver(), key),
+                DaemonSettingsBridge::readViaSettingsCli,
+                System::currentTimeMillis,
+                new File(DEFAULT_CONFIG_BACKUP_PATH)
+        );
+    }
+
+    DaemonSettingsBridge(DirectReader directReader, CmdReader cmdReader, Clock clock, File configBackupFile) {
+        this.directReader = directReader;
+        this.cmdReader = cmdReader;
+        this.clock = clock;
+        this.configBackupFile = configBackupFile;
+    }
+
+    static String normalizeSettingsOutput(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || "null".equalsIgnoreCase(trimmed)) {
+            return null;
+        }
+        return trimmed;
+    }
+
+    boolean isDirectBlocked() {
+        return directBlocked;
+    }
+
+    String readGlobalString(String key) {
+        if (!directBlocked) {
+            try {
+                return directReader.read(key);
+            } catch (Throwable t) {
+                markDirectBlocked(t);
+            }
+        }
+        try {
+            return normalizeSettingsOutput(cmdReader.read(key));
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    synchronized void updateConfigCache(StageConfig cfg, String rawJson) {
+        if (cfg != null) {
+            this.cachedConfig = cfg;
+            this.cachedConfigAtMs = clock.nowMs();
+        }
+        if (rawJson != null && !rawJson.isEmpty()) {
+            writeBackupFile(rawJson);
+        }
+    }
+
+    synchronized StageConfig readConfig(boolean forceRefresh) {
+        long now = clock.nowMs();
+        if (!directBlocked) {
+            try {
+                String raw = directReader.read(StageConstants.SETTING_CONFIG);
+                StageConfig parsed = StageConfig.Companion.fromJson(raw);
+                cachedConfig = parsed;
+                cachedConfigAtMs = now;
+                return parsed;
+            } catch (Throwable t) {
+                markDirectBlocked(t);
+            }
+        }
+
+        if (!forceRefresh && cachedConfig != null && (now - cachedConfigAtMs) < CONFIG_CACHE_TTL_MS) {
+            return cachedConfig;
+        }
+
+        try {
+            String raw = normalizeSettingsOutput(cmdReader.read(StageConstants.SETTING_CONFIG));
+            if (raw != null) {
+                StageConfig parsed = StageConfig.Companion.fromJson(raw);
+                cachedConfig = parsed;
+                cachedConfigAtMs = now;
+                writeBackupFile(raw);
+                return parsed;
+            }
+        } catch (Throwable ignored) {
+        }
+
+        if (cachedConfig != null) {
+            return cachedConfig;
+        }
+
+        String backup = readBackupFile();
+        if (backup != null) {
+            StageConfig parsed = StageConfig.Companion.fromJson(backup);
+            cachedConfig = parsed;
+            cachedConfigAtMs = now;
+            return parsed;
+        }
+        return new StageConfig();
+    }
+
+    synchronized String readBeaconRaw() {
+        long now = clock.nowMs();
+        if (!directBlocked) {
+            try {
+                String raw = directReader.read(StageConstants.SETTING_BEACON);
+                cachedBeaconRaw = raw;
+                cachedBeaconAtMs = now;
+                return raw;
+            } catch (Throwable t) {
+                markDirectBlocked(t);
+            }
+        }
+
+        if (cachedBeaconRaw != null && (now - cachedBeaconAtMs) < BEACON_CACHE_TTL_MS) {
+            return cachedBeaconRaw;
+        }
+
+        try {
+            String raw = normalizeSettingsOutput(cmdReader.read(StageConstants.SETTING_BEACON));
+            cachedBeaconRaw = raw;
+            cachedBeaconAtMs = now;
+            return raw;
+        } catch (Throwable ignored) {
+            return cachedBeaconRaw;
+        }
+    }
+
+    private void markDirectBlocked(Throwable t) {
+        directBlocked = true;
+        if (!loggedFallback) {
+            loggedFallback = true;
+            try {
+                Log.i(TAG, "ContentResolver Settings.Global unavailable in daemon, switching to settings CLI/cache fallback: " + t.getMessage());
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private String readBackupFile() {
+        if (configBackupFile == null || !configBackupFile.isFile()) return null;
+        try {
+            return normalizeSettingsOutput(new String(Files.readAllBytes(configBackupFile.toPath()), StandardCharsets.UTF_8));
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void writeBackupFile(String rawJson) {
+        if (configBackupFile == null) return;
+        try {
+            Files.write(configBackupFile.toPath(), rawJson.getBytes(StandardCharsets.UTF_8));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String readViaSettingsCli(String key) throws Exception {
+        Process p = new ProcessBuilder("settings", "get", "global", key)
+                .redirectErrorStream(true)
+                .start();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (InputStream is = p.getInputStream()) {
+            byte[] buf = new byte[1024];
+            int n;
+            while ((n = is.read(buf)) != -1) {
+                out.write(buf, 0, n);
+            }
+        }
+        if (!p.waitFor(2, TimeUnit.SECONDS)) {
+            p.destroyForcibly();
+            return null;
+        }
+        if (p.exitValue() != 0) {
+            return null;
+        }
+        return new String(out.toByteArray(), StandardCharsets.UTF_8);
+    }
+}

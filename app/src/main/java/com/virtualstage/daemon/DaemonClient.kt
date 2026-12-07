@@ -328,7 +328,7 @@ internal object DaemonClient {
         }
         if (ok) {
             sendBlackoutBroadcast(context, StageConstants.ACTION_CONFIG_UPDATED, "config_saved")
-            sendCommand("SYNC_CONFIG")
+            sendCommand("SYNC_CONFIG $json")
         }
         return ok
     }

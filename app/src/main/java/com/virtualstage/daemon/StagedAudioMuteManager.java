@@ -45,6 +45,7 @@ final class StagedAudioMuteManager {
     }
 
     private final Context systemContext;
+    private final DaemonSettingsBridge settingsBridge;
     private final Runnable onMuteStateChanged;
     private final Object appOpsService;
     private final Method serviceSetModeMethod;
@@ -60,8 +61,13 @@ final class StagedAudioMuteManager {
     private final Set<Integer> knownStagedTaskIds = new HashSet<>();
     private boolean lastGlobalMuteEnabled = false;
 
-    StagedAudioMuteManager(Context systemContext, Runnable onMuteStateChanged) {
+    StagedAudioMuteManager(
+            Context systemContext,
+            DaemonSettingsBridge settingsBridge,
+            Runnable onMuteStateChanged
+    ) {
         this.systemContext = systemContext;
+        this.settingsBridge = settingsBridge;
         this.onMuteStateChanged = onMuteStateChanged;
 
         Object svc = null;
@@ -102,7 +108,7 @@ final class StagedAudioMuteManager {
 
     synchronized void recoverStaleMutes(Set<String> keepKeys) {
         try {
-            String raw = Settings.Global.getString(systemContext.getContentResolver(), StageConstants.SETTING_MUTED_APPS);
+            String raw = settingsBridge.readGlobalString(StageConstants.SETTING_MUTED_APPS);
             List<MutedAppEntry> saved = MutedAppEntry.fromJsonArrayString(raw);
             if (saved.isEmpty()) {
                 saved = MutedAppEntry.fromJsonArrayString(readBackupFile());
@@ -271,17 +277,19 @@ final class StagedAudioMuteManager {
         writeBackupFile(value);
 
         boolean directOk = false;
-        try {
-            if (value.isEmpty()) {
-                Settings.Global.putString(systemContext.getContentResolver(), StageConstants.SETTING_MUTED_APPS, null);
-                String check = Settings.Global.getString(systemContext.getContentResolver(), StageConstants.SETTING_MUTED_APPS);
-                directOk = (check == null || check.isEmpty());
-            } else {
-                Settings.Global.putString(systemContext.getContentResolver(), StageConstants.SETTING_MUTED_APPS, value);
-                String check = Settings.Global.getString(systemContext.getContentResolver(), StageConstants.SETTING_MUTED_APPS);
-                directOk = value.equals(check);
+        if (!settingsBridge.isDirectBlocked()) {
+            try {
+                if (value.isEmpty()) {
+                    Settings.Global.putString(systemContext.getContentResolver(), StageConstants.SETTING_MUTED_APPS, null);
+                    String check = Settings.Global.getString(systemContext.getContentResolver(), StageConstants.SETTING_MUTED_APPS);
+                    directOk = (check == null || check.isEmpty());
+                } else {
+                    Settings.Global.putString(systemContext.getContentResolver(), StageConstants.SETTING_MUTED_APPS, value);
+                    String check = Settings.Global.getString(systemContext.getContentResolver(), StageConstants.SETTING_MUTED_APPS);
+                    directOk = value.equals(check);
+                }
+            } catch (Throwable ignored) {
             }
-        } catch (Throwable ignored) {
         }
         if (directOk) return;
 
