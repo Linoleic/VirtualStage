@@ -59,6 +59,12 @@ internal object DiagnosticReportCollector {
             appendLine()
 
             if (rootOk) {
+                appendSection("StageDaemon Cached Config (/data/local/tmp/virtualstage_config.json)") {
+                    RootShellExecutor.default.executeShellWithOutput(
+                        "cat /data/local/tmp/virtualstage_config.json 2>/dev/null || true",
+                        timeoutSeconds = 2
+                    )
+                }
                 appendSection("dumpsys display (VirtualStage / DisplayInfo)") {
                     RootShellExecutor.default.executeShellWithOutput(
                         "dumpsys display | grep -E 'DisplayDeviceInfo|VirtualStage|mDisplayGroupId' | head -n 40",
@@ -73,7 +79,7 @@ internal object DiagnosticReportCollector {
                 }
                 appendSection("LSPosed Module Log (latest)") {
                     RootShellExecutor.default.executeShellWithOutput(
-                        "L=\$(ls -t /data/adb/lspd/log/modules_*.log 2>/dev/null | head -n 1); if [ -n \"\$L\" ]; then grep -i virtualstage \"\$L\" | tail -n 40; fi",
+                        "L=\$(ls -t /data/adb/lspd/log/modules_*.log 2>/dev/null | head -n 1); if [ -n \"\$L\" ]; then grep -i virtualstage \"\$L\" | tail -n 60; fi",
                         timeoutSeconds = 4
                     )
                 }

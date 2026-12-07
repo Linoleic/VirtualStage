@@ -126,6 +126,9 @@ class VirtualStageModule : XposedModule() {
             )
         }
         oemHooksCount = HyperOsKeepAliveHooks.install(this, cl, ::isUidExempt, ::shouldExemptProcessFromFreeze)
+        if (oemHooksCount == 0) {
+            OemFreezerProbe.probeAndLog(this, cl)
+        }
         lockScreenHooksCount = LockScreenKeepAliveHooks.install(
             xposed = this,
             cl = cl,
