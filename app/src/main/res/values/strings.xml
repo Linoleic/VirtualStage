@@ -57,55 +57,55 @@
     <string name="preview_touch_hint">Interactive · Tap or drag preview</string>
     <string name="preview_close">Close</string>
     <string name="empty_staged_title">No apps staged yet</string>
-    <string name="empty_staged_desc">Open an auto-stage app and press Power to lock and keep it running, or stage an active app from the list below.</string>
+    <string name="empty_staged_desc">Stage an active app from the list below, or add apps to the Managed List and enable auto-stage rules in Settings.</string>
     <string name="badge_display_frames">Virtual Display #%1$d · %2$d frames</string>
     <string name="badge_running">Active</string>
     <string name="badge_user_profile">Profile U%1$d</string>
 
     <string name="section_display0_tasks">Active Apps on Main Screen</string>
     <string name="empty_display0_tasks">No eligible foreground apps running on the main screen.</string>
-    <string name="badge_whitelisted">Auto-Stage</string>
+    <string name="badge_whitelisted">Managed</string>
     <string name="action_stage_task">Stage</string>
 
     <string name="section_diagnostics">Diagnostics &amp; Advanced Controls</string>
     <string name="diag_sys_waiting">Waiting for System Framework status. Enable VirtualStage in LSPosed, select System Framework, and reboot.</string>
 
-    <string name="apps_title_count">Auto-Stage Apps (%1$d enabled)</string>
-    <string name="apps_subtitle_hint">Toggle the right switch to auto-stage on lock or leave. Tap an app row for per-app presets (manual staging always works).</string>
+    <string name="apps_title_count">Managed Apps (%1$d enabled)</string>
+    <string name="apps_subtitle_hint">Toggle the right switch to add an app to the Managed List (used by leave, lock-screen, and front-screen rules in Settings). Tap a row for per-app policy (manual staging always works).</string>
     <string name="apps_search_hint">Search by app name or package</string>
     <string name="apps_clear_search">Clear search</string>
     <string name="apps_filter_all">All (%1$d)</string>
-    <string name="apps_filter_selected">Auto-Stage (%1$d)</string>
+    <string name="apps_filter_selected">Managed (%1$d)</string>
     <string name="apps_filter_system">System &amp; Hidden</string>
     <string name="apps_action_clear_all">Disable All</string>
-    <string name="apps_clear_confirm_title">Disable All Auto-Stage Apps?</string>
-    <string name="apps_clear_confirm_desc">Turn off auto-stage for all %1$d enabled apps? Per-app presets will be kept.</string>
+    <string name="apps_clear_confirm_title">Clear Managed Apps?</string>
+    <string name="apps_clear_confirm_desc">Remove all %1$d apps from the Managed List? Per-app policies will be kept.</string>
     <string name="apps_loading">Loading installed apps…</string>
     <string name="apps_empty_match">No apps match your search or filter.</string>
     <string name="badge_staged_now">Running</string>
 
     <string name="rules_section_power_lock">Lock Screen &amp; Background Keep-Alive</string>
     <string name="rule_lock_keep_alive_title">Keep Running While Locked</string>
-    <string name="rule_lock_keep_alive_desc">Allow isolated virtual displays to stay awake, render frames, and retain Doze/network exemptions even while the main screen sleeps and locks.</string>
+    <string name="rule_lock_keep_alive_desc">Keep isolated virtual displays awake while the main screen sleeps and locks, and attempt to exempt staged apps from Doze, freezer, and background network restrictions (varies by ROM).</string>
     <string name="rule_power_stage_lock_title">Power Key Auto-Stage &amp; Lock</string>
-    <string name="rule_power_stage_lock_desc">When an auto-stage app is in front, pressing Power moves it to a virtual display first, then lets the main screen sleep and lock.</string>
+    <string name="rule_power_stage_lock_desc">When a managed app is in front, pressing Power moves it to a virtual display first, then lets the main screen sleep and lock (requires “Keep Running While Locked” above).</string>
     <string name="rule_auto_leave_title">Auto-Stage When Leaving App</string>
-    <string name="rule_auto_leave_desc">Automatically move an auto-stage app to the background virtual display when you return Home or switch apps.</string>
+    <string name="rule_auto_leave_desc">Automatically move a managed app to a background virtual display when you return Home or switch apps.</string>
 
     <string name="rules_section_blackout">Screen-Off Only (Compatibility Mode)</string>
     <string name="rules_blackout_overridden_hint">Disabled while “Power Key Auto-Stage &amp; Lock” is active above.</string>
     <string name="rules_blackout_expand_cd">Expand or collapse compatibility options</string>
     <string name="rule_blackout_staged_title">Turn Off Panel When Staged</string>
     <string name="rule_blackout_staged_desc">When “Power Key Auto-Stage &amp; Lock” is off and tasks are staged, pressing Power cuts panel power without triggering lock screen.</string>
-    <string name="rule_blackout_front_title">Turn Off Panel for Front Auto-Stage App</string>
-    <string name="rule_blackout_front_desc">When “Power Key Auto-Stage &amp; Lock” is off and an auto-stage app is in front, pressing Power cuts only panel power.</string>
+    <string name="rule_blackout_front_title">Turn Off Panel for Front Managed App</string>
+    <string name="rule_blackout_front_desc">When “Power Key Auto-Stage &amp; Lock” is off and a managed app is in front, pressing Power cuts only panel power.</string>
 
     <string name="rules_section_safety">Safety Guards</string>
     <string name="rule_timeout_title">Screen Blackout Time Limit</string>
     <string name="rule_timeout_desc">Automatically restore the physical display after the selected duration in blackout mode.</string>
     <string name="timeout_minutes">%1$d min</string>
-    <string name="rule_battery_title">Low-Battery Display Restore</string>
-    <string name="rule_battery_on">Restore screen at ≤ %1$d%%</string>
+    <string name="rule_battery_title">Low-Battery Protection Threshold</string>
+    <string name="rule_battery_on">Trigger at ≤ %1$d%%</string>
     <string name="rule_battery_off">Disabled (0%)</string>
 
     <string name="rules_section_vd">Virtual Display Size &amp; Density</string>
@@ -128,7 +128,7 @@
 
     <string name="action_reset_defaults">Reset Rules to Defaults</string>
     <string name="reset_confirm_title">Reset Rule Settings?</string>
-    <string name="reset_confirm_desc">Restore switches, safety limits, and virtual display profile to defaults. Your auto-stage apps and per-app presets will be preserved.</string>
+    <string name="reset_confirm_desc">Restore switches, safety limits, and virtual display profile to defaults. Your managed apps and per-app policies will be preserved.</string>
     <string name="dialog_confirm">Confirm</string>
     <string name="dialog_cancel">Cancel</string>
 
@@ -181,7 +181,7 @@
     <string name="appearance_lang_en">English</string>
 
     <string name="about_title">About VirtualStage</string>
-    <string name="about_desc">Root + LSPosed virtual display keep-alive tool with lock-screen rendering, 60fps live preview, and remote touch — no target app hooks needed.</string>
+    <string name="about_desc">Root + LSPosed virtual display keep-alive tool with lock-screen rendering, up to 60fps live preview, and remote touch — no target app hooks needed.</string>
     <string name="about_version_label">Version</string>
     <string name="about_license_label">License</string>
     <string name="about_github_title">GitHub Repository</string>
@@ -211,7 +211,7 @@
     <string name="history_reason_low_battery">Low Battery Stop</string>
 
     <string name="rule_low_battery_stop_title">Stop Staged Apps on Low Battery</string>
-    <string name="rule_low_battery_stop_desc">When battery drops to the threshold while not charging, return staged apps to the main display and release virtual displays.</string>
+    <string name="rule_low_battery_stop_desc">When battery drops to or below the threshold above while not charging, return staged apps to the main display and release virtual displays.</string>
     <string name="rule_thermal_title">Thermal Protection (Auto-Unstage)</string>
     <string name="rule_thermal_desc">Automatically return staged apps and release virtual displays if battery temperature stays at or above this limit.</string>
     <string name="rule_thermal_off">Off</string>
@@ -246,8 +246,8 @@
     <string name="policy_summary_autostage_on">Auto-leave</string>
     <string name="policy_summary_autostage_off">No auto-leave</string>
     <string name="policy_summary_match_main">Main size</string>
-    <string name="policy_autostage_requires_switch_hint">Auto-stage switch is currently off for this app, so auto-stage on leave will not trigger unless enabled.</string>
-    <string name="policy_enable_autostage_on_save">Enable Auto-Stage when saving</string>
+    <string name="policy_autostage_requires_switch_hint">This app is not in the Managed List yet, so auto-stage on leave will not trigger unless added.</string>
+    <string name="policy_enable_autostage_on_save">Add to Managed List when saving</string>
 
     <string name="action_floating_preview">Floating PiP</string>
     <string name="action_stop_floating_preview">Close Floating PiP</string>
@@ -255,17 +255,17 @@
     <string name="floating_channel_name">Floating PiP Preview</string>
     <string name="floating_channel_desc">Keeps the floating virtual-display preview window active over other apps.</string>
     <string name="floating_notif_title">Floating Preview: %1$s</string>
-    <string name="floating_notif_text">Streaming virtual display D#%1$d</string>
+    <string name="floating_notif_text">Streaming Virtual Display #%1$d</string>
     <string name="floating_notif_close">Close</string>
     <string name="floating_cd_touch">Toggle touch control</string>
-    <string name="floating_cd_resize">Resize floating window</string>
+    <string name="floating_cd_resize">Drag to resize floating window</string>
     <string name="floating_cd_collapse">Collapse to bubble</string>
     <string name="floating_cd_return">Return app to main display</string>
     <string name="floating_cd_close">Close floating preview</string>
     <string name="floating_cd_expand">Expand floating preview</string>
     <string name="floating_touch_on_badge">Touch</string>
     <string name="floating_hint_touch_on">Touch ON · Drag bar to move, corners to resize</string>
-    <string name="floating_hint_touch_off">Drag mode · Double-tap to return</string>
+    <string name="floating_hint_touch_off">Drag mode · Drag corners to resize, double-tap to return</string>
 
     <string name="rule_persistent_notif_title">Ongoing Control Notification</string>
     <string name="rule_persistent_notif_desc">Show a grouped notification with live CPU/RAM stats and quick Blackout, PiP, Mute, and Return buttons while apps are staged.</string>
@@ -290,7 +290,7 @@
     <string name="floating_protected_hint">Protected / blank frame</string>
 
     <string name="rules_section_backup">Backup &amp; Restore</string>
-    <string name="backup_desc">Export or import your auto-stage list, global rules, and per-app presets as JSON.</string>
+    <string name="backup_desc">Export or import your managed apps list, global rules, and per-app policies as JSON.</string>
     <string name="action_export_config">Export JSON</string>
     <string name="action_import_config">Import JSON</string>
     <string name="msg_backup_exported">Configuration exported</string>
@@ -298,7 +298,7 @@
     <string name="msg_backup_imported">Configuration restored</string>
     <string name="msg_backup_invalid">Invalid or unsupported backup file</string>
     <string name="backup_import_confirm_title">Restore Configuration?</string>
-    <string name="backup_import_confirm_desc">Replace current settings with %1$d auto-stage app(s) and %2$d custom app preset(s)?</string>
+    <string name="backup_import_confirm_desc">Replace current settings with %1$d managed app(s) and %2$d per-app policy(ies)?</string>
 
     <string name="action_check_update">Check for Updates</string>
     <string name="update_checking">Checking for updates…</string>
