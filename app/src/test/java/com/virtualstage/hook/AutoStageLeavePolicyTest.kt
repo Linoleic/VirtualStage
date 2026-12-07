@@ -1,0 +1,165 @@
+package com.virtualstage.hook
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AutoStageLeavePolicyTest {
+
+    @Test
+    fun `shouldSchedule checks flags exemptions and return cooldown`() {
+        assertTrue(
+            AutoStageLeavePolicy.shouldSchedule(
+                autoStageEnabled = true,
+                inWhitelist = true,
+                leftTaskId = 42,
+                leftPkg = "com.tencent.mobileqq",
+                enteredPkg = "com.miui.home",
+                selfPkg = "io.github.linoleic.virtualstage",
+                nowUptimeMs = 5000L,
+                returnedCooldownUntilMs = 0L
+            )
+        )
+        assertFalse(
+            AutoStageLeavePolicy.shouldSchedule(
+                autoStageEnabled = false,
+                inWhitelist = true,
+                leftTaskId = 42,
+                leftPkg = "com.tencent.mobileqq",
+                enteredPkg = "com.miui.home",
+                selfPkg = "io.github.linoleic.virtualstage",
+                nowUptimeMs = 5000L,
+                returnedCooldownUntilMs = 0L
+            )
+        )
+        assertFalse(
+            AutoStageLeavePolicy.shouldSchedule(
+                autoStageEnabled = true,
+                inWhitelist = true,
+                leftTaskId = 42,
+                leftPkg = "com.tencent.mobileqq",
+                enteredPkg = "com.android.systemui",
+                selfPkg = "io.github.linoleic.virtualstage",
+                nowUptimeMs = 5000L,
+                returnedCooldownUntilMs = 0L
+            )
+        )
+        assertFalse(
+            AutoStageLeavePolicy.shouldSchedule(
+                autoStageEnabled = true,
+                inWhitelist = true,
+                leftTaskId = 42,
+                leftPkg = "com.tencent.mobileqq",
+                enteredPkg = "com.miui.home",
+                selfPkg = "io.github.linoleic.virtualstage",
+                nowUptimeMs = 5000L,
+                returnedCooldownUntilMs = 6000L
+            )
+        )
+    }
+
+    @Test
+    fun `evaluateReadiness waits during transition or visible state then aborts on timeout`() {
+        val settledHidden = LeaveTaskSnapshot(
+            existsOnDisplay0 = true,
+            isTopOnDisplay0 = false,
+            visibleOnDisplay0 = false,
+            isRunning = true
+        )
+        assertEquals(
+            AutoStageReadiness.WAIT_TRANSITION,
+            AutoStageLeavePolicy.evaluateReadiness(
+                autoStageEnabled = true,
+                inWhitelist = true,
+                snapshot = settledHidden,
+                transitionActive = true,
+                elapsedMs = 700L,
+                nowUptimeMs = 5000L,
+                returnedCooldownUntilMs = 0L
+            )
+        )
+        assertEquals(
+            AutoStageReadiness.WAIT_TRANSITION,
+            AutoStageLeavePolicy.evaluateReadiness(
+                autoStageEnabled = true,
+                inWhitelist = true,
+                snapshot = settledHidden.copy(visibleOnDisplay0 = true),
+                transitionActive = false,
+                elapsedMs = 900L,
+                nowUptimeMs = 5000L,
+                returnedCooldownUntilMs = 0L
+            )
+        )
+        assertEquals(
+            AutoStageReadiness.ABORT,
+            AutoStageLeavePolicy.evaluateReadiness(
+                autoStageEnabled = true,
+                inWhitelist = true,
+                snapshot = settledHidden.copy(visibleOnDisplay0 = true),
+                transitionActive = false,
+                elapsedMs = AutoStageLeavePolicy.MAX_WAIT_MS,
+                nowUptimeMs = 5000L,
+                returnedCooldownUntilMs = 0L
+            )
+        )
+    }
+
+    @Test
+    fun `evaluateReadiness stages only when settled and aborts when returned or exited`() {
+        val readySnapshot = LeaveTaskSnapshot(
+            existsOnDisplay0 = true,
+            isTopOnDisplay0 = false,
+            visibleOnDisplay0 = false,
+            isRunning = true
+        )
+        assertEquals(
+            AutoStageReadiness.STAGE_NOW,
+            AutoStageLeavePolicy.evaluateReadiness(
+                autoStageEnabled = true,
+                inWhitelist = true,
+                snapshot = readySnapshot,
+                transitionActive = false,
+                elapsedMs = 650L,
+                nowUptimeMs = 5000L,
+                returnedCooldownUntilMs = 0L
+            )
+        )
+        assertEquals(
+            AutoStageReadiness.ABORT,
+            AutoStageLeavePolicy.evaluateReadiness(
+                autoStageEnabled = true,
+                inWhitelist = true,
+                snapshot = readySnapshot.copy(isTopOnDisplay0 = true),
+                transitionActive = false,
+                elapsedMs = 650L,
+                nowUptimeMs = 5000L,
+                returnedCooldownUntilMs = 0L
+            )
+        )
+        assertEquals(
+            AutoStageReadiness.ABORT,
+            AutoStageLeavePolicy.evaluateReadiness(
+                autoStageEnabled = true,
+                inWhitelist = true,
+                snapshot = readySnapshot.copy(existsOnDisplay0 = false),
+                transitionActive = false,
+                elapsedMs = 650L,
+                nowUptimeMs = 5000L,
+                returnedCooldownUntilMs = 0L
+            )
+        )
+        assertEquals(
+            AutoStageReadiness.ABORT,
+            AutoStageLeavePolicy.evaluateReadiness(
+                autoStageEnabled = true,
+                inWhitelist = true,
+                snapshot = readySnapshot,
+                transitionActive = false,
+                elapsedMs = 650L,
+                nowUptimeMs = 5000L,
+                returnedCooldownUntilMs = 5500L
+            )
+        )
+    }
+}

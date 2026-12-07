@@ -42,7 +42,8 @@ internal object TaskRelaunchGuardHooks {
         hasPhantomDisplays: () -> Boolean,
         isPhantomDisplay: (Int) -> Boolean,
         probePhantomDisplay: (Int) -> Boolean,
-        lookupCachedTaskDisplay: (Int) -> Int
+        lookupCachedTaskDisplay: (Int) -> Int,
+        onTaskReturningToDisplay0: (Int) -> Unit = {}
     ): Int {
         var count = 0
         var arHooked = 0
@@ -75,6 +76,9 @@ internal object TaskRelaunchGuardHooks {
                                     ))
                             )
                         if (migrating) {
+                            if (targetDisplayId == 0) {
+                                onTaskReturningToDisplay0(taskId)
+                            }
                             markTaskMigrating(taskId)
                             inPhantomReparent.set(true)
                             try {

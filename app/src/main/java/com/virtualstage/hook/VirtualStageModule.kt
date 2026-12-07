@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import com.virtualstage.BuildConfig
 import com.virtualstage.model.MutedAppEntry
@@ -26,9 +27,11 @@ import java.io.BufferedWriter
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -69,6 +72,16 @@ class VirtualStageModule : XposedModule() {
     @Volatile private var procUidField: Field? = null
     @Volatile private var procInfoField: Field? = null
     @Volatile private var appInfoPkgField: Field? = null
+
+    private val returnedTaskCooldowns = ConcurrentHashMap<Int, Long>()
+    private val pendingAutoStageLock = Any()
+    private var pendingAutoStageTaskId: Int = -1
+    private var pendingAutoStageFuture: ScheduledFuture<*>? = null
+    private val transitionControllerResolved = AtomicBoolean(false)
+    @Volatile private var transitionControllerObj: Any? = null
+    @Volatile private var tcInTransitionMethod: Method? = null
+    @Volatile private var tcIsCollectingMethod: Method? = null
+    @Volatile private var tcIsPlayingMethod: Method? = null
 
     override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
         super.onModuleLoaded(param)
@@ -136,7 +149,8 @@ class VirtualStageModule : XposedModule() {
             hasPhantomDisplays = { phantomDisplayToGroup.isNotEmpty() },
             isPhantomDisplay = ::isPhantomDisplayActive,
             probePhantomDisplay = ::isPhantomDisplayOrProbe,
-            lookupCachedTaskDisplay = { taskId -> stagedTaskDisplays[taskId] ?: -1 }
+            lookupCachedTaskDisplay = { taskId -> stagedTaskDisplays[taskId] ?: -1 },
+            onTaskReturningToDisplay0 = ::markTaskReturnedCooldown
         )
         startWatchdog()
     }
@@ -415,6 +429,7 @@ class VirtualStageModule : XposedModule() {
                 prevDisplay0TaskId = topDisplay0TaskId
                 topDisplay0Package = newTopD0
                 topDisplay0TaskId = newTopD0TaskId
+                cancelPendingAutoStageIfTask(newTopD0TaskId)
                 handleAutoStageOnLeave(prevDisplay0TaskId, prevDisplay0Package, newTopD0)
             }
             stagedCount = newStagedCount
@@ -427,6 +442,7 @@ class VirtualStageModule : XposedModule() {
     }
 
     private fun onTaskReturnedToDisplay0(taskId: Int, reason: String) {
+        markTaskReturnedCooldown(taskId)
         stagedTaskDisplays.remove(taskId)
         stateExecutor.execute {
             sendDaemonSocketCommand("REAP $taskId", timeoutMs = 400)
@@ -436,22 +452,218 @@ class VirtualStageModule : XposedModule() {
         }
     }
 
+    private fun markTaskReturnedCooldown(taskId: Int) {
+        if (taskId <= 0) return
+        returnedTaskCooldowns[taskId] = SystemClock.uptimeMillis() + AutoStageLeavePolicy.RETURN_COOLDOWN_MS
+        cancelPendingAutoStageIfTask(taskId)
+    }
+
+    private fun cancelPendingAutoStageIfTask(taskId: Int) {
+        synchronized(pendingAutoStageLock) {
+            if (pendingAutoStageTaskId == taskId) {
+                pendingAutoStageFuture?.cancel(false)
+                pendingAutoStageFuture = null
+                pendingAutoStageTaskId = -1
+            }
+        }
+    }
+
     private fun handleAutoStageOnLeave(leftTaskId: Int, leftPkg: String, enteredPkg: String) {
         val cfg = cachedConfig
-        if (!cfg.resolveConfigForPackage(leftPkg).autoStageOnLeave) return
-        if (leftTaskId <= 0 || leftPkg.isEmpty()) return
-        if (leftPkg !in cfg.whitelistPackages) return
-        if (enteredPkg == BuildConfig.APPLICATION_ID || enteredPkg == "com.android.systemui") return
+        val nowUptime = SystemClock.uptimeMillis()
+        val cooldownUntil = returnedTaskCooldowns[leftTaskId] ?: 0L
+        val shouldSchedule = AutoStageLeavePolicy.shouldSchedule(
+            autoStageEnabled = cfg.resolveConfigForPackage(leftPkg).autoStageOnLeave,
+            inWhitelist = leftPkg in cfg.whitelistPackages,
+            leftTaskId = leftTaskId,
+            leftPkg = leftPkg,
+            enteredPkg = enteredPkg,
+            selfPkg = BuildConfig.APPLICATION_ID,
+            nowUptimeMs = nowUptime,
+            returnedCooldownUntilMs = cooldownUntil
+        )
+        if (!shouldSchedule) return
 
-        Thread {
-            sendDaemonSocketCommand("STAGE_TASK $leftTaskId")
-            syncPhantomDisplays()
-            refreshTaskStateSnapshot()
-            publishCurrentBeacon("auto_staged")
-        }.apply {
-            isDaemon = true
-            start()
+        val scheduledAtUptime = nowUptime
+        synchronized(pendingAutoStageLock) {
+            pendingAutoStageFuture?.cancel(false)
+            pendingAutoStageTaskId = leftTaskId
+            pendingAutoStageFuture = stateExecutor.schedule(
+                { evaluateAndRunAutoStage(leftTaskId, leftPkg, scheduledAtUptime) },
+                AutoStageLeavePolicy.INITIAL_SETTLE_DELAY_MS,
+                TimeUnit.MILLISECONDS
+            )
         }
+    }
+
+    private fun evaluateAndRunAutoStage(leftTaskId: Int, leftPkg: String, scheduledAtUptime: Long) {
+        synchronized(pendingAutoStageLock) {
+            if (pendingAutoStageTaskId != leftTaskId) return
+        }
+        val cfg = cachedConfig
+        val nowUptime = SystemClock.uptimeMillis()
+        val elapsedMs = nowUptime - scheduledAtUptime
+        val snapshot = queryLeaveTaskSnapshot(leftTaskId)
+        val transitionActive = isShellTransitionActive()
+        val readiness = AutoStageLeavePolicy.evaluateReadiness(
+            autoStageEnabled = cfg.resolveConfigForPackage(leftPkg).autoStageOnLeave,
+            inWhitelist = leftPkg in cfg.whitelistPackages,
+            snapshot = snapshot,
+            transitionActive = transitionActive,
+            elapsedMs = elapsedMs,
+            nowUptimeMs = nowUptime,
+            returnedCooldownUntilMs = returnedTaskCooldowns[leftTaskId] ?: 0L
+        )
+        when (readiness) {
+            AutoStageReadiness.WAIT_TRANSITION -> {
+                synchronized(pendingAutoStageLock) {
+                    if (pendingAutoStageTaskId == leftTaskId) {
+                        pendingAutoStageFuture = stateExecutor.schedule(
+                            { evaluateAndRunAutoStage(leftTaskId, leftPkg, scheduledAtUptime) },
+                            AutoStageLeavePolicy.POLL_INTERVAL_MS,
+                            TimeUnit.MILLISECONDS
+                        )
+                    }
+                }
+            }
+            AutoStageReadiness.ABORT -> {
+                synchronized(pendingAutoStageLock) {
+                    if (pendingAutoStageTaskId == leftTaskId) {
+                        pendingAutoStageFuture = null
+                        pendingAutoStageTaskId = -1
+                    }
+                }
+                if (elapsedMs >= AutoStageLeavePolicy.MAX_WAIT_MS) {
+                    log(
+                        Log.INFO,
+                        StageConstants.HOOK_TAG,
+                        "[AutoStage] Aborted staging #$leftTaskId ($leftPkg) after ${elapsedMs}ms (visible=${snapshot.visibleOnDisplay0}, transition=$transitionActive)"
+                    )
+                }
+            }
+            AutoStageReadiness.STAGE_NOW -> {
+                synchronized(pendingAutoStageLock) {
+                    if (pendingAutoStageTaskId != leftTaskId) return
+                    pendingAutoStageFuture = null
+                    pendingAutoStageTaskId = -1
+                }
+                log(
+                    Log.INFO,
+                    StageConstants.HOOK_TAG,
+                    "[AutoStage] Staging settled task #$leftTaskId ($leftPkg) after ${elapsedMs}ms"
+                )
+                Thread {
+                    sendDaemonSocketCommand("STAGE_TASK $leftTaskId")
+                    syncPhantomDisplays()
+                    refreshTaskStateSnapshot()
+                    publishCurrentBeacon("auto_staged")
+                }.apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+        }
+    }
+
+    private fun queryLeaveTaskSnapshot(taskId: Int): LeaveTaskSnapshot {
+        return try {
+            val atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)
+                ?: return LeaveTaskSnapshot(false, false, false, false)
+            val all = atm.javaClass.getMethod("getAllRootTaskInfos").invoke(atm) as? List<*>
+                ?: return LeaveTaskSnapshot(false, false, false, false)
+            var topD0TaskId = -1
+            var existsOnD0 = false
+            var visibleOnD0 = false
+            var isRunning = false
+            for (obj in all) {
+                if (obj == null) continue
+                val cls = obj.javaClass
+                val tId = cls.getField("taskId").getInt(obj)
+                val dId = cls.getField("displayId").getInt(obj)
+                val visible = cls.getField("visible").getBoolean(obj)
+                val running = runCatching { cls.getField("isRunning").getBoolean(obj) }.getOrDefault(true)
+                if (dId == 0 && visible && topD0TaskId < 0) {
+                    topD0TaskId = tId
+                }
+                if (tId == taskId && dId == 0) {
+                    existsOnD0 = true
+                    visibleOnD0 = visible
+                    isRunning = running
+                }
+            }
+            LeaveTaskSnapshot(
+                existsOnDisplay0 = existsOnD0,
+                isTopOnDisplay0 = existsOnD0 && topD0TaskId == taskId,
+                visibleOnDisplay0 = visibleOnD0,
+                isRunning = isRunning
+            )
+        } catch (_: Throwable) {
+            LeaveTaskSnapshot(false, false, false, false)
+        }
+    }
+
+    private fun isShellTransitionActive(): Boolean {
+        if (transitionControllerResolved.compareAndSet(false, true)) {
+            resolveTransitionController()
+        }
+        val tc = transitionControllerObj ?: return false
+        return try {
+            val inTrans = tcInTransitionMethod?.invoke(tc) as? Boolean
+            if (inTrans != null) return inTrans
+            val collecting = (tcIsCollectingMethod?.invoke(tc) as? Boolean) == true
+            val playing = (tcIsPlayingMethod?.invoke(tc) as? Boolean) == true
+            collecting || playing
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun resolveTransitionController() {
+        runCatching {
+            val atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null) ?: return
+            var tc: Any? = runCatching {
+                atm.javaClass.getMethod("getTransitionController").apply { isAccessible = true }.invoke(atm)
+            }.getOrNull()
+            if (tc == null) {
+                val woc = findFieldDeep(atm.javaClass, "mWindowOrganizerController")?.get(atm)
+                if (woc != null) {
+                    tc = findFieldDeep(woc.javaClass, "mTransitionController")?.get(woc)
+                }
+            }
+            if (tc == null) {
+                val rwc = findFieldDeep(atm.javaClass, "mRootWindowContainer")?.get(atm)
+                if (rwc != null) {
+                    tc = findFieldDeep(rwc.javaClass, "mTransitionController")?.get(rwc)
+                }
+            }
+            if (tc != null) {
+                transitionControllerObj = tc
+                tcInTransitionMethod = runCatching {
+                    tc.javaClass.getMethod("inTransition").apply { isAccessible = true }
+                }.getOrNull()
+                tcIsCollectingMethod = runCatching {
+                    tc.javaClass.getMethod("isCollecting").apply { isAccessible = true }
+                }.getOrNull()
+                tcIsPlayingMethod = runCatching {
+                    tc.javaClass.getMethod("isPlaying").apply { isAccessible = true }
+                }.getOrNull()
+                log(
+                    Log.INFO,
+                    StageConstants.HOOK_TAG,
+                    "[AutoStage] TransitionController resolved (inTransition=${tcInTransitionMethod != null}, collecting=${tcIsCollectingMethod != null}, playing=${tcIsPlayingMethod != null})"
+                )
+            }
+        }
+    }
+
+    private fun findFieldDeep(start: Class<*>, name: String): Field? {
+        var c: Class<*>? = start
+        while (c != null) {
+            val f = runCatching { c.getDeclaredField(name).apply { isAccessible = true } }.getOrNull()
+            if (f != null) return f
+            c = c.superclass
+        }
+        return null
     }
 
     private fun sendDaemonSocketCommand(cmd: String, timeoutMs: Int = 1500) {
