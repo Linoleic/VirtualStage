@@ -117,6 +117,7 @@
     <string name="vd_preset_tablet">1200×1920 · Tablet</string>
     <string name="vd_preset_custom">Custom…</string>
     <string name="vd_preset_custom_value">Custom (%1$d×%2$d · %3$d DPI)</string>
+    <string name="rule_vd_dpi_warning">Tip: Virtual DPI (%1$d) differs from main screen (%2$d) — great for power-saving in games. Apps that self-restart on DPI changes (e.g. QQ / WeChat) should use "Match Main Screen" globally or via per-app override.</string>
     <string name="vd_custom_dialog_title">Custom Resolution &amp; DPI</string>
     <string name="vd_custom_dialog_hint">Enter one set of dimensions; orientation automatically follows the staged app.</string>
     <string name="vd_custom_width_label">Width (px)</string>
@@ -234,6 +235,7 @@
     <string name="policy_display_label">Virtual Display Size</string>
     <string name="policy_display_match_main">Match Main Display</string>
     <string name="policy_display_custom">Custom Size</string>
+    <string name="policy_display_dpi_hint">Note: Changing DPI relative to the main screen may cause apps like QQ or WeChat to self-restart when returning. Prefer "Match Main Display" for non-game apps.</string>
     <string name="policy_width_label">Width (px)</string>
     <string name="policy_height_label">Height (px)</string>
     <string name="policy_dpi_label">DPI</string>

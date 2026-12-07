@@ -563,6 +563,11 @@ private fun AppPolicyDialog(
                                 modifier = Modifier.weight(0.8f)
                             )
                         }
+                        Text(
+                            text = stringResource(R.string.policy_display_dpi_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

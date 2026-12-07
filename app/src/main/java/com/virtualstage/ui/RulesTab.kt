@@ -698,6 +698,19 @@ private fun VirtualDisplayCard(
                     }
                 )
             }
+            if (!config.matchMainDisplay && config.virtualDpi != mainDpi) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.rule_vd_dpi_warning, config.virtualDpi, mainDpi),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
         }
     }
 }

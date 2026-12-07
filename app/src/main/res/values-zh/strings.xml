@@ -117,6 +117,7 @@
     <string name="vd_preset_tablet">1200×1920 · 平板</string>
     <string name="vd_preset_custom">自定义…</string>
     <string name="vd_preset_custom_value">自定义（%1$d×%2$d · %3$d DPI）</string>
+    <string name="rule_vd_dpi_warning">提示：当前虚拟屏 DPI（%1$d）与主屏（%2$d）不同，适合游戏降画质省电；QQ / 微信等检测到 DPI 变化会主动重启进程的常规应用，建议全局保持「跟随主屏原生」或在单应用设置中单独设为「跟随主屏」。</string>
     <string name="vd_custom_dialog_title">自定义分辨率与 DPI</string>
     <string name="vd_custom_dialog_hint">只需填写一组宽高，横竖屏会自动跟随目标应用。</string>
     <string name="vd_custom_width_label">宽度 (px)</string>
@@ -234,6 +235,7 @@
     <string name="policy_display_label">虚拟屏分辨率</string>
     <string name="policy_display_match_main">跟随主屏</string>
     <string name="policy_display_custom">自定义分辨率</string>
+    <string name="policy_display_dpi_hint">提示：与主屏不同的 DPI 可能导致 QQ、微信等应用在切回时主动重启进程，常规应用建议保持「跟随主屏」。</string>
     <string name="policy_width_label">宽度 (px)</string>
     <string name="policy_height_label">高度 (px)</string>
     <string name="policy_dpi_label">DPI</string>
