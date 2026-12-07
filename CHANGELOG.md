@@ -5,6 +5,40 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first, grouped under ### 新增 / ### 变更 / ### 修复 and ### Added / ### Changed / ### Fixed.
 -->
 
+## v0.2.2 - 2026-12-07
+
+**中文**
+
+### 新增
+
+- **自由缩放悬浮小窗预览（类小米小窗交互）**：悬浮小窗支持左下/右下底角圆弧手柄自由等比拖拽缩放（带最小/最大安全边界约束及反侧锚定），自动记忆窗口尺寸与位置并在重开时精确恢复；优化触控穿透开启时的边框高亮与浮动提示胶囊，顶栏精简为 4 键布局。
+- **ColorOS / Oplus HANS 墓碑保活支持**：新增 `ColorOsKeepAliveHooks`，在 ColorOS / OxygenOS / Realme UI 设备上拦截 `HansCGroup.hansFreezeLocked`、`OplusHansImportance.isImportantPkg`、`OplusHansManager`（核心应用/亮屏免限制/防火墙与 R 态网络限制）及 `OplusHansRestriction.isBlockedForStrictMode`，保护虚拟屏驻留应用不被冻结或断网；同时为其他未知 OEM 补充只读 `OemFreezerProbe` 诊断探测，并在诊断报告中纳入守护进程缓存配置与更长 LSPosed 日志片段。
+- **非原生 DPI 兼容性提示**：在全局与单应用虚拟屏分辨率设置中，当虚拟屏 DPI 与主屏不同时提示用户该档位适合游戏省电，QQ/微信等检测到 DPI 变化会主动重启进程的常规应用建议保持「跟随主屏原生」。
+
+### 修复
+
+- **修复侧滑返回桌面触发自动挂起仍导致全屏卡死的问题（#1）**：
+  - 修复 `TransitionController` 反射误用 `getMethod` 导致 package-private 方法（`inTransition` / `isCollecting` / `isPlaying`）全部解析失败的缺陷，改为 `getDeclaredMethod` 并在 `mGlobalLock` 下安全读取。
+  - 新增顶部 Activity 生命周期门控：等待目标任务顶部 `ActivityRecord` 真正进入 `STOPPED` 且离开 `mStoppingActivities` 后再迁移至虚拟屏，解决 ColorOS 侧滑返回（`moveTaskToBackInner`）在约 `900ms` 才完成 `wm_stop_activity`、导致旧主屏窗口被提前唤醒并截获输入焦点的问题。
+- **修复挂起状态下锁屏导致息屏显示（AOD）消失的问题（#1）**：
+  - Hook `PowerManagerService.recalculateGlobalWakefulnessLocked()`，在汇总全局唤醒态时排除 `VirtualStage` 虚拟屏所在的 `PowerGroup`，让主屏锁屏后全局正常进入 `DOZING` / `ASLEEP` 以触发息屏显示（AOD），同时虚拟屏独立 `PowerGroup` 仍保持 `AWAKE` 持续后台渲染。
+
+**English**
+
+### Added
+
+- **Freeform corner-drag floating preview window**: Added bottom-left and bottom-right corner arc handles for continuous aspect-locked freeform resizing (with opposite-edge anchoring and safe screen bounds), persisted window size and position across close/reopen, touch-passthrough border highlight with status pill, and a streamlined 4-button top bar.
+- **ColorOS / Oplus HANS keep-alive hooks**: Added `ColorOsKeepAliveHooks` targeting `HansCGroup.hansFreezeLocked`, `OplusHansImportance.isImportantPkg`, `OplusHansManager` (`isHansCoreApp`, `isLcdOnNonRestrictPkg`, `nwPowerSetFirewall`, `restrictRStateNonKeyProcsNet`), and `OplusHansRestriction.isBlockedForStrictMode` to keep staged apps unfrozen and connected on ColorOS / OxygenOS / Realme UI; also added a read-only `OemFreezerProbe` fallback and expanded diagnostic reports.
+- **Non-native DPI compatibility hints**: Added inline guidance in Rules and per-app Virtual Display settings noting that non-native DPI presets are best for power-saving in games, while apps that self-restart on DPI changes (e.g. QQ / WeChat) should keep "Match Main Screen".
+
+### Fixed
+
+- **Fixed left/right edge-back gesture freeze with `autoStageOnLeave` (#1)**:
+  - Fixed `TransitionController` reflection using `getDeclaredMethod` instead of `getMethod` so package-private `inTransition` / `isCollecting` / `isPlaying` methods resolve properly under `mGlobalLock`.
+  - Added a top-activity `STOPPED` & `mStoppingActivities` readiness gate so tasks leaving via `moveTaskToBackInner` (such as ColorOS edge-back gestures where `wm_stop_activity` completes ~900ms after leaving) are only reparented once Display #0 has finished stopping the activity.
+- **Fixed Always-On Display (AOD) disappearing when locking with staged apps (#1)**:
+  - Hooked `PowerManagerService.recalculateGlobalWakefulnessLocked()` to exclude VirtualStage phantom `PowerGroup`s from global wakefulness aggregation, allowing Display #0 to enter `DOZING` / `ASLEEP` and show AOD normally while phantom `PowerGroup`s remain `AWAKE`.
+
 ## v0.2.1 - 2026-12-07
 
 **中文**
