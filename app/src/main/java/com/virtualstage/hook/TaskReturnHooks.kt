@@ -73,11 +73,23 @@ internal object TaskReturnHooks {
                     val bOptions = args.getOrNull(1) as? Bundle
                     val taskDisplay = resolveTaskDisplayId(chain.thisObject, taskId, lookupCachedTaskDisplay)
                     if (taskId > 0 && isPhantomDisplay(taskDisplay)) {
-                        pullTaskToDisplay0(xposed, chain.thisObject, taskId, taskDisplay, "recents", onTaskReturned)
-                        val fixedOpts = normalizeLaunchDisplayOption(bOptions)
-                        if (fixedOpts != null) {
-                            return@hookMethodSafe chain.proceed(arrayOf<Any?>(args[0], fixedOpts))
+                        // Prefer single-transition native reparent via launchDisplayId=0 so Recents
+                        // waits for Display #0 first frame instead of double-transition black flash.
+                        TaskRelaunchGuardHooks.markTaskMigrating(taskId)
+                        val optsWithDisplay0 = ensureDefaultLaunchDisplayOption(bOptions)
+                        val res = chain.proceed(arrayOf<Any?>(args[0], optsWithDisplay0))
+                        val liveDisplay = resolveLiveTaskDisplayId(chain.thisObject, taskId)
+                        if (isPhantomDisplay(liveDisplay)) {
+                            pullTaskToDisplay0(xposed, chain.thisObject, taskId, liveDisplay, "recents_fallback", onTaskReturned)
+                        } else {
+                            xposed.log(
+                                Log.INFO,
+                                StageConstants.HOOK_TAG,
+                                "[TaskReturn] Returned task #$taskId from D#$taskDisplay -> D#0 (reason=recents_single_transition)"
+                            )
+                            onTaskReturned(taskId, "recents_single_transition")
                         }
+                        return@hookMethodSafe res
                     }
                     chain.proceed()
                 }) {
@@ -239,15 +251,8 @@ internal object TaskReturnHooks {
         }
     }
 
-    private fun resolveTaskDisplayId(
-        atms: Any?,
-        taskId: Int,
-        lookupCachedTaskDisplay: (Int) -> Int
-    ): Int {
-        if (taskId <= 0) return -1
-        val cached = lookupCachedTaskDisplay(taskId)
-        if (cached > 0) return cached
-        if (atms == null) return -1
+    private fun resolveLiveTaskDisplayId(atms: Any?, taskId: Int): Int {
+        if (atms == null || taskId <= 0) return -1
         return runCatching {
             val all = getAllRootTaskInfosMethod?.invoke(atms) as? List<*> ?: return -1
             for (obj in all) {
@@ -259,6 +264,17 @@ internal object TaskReturnHooks {
             }
             -1
         }.getOrDefault(-1)
+    }
+
+    private fun resolveTaskDisplayId(
+        atms: Any?,
+        taskId: Int,
+        lookupCachedTaskDisplay: (Int) -> Int
+    ): Int {
+        if (taskId <= 0) return -1
+        val cached = lookupCachedTaskDisplay(taskId)
+        if (cached > 0) return cached
+        return resolveLiveTaskDisplayId(atms, taskId)
     }
 
     private fun readDisplayId(obj: Any): Int {
@@ -285,6 +301,12 @@ internal object TaskReturnHooks {
         return runCatching {
             (ActivityOptions::class.java.getMethod("getLaunchDisplayId").invoke(options) as? Number)?.toInt() ?: -1
         }.getOrDefault(-1)
+    }
+
+    private fun ensureDefaultLaunchDisplayOption(bOptions: Bundle?): Bundle {
+        val copy = if (bOptions != null) Bundle(bOptions) else Bundle()
+        copy.putInt(KEY_LAUNCH_DISPLAY_ID, Display.DEFAULT_DISPLAY)
+        return copy
     }
 
     private fun normalizeLaunchDisplayOption(bOptions: Bundle?): Bundle? {
