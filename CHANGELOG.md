@@ -5,6 +5,40 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first, grouped under ### 新增 / ### 变更 / ### 修复 and ### Added / ### Changed / ### Fixed.
 -->
 
+## v0.2.4 - 2026-12-08
+
+**中文**
+
+### 变更
+
+- **完整保留返回已挂起应用的原生过渡动效（#1）**：
+  - 在 `ATMS.startActivityFromRecents` 与 `ActivityStarter.executeRequest` 启动转场前，先于 `mGlobalLock` 下静默调用 `Task.reparent(defaultTda, false)` 将任务预迁回主屏 `D#0` 底层并同步不可见状态，使桌面与 WMShell 将其识别为标准同屏 `TRANSIT_TO_FRONT`，完整保留最近任务卡片缩放与桌面图标展开动效（并保留 `recents_single_transition` / `launcher_reuse` 多层自动降级兜底）。
+  - 桌面图标路径额外合并 `deferWindowLayout()` 并隐藏预迁入任务 `SurfaceControl`（无转场时自动兜底恢复），消除展开动画前的 1 帧画面闪烁。
+  - 手动「归还主屏」（`StageDaemon.unstageTask`）改为优先调用 `ATMS.startActivityFromRecents` 触发原生入场转场，失败时自动回退 `moveRootTaskToDisplay`。
+- **优化中英文 UI 文案准确性与术语统一**：将「自动挂起名单」更名为更贴合实际作用域的「托管应用名单 / Managed Apps」，统一「独立策略（Per-App Policy）」表述，并修正低电量保护阈值、过热/低电触发边界、锁屏保活客观说明及悬浮小窗底角缩放提示等文案。
+
+### 修复
+
+- **延迟回收回屏后的来源虚拟屏，消除转场中途销毁屏幕引起的闪屏（#1）**：
+  - 新增 `DeferredReapPolicy`（`550ms` 初始延迟 + 轮询等待 `!isShellTransitionActive()`，上限 `2000ms`），确保回屏转场动画完全结束后再通过 `REAP` 释放来源虚拟屏；快速退出触发重新自动挂起时自动取消残留 `REAP` 并复用槽位。
+  - `VirtualDisplayPool.reapDeadSlots` 新增 `1000ms` 空屏回收宽限（`EMPTY_REAP_GRACE_MS`），防止守护进程后台看门狗在回屏动画期间误释放空虚拟屏。
+
+**English**
+
+### Changed
+
+- **Preserve native transition animations when returning to staged apps (#1)**:
+  - Before `ATMS.startActivityFromRecents` or `ActivityStarter.executeRequest` starts its transition, silently pre-reparent the task to Display #0 bottom (`Task.reparent(defaultTda, false)`) under `mGlobalLock` so Launcher and WMShell see a standard same-display `TRANSIT_TO_FRONT` transition with full Recents zoom and Launcher icon expand animations (keeping `recents_single_transition` / `launcher_reuse` fallbacks intact).
+  - Keep `deferWindowLayout()` active across `executeRequest` and hide the pre-reparented task `SurfaceControl` (restoring visibility if no Shell transition starts) to eliminate the 1-frame Home screen flicker before the expand animation.
+  - Updated manual unstage (`StageDaemon.unstageTask`) to trigger native transition return via `ATMS.startActivityFromRecents`, falling back to `moveRootTaskToDisplay` if needed.
+- **Clarify bilingual UI copy and unify terminology**: Renamed "Auto-Stage List" to "Managed Apps" to accurately reflect shared scope across auto-stage rules and front-screen blackout, unified "Per-App Policy", and tightened battery/thermal thresholds, keep-alive wording, and corner-resize hints.
+
+### Fixed
+
+- **Defer source VirtualDisplay reaping until return transitions settle (#1)**:
+  - Added `DeferredReapPolicy` (`550ms` initial delay + polling `!isShellTransitionActive()`, capped at `2000ms`) so source virtual displays are only released via `REAP` after the return animation finishes; cancelled pending reaps when fast return-and-exit re-stages the task.
+  - Added a `1000ms` empty-slot grace window (`EMPTY_REAP_GRACE_MS`) in `VirtualDisplayPool.reapDeadSlots` to prevent the background watchdog from prematurely destroying slots mid-transition.
+
 ## v0.2.3 - 2026-12-07
 
 **中文**
