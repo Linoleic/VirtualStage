@@ -35,6 +35,7 @@ final class VirtualDisplayPool {
 
     private static final String TAG = StageConstants.DAEMON_TAG;
     private static final long STAGING_GRACE_MS = 3000L;
+    static final long EMPTY_REAP_GRACE_MS = 1000L;
 
     private final DisplayManager displayManager;
     private final PowerManager powerManager;
@@ -141,6 +142,7 @@ final class VirtualDisplayPool {
         for (StageSlot slot : snapshotSlots()) {
             if (slot.ownerTaskId == taskId) {
                 slot.stagingDeadlineMs = deadline;
+                slot.emptySinceMs = 0L;
                 return slot.displayId;
             }
             try {
@@ -148,6 +150,7 @@ final class VirtualDisplayPool {
                     if (t.taskId == taskId) {
                         slot.ownerTaskId = taskId;
                         slot.stagingDeadlineMs = deadline;
+                        slot.emptySinceMs = 0L;
                         return slot.displayId;
                     }
                 }
@@ -167,6 +170,7 @@ final class VirtualDisplayPool {
                         if (query.queryTasksOnDisplay(slot.displayId).isEmpty()) {
                             slot.ownerTaskId = taskId;
                             slot.stagingDeadlineMs = deadline;
+                            slot.emptySinceMs = 0L;
                             return slot.displayId;
                         }
                     } catch (Throwable ignored) {
@@ -176,8 +180,15 @@ final class VirtualDisplayPool {
             StageSlot created = createSlotLocked(w, h, dpi);
             created.ownerTaskId = taskId;
             created.stagingDeadlineMs = deadline;
+            created.emptySinceMs = 0L;
             return created.displayId;
         }
+    }
+
+    static boolean shouldReapEmptySlot(long nowMs, long stagingDeadlineMs, long emptySinceMs) {
+        return nowMs >= stagingDeadlineMs
+                && emptySinceMs > 0L
+                && (nowMs - emptySinceMs) >= EMPTY_REAP_GRACE_MS;
     }
 
     void reapReturnedTaskSlot(int taskId, TaskQuery query) {
@@ -186,6 +197,7 @@ final class VirtualDisplayPool {
                 for (StageSlot slot : snapshotSlots()) {
                     if (slot.ownerTaskId == taskId) {
                         slot.stagingDeadlineMs = 0L;
+                        slot.emptySinceMs = 1L;
                     }
                 }
             }
@@ -199,11 +211,18 @@ final class VirtualDisplayPool {
             if (slot.ownerTaskId <= 0 || now < slot.stagingDeadlineMs) continue;
             try {
                 if (query.queryTasksOnDisplay(slot.displayId).isEmpty()) {
+                    if (slot.emptySinceMs == 0L) {
+                        slot.emptySinceMs = now;
+                        continue;
+                    }
                     synchronized (vdLock) {
-                        if (slots.containsKey(slot.displayId) && System.currentTimeMillis() >= slot.stagingDeadlineMs) {
+                        if (slots.containsKey(slot.displayId)
+                                && shouldReapEmptySlot(System.currentTimeMillis(), slot.stagingDeadlineMs, slot.emptySinceMs)) {
                             releaseSlotLocked(slot);
                         }
                     }
+                } else {
+                    slot.emptySinceMs = 0L;
                 }
             } catch (Throwable ignored) {
             }
@@ -527,6 +546,7 @@ final class VirtualDisplayPool {
         final AtomicLong lastFrameMs;
         volatile int ownerTaskId = -1;
         volatile long stagingDeadlineMs = 0L;
+        volatile long emptySinceMs = 0L;
         Surface activePreviewSurface = null;
         long previewLeaseSeq = 0L;
 

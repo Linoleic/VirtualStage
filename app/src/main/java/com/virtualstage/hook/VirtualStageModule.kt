@@ -34,6 +34,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class VirtualStageModule : XposedModule() {
 
@@ -79,6 +80,9 @@ class VirtualStageModule : XposedModule() {
     private val pendingAutoStageLock = Any()
     private var pendingAutoStageTaskId: Int = -1
     private var pendingAutoStageFuture: ScheduledFuture<*>? = null
+    private val pendingReapLock = Any()
+    private val pendingReapSeq = AtomicLong(0L)
+    private val pendingReaps = HashMap<Int, Pair<Long, ScheduledFuture<*>>>()
     private val transitionControllerResolved = AtomicBoolean(false)
     @Volatile private var transitionControllerObj: Any? = null
     @Volatile private var tcInTransitionMethod: Method? = null
@@ -483,12 +487,85 @@ class VirtualStageModule : XposedModule() {
                 topDisplay0TaskId = taskId
             }
         }
-        daemonIpcExecutor.execute {
-            sendDaemonSocketCommand("REAP $taskId", timeoutMs = 600)
-            stateExecutor.execute {
-                syncPhantomDisplays()
-                refreshTaskStateSnapshot()
-                publishCurrentBeacon("returned_$reason")
+        stateExecutor.execute {
+            refreshTaskStateSnapshot()
+            publishCurrentBeacon("returned_$reason")
+        }
+        scheduleDeferredReap(taskId, reason)
+    }
+
+    private fun cancelPendingReap(taskId: Int) {
+        if (taskId <= 0) return
+        val cancelled = synchronized(pendingReapLock) {
+            pendingReaps.remove(taskId)?.second
+        }
+        cancelled?.cancel(false)
+    }
+
+    private fun scheduleDeferredReap(taskId: Int, reason: String) {
+        if (taskId <= 0) return
+        val token = pendingReapSeq.incrementAndGet()
+        val scheduledAtUptime = SystemClock.uptimeMillis()
+        val previous = synchronized(pendingReapLock) {
+            val prev = pendingReaps.remove(taskId)?.second
+            val future = stateExecutor.schedule(
+                { evaluateAndRunDeferredReap(taskId, reason, token, scheduledAtUptime) },
+                DeferredReapPolicy.INITIAL_DELAY_MS,
+                TimeUnit.MILLISECONDS
+            )
+            pendingReaps[taskId] = token to future
+            prev
+        }
+        previous?.cancel(false)
+    }
+
+    private fun evaluateAndRunDeferredReap(
+        taskId: Int,
+        reason: String,
+        token: Long,
+        scheduledAtUptime: Long
+    ) {
+        synchronized(pendingReapLock) {
+            if (pendingReaps[taskId]?.first != token) return
+        }
+        val elapsedMs = SystemClock.uptimeMillis() - scheduledAtUptime
+        val transitionActive = isShellTransitionActive()
+        when (DeferredReapPolicy.evaluateReadiness(transitionActive, elapsedMs)) {
+            ReapReadiness.WAIT_TRANSITION -> {
+                synchronized(pendingReapLock) {
+                    if (pendingReaps[taskId]?.first == token) {
+                        val future = stateExecutor.schedule(
+                            { evaluateAndRunDeferredReap(taskId, reason, token, scheduledAtUptime) },
+                            DeferredReapPolicy.POLL_INTERVAL_MS,
+                            TimeUnit.MILLISECONDS
+                        )
+                        pendingReaps[taskId] = token to future
+                    }
+                }
+            }
+            ReapReadiness.REAP_NOW -> {
+                val shouldRun = synchronized(pendingReapLock) {
+                    if (pendingReaps[taskId]?.first == token) {
+                        pendingReaps.remove(taskId)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (!shouldRun) return
+                log(
+                    Log.INFO,
+                    StageConstants.HOOK_TAG,
+                    "[TaskReturn] Reaping returned task #$taskId after ${elapsedMs}ms (reason=$reason, transition=$transitionActive)"
+                )
+                daemonIpcExecutor.execute {
+                    sendDaemonSocketCommand("REAP $taskId", timeoutMs = 600)
+                    stateExecutor.execute {
+                        syncPhantomDisplays()
+                        refreshTaskStateSnapshot()
+                        publishCurrentBeacon("reaped_$reason")
+                    }
+                }
             }
         }
     }
@@ -593,6 +670,7 @@ class VirtualStageModule : XposedModule() {
                     StageConstants.HOOK_TAG,
                     "[AutoStage] Staging settled task #$leftTaskId ($leftPkg) after ${elapsedMs}ms (activityState=${snapshot.topActivityState})"
                 )
+                cancelPendingReap(leftTaskId)
                 daemonIpcExecutor.execute {
                     sendDaemonSocketCommand("STAGE_TASK $leftTaskId")
                     stateExecutor.execute {

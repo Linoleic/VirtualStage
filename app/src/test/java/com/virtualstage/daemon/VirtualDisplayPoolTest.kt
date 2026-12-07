@@ -4,7 +4,9 @@ import android.hardware.display.DisplayManager
 import com.virtualstage.model.StageConfig
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VirtualDisplayPoolTest {
@@ -52,5 +54,27 @@ class VirtualDisplayPoolTest {
         val customCfg = StageConfig(matchMainDisplay = false, virtualWidth = 1017, virtualHeight = 1525, virtualDpi = 200)
         assertArrayEquals(intArrayOf(1524, 1016, 200), VirtualDisplayPool.resolveSlotSpec(customCfg, mainSpec, true))
         assertArrayEquals(intArrayOf(1016, 1524, 200), VirtualDisplayPool.resolveSlotSpec(customCfg, mainSpec, false))
+    }
+
+    @Test
+    fun shouldReapEmptySlot_enforcesGraceWindowAndAllowsExplicitBypass() {
+        val now = 10_000L
+        assertFalse(VirtualDisplayPool.shouldReapEmptySlot(now, now + 500L, now - 2_000L))
+        assertFalse(VirtualDisplayPool.shouldReapEmptySlot(now, 0L, 0L))
+        assertFalse(
+            VirtualDisplayPool.shouldReapEmptySlot(
+                now,
+                0L,
+                now - (VirtualDisplayPool.EMPTY_REAP_GRACE_MS - 1L)
+            )
+        )
+        assertTrue(
+            VirtualDisplayPool.shouldReapEmptySlot(
+                now,
+                0L,
+                now - VirtualDisplayPool.EMPTY_REAP_GRACE_MS
+            )
+        )
+        assertTrue(VirtualDisplayPool.shouldReapEmptySlot(now, 0L, 1L))
     }
 }
