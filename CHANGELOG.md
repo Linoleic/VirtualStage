@@ -5,6 +5,32 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first, grouped under ### 新增 / ### 变更 / ### 修复 and ### Added / ### Changed / ### Fixed.
 -->
 
+## v0.2.3 - 2026-12-07
+
+**中文**
+
+### 变更
+
+- **优化从最近任务切回已挂起应用时的转场表现（#1）**：在 `ActivityTaskManagerService.startActivityFromRecents` 中提前标记任务迁移保护并注入 `android.activity.launchDisplayId = 0`，让系统在一次原生跨屏转场内把任务直接拉回主屏；`after` 阶段通过实时任务所在屏幕检查兜底，若系统未自动迁回则自动回退 `moveRootTaskToDisplay`，尽量减少旧方案二次切屏带来的短暂黑屏闪烁。
+
+### 修复
+
+- **修复切回已挂起应用后短时间内退出不触发自动挂起的问题（#1）**：
+  - 将归还主屏的冷却机制从盲目丢弃（原 `2500ms` 内直接忽略离开事件）改为 `450ms` 稳定下限（`WAIT_TRANSITION` 等待期），确保快速切回后立刻离开也能正常调度自动挂起。
+  - 将守护进程 Socket IPC（`REAP` / `STAGE_TASK`）移出 `stateExecutor` 至独立 `daemonIpcExecutor`，并在 `onTaskReturnedToDisplay0` 时在 `topTaskLock` 下同步更新主屏当前顶层任务状态，消除极速切回并立刻退出的竞态漏检。
+
+**English**
+
+### Changed
+
+- **Optimize Recents return transition for staged apps (#1)**: Pre-mark task migration protection and inject `android.activity.launchDisplayId = 0` in `ActivityTaskManagerService.startActivityFromRecents` so the system pulls the task back to Display #0 in a single native transition, with a live-display check in `after` that falls back to `moveRootTaskToDisplay` if needed, reducing brief black flicker caused by two-step reparenting.
+
+### Fixed
+
+- **Fix missed auto-stage when exiting shortly after returning to a staged app (#1)**:
+  - Replaced the blind `2500ms` return-cooldown drop with a `450ms` settle floor (`WAIT_TRANSITION`) so leaving immediately after returning still schedules auto-stage cleanly.
+  - Moved daemon socket IPC (`REAP` / `STAGE_TASK`) off `stateExecutor` onto a dedicated `daemonIpcExecutor` and synchronously updated `topDisplay0TaskId` / `topDisplay0Package` under `topTaskLock` in `onTaskReturnedToDisplay0`, eliminating the race condition during ultra-fast return-and-exit cycles.
+
 ## v0.2.2 - 2026-12-07
 
 **中文**
