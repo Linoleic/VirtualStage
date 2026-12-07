@@ -82,6 +82,13 @@ class VirtualStageModule : XposedModule() {
     @Volatile private var tcInTransitionMethod: Method? = null
     @Volatile private var tcIsCollectingMethod: Method? = null
     @Volatile private var tcIsPlayingMethod: Method? = null
+    @Volatile private var wmGlobalLockObj: Any? = null
+    @Volatile private var rootWindowContainerObj: Any? = null
+    @Volatile private var rwcAnyTaskForIdMethod: Method? = null
+    @Volatile private var taskTopRunningActivityMethod: Method? = null
+    @Volatile private var arGetStateMethod: Method? = null
+    @Volatile private var taskSupervisorStoppingField: Field? = null
+    @Volatile private var taskSupervisorObj: Any? = null
 
     override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
         super.onModuleLoaded(param)
@@ -125,7 +132,9 @@ class VirtualStageModule : XposedModule() {
                 hasMutedSettingSynced = hasMutedSettingSynced
             )
         }
-        oemHooksCount = HyperOsKeepAliveHooks.install(this, cl, ::isUidExempt, ::shouldExemptProcessFromFreeze)
+        val hyperOsHooks = HyperOsKeepAliveHooks.install(this, cl, ::isUidExempt, ::shouldExemptProcessFromFreeze)
+        val colorOsHooks = ColorOsKeepAliveHooks.install(this, cl, ::isUidExempt, ::isPackageExempt)
+        oemHooksCount = hyperOsHooks + colorOsHooks
         if (oemHooksCount == 0) {
             OemFreezerProbe.probeAndLog(this, cl)
         }
@@ -540,7 +549,7 @@ class VirtualStageModule : XposedModule() {
                     log(
                         Log.INFO,
                         StageConstants.HOOK_TAG,
-                        "[AutoStage] Aborted staging #$leftTaskId ($leftPkg) after ${elapsedMs}ms (visible=${snapshot.visibleOnDisplay0}, transition=$transitionActive)"
+                        "[AutoStage] Aborted staging #$leftTaskId ($leftPkg) after ${elapsedMs}ms (visible=${snapshot.visibleOnDisplay0}, transition=$transitionActive, activityState=${snapshot.topActivityState})"
                     )
                 }
             }
@@ -553,7 +562,7 @@ class VirtualStageModule : XposedModule() {
                 log(
                     Log.INFO,
                     StageConstants.HOOK_TAG,
-                    "[AutoStage] Staging settled task #$leftTaskId ($leftPkg) after ${elapsedMs}ms"
+                    "[AutoStage] Staging settled task #$leftTaskId ($leftPkg) after ${elapsedMs}ms (activityState=${snapshot.topActivityState})"
                 )
                 Thread {
                     sendDaemonSocketCommand("STAGE_TASK $leftTaskId")
@@ -594,15 +603,43 @@ class VirtualStageModule : XposedModule() {
                     isRunning = running
                 }
             }
+            val activityState = if (existsOnD0) queryTopActivityState(taskId) else LeaveActivityState.UNKNOWN
             LeaveTaskSnapshot(
                 existsOnDisplay0 = existsOnD0,
                 isTopOnDisplay0 = existsOnD0 && topD0TaskId == taskId,
                 visibleOnDisplay0 = visibleOnD0,
-                isRunning = isRunning
+                isRunning = isRunning,
+                topActivityState = activityState
             )
         } catch (_: Throwable) {
             LeaveTaskSnapshot(false, false, false, false)
         }
+    }
+
+    private fun queryTopActivityState(taskId: Int): LeaveActivityState {
+        if (transitionControllerResolved.compareAndSet(false, true)) {
+            resolveTransitionController()
+        }
+        val rwc = rootWindowContainerObj ?: return LeaveActivityState.UNKNOWN
+        val anyTaskMethod = rwcAnyTaskForIdMethod ?: return LeaveActivityState.UNKNOWN
+        val block = {
+            runCatching {
+                val task = anyTaskMethod.invoke(rwc, taskId) ?: return@runCatching LeaveActivityState.UNKNOWN
+                val topMethod = taskTopRunningActivityMethod
+                    ?: (findNoArgMethodDeep(task.javaClass, "topRunningActivityLocked")
+                        ?: findNoArgMethodDeep(task.javaClass, "getTopNonFinishingActivity"))
+                        ?.also { taskTopRunningActivityMethod = it }
+                    ?: return@runCatching LeaveActivityState.UNKNOWN
+                val ar = topMethod.invoke(task) ?: return@runCatching LeaveActivityState.FINISHING_OR_DESTROYED
+                val stateMethod = arGetStateMethod
+                    ?: findNoArgMethodDeep(ar.javaClass, "getState")?.also { arGetStateMethod = it }
+                val stateName = stateMethod?.invoke(ar)?.toString()
+                val inStopping = (taskSupervisorStoppingField?.get(taskSupervisorObj) as? Collection<*>)
+                    ?.contains(ar) == true
+                AutoStageLeavePolicy.classifyActivityState(stateName, inStopping)
+            }.getOrDefault(LeaveActivityState.UNKNOWN)
+        }
+        return wmGlobalLockObj?.let { synchronized(it) { block() } } ?: block()
     }
 
     private fun isShellTransitionActive(): Boolean {
@@ -610,53 +647,82 @@ class VirtualStageModule : XposedModule() {
             resolveTransitionController()
         }
         val tc = transitionControllerObj ?: return false
-        return try {
-            val inTrans = tcInTransitionMethod?.invoke(tc) as? Boolean
-            if (inTrans != null) return inTrans
-            val collecting = (tcIsCollectingMethod?.invoke(tc) as? Boolean) == true
-            val playing = (tcIsPlayingMethod?.invoke(tc) as? Boolean) == true
-            collecting || playing
-        } catch (_: Throwable) {
-            false
+        val block = {
+            try {
+                val inTrans = tcInTransitionMethod?.invoke(tc) as? Boolean
+                if (inTrans != null) {
+                    inTrans
+                } else {
+                    val collecting = (tcIsCollectingMethod?.invoke(tc) as? Boolean) == true
+                    val playing = (tcIsPlayingMethod?.invoke(tc) as? Boolean) == true
+                    collecting || playing
+                }
+            } catch (_: Throwable) {
+                false
+            }
         }
+        return wmGlobalLockObj?.let { synchronized(it) { block() } } ?: block()
     }
 
     private fun resolveTransitionController() {
         runCatching {
             val atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null) ?: return
-            var tc: Any? = runCatching {
-                atm.javaClass.getMethod("getTransitionController").apply { isAccessible = true }.invoke(atm)
-            }.getOrNull()
+            wmGlobalLockObj = findFieldDeep(atm.javaClass, "mGlobalLock")?.get(atm)
+            val rwc = findFieldDeep(atm.javaClass, "mRootWindowContainer")?.get(atm)
+            rootWindowContainerObj = rwc
+            if (rwc != null) {
+                rwcAnyTaskForIdMethod = findMethodDeep(rwc.javaClass, "anyTaskForId", Int::class.javaPrimitiveType!!)
+            }
+            val sup = findFieldDeep(atm.javaClass, "mTaskSupervisor")?.get(atm)
+            taskSupervisorObj = sup
+            if (sup != null) {
+                taskSupervisorStoppingField = findFieldDeep(sup.javaClass, "mStoppingActivities")
+            }
+
+            var tc: Any? = findNoArgMethodDeep(atm.javaClass, "getTransitionController")?.let { m ->
+                runCatching { m.invoke(atm) }.getOrNull()
+            }
             if (tc == null) {
                 val woc = findFieldDeep(atm.javaClass, "mWindowOrganizerController")?.get(atm)
                 if (woc != null) {
                     tc = findFieldDeep(woc.javaClass, "mTransitionController")?.get(woc)
                 }
             }
-            if (tc == null) {
-                val rwc = findFieldDeep(atm.javaClass, "mRootWindowContainer")?.get(atm)
-                if (rwc != null) {
-                    tc = findFieldDeep(rwc.javaClass, "mTransitionController")?.get(rwc)
-                }
+            if (tc == null && rwc != null) {
+                tc = findFieldDeep(rwc.javaClass, "mTransitionController")?.get(rwc)
             }
             if (tc != null) {
                 transitionControllerObj = tc
-                tcInTransitionMethod = runCatching {
-                    tc.javaClass.getMethod("inTransition").apply { isAccessible = true }
-                }.getOrNull()
-                tcIsCollectingMethod = runCatching {
-                    tc.javaClass.getMethod("isCollecting").apply { isAccessible = true }
-                }.getOrNull()
-                tcIsPlayingMethod = runCatching {
-                    tc.javaClass.getMethod("isPlaying").apply { isAccessible = true }
-                }.getOrNull()
+                tcInTransitionMethod = findNoArgMethodDeep(tc.javaClass, "inTransition")
+                tcIsCollectingMethod = findNoArgMethodDeep(tc.javaClass, "isCollecting")
+                tcIsPlayingMethod = findNoArgMethodDeep(tc.javaClass, "isPlaying")
                 log(
                     Log.INFO,
                     StageConstants.HOOK_TAG,
-                    "[AutoStage] TransitionController resolved (inTransition=${tcInTransitionMethod != null}, collecting=${tcIsCollectingMethod != null}, playing=${tcIsPlayingMethod != null})"
+                    "[AutoStage] TransitionController resolved (inTransition=${tcInTransitionMethod != null}, collecting=${tcIsCollectingMethod != null}, playing=${tcIsPlayingMethod != null}, activityGate=${rwcAnyTaskForIdMethod != null})"
                 )
             }
         }
+    }
+
+    private fun findNoArgMethodDeep(start: Class<*>, name: String): Method? {
+        var c: Class<*>? = start
+        while (c != null) {
+            val m = runCatching { c.getDeclaredMethod(name).apply { isAccessible = true } }.getOrNull()
+            if (m != null) return m
+            c = c.superclass
+        }
+        return null
+    }
+
+    private fun findMethodDeep(start: Class<*>, name: String, vararg params: Class<*>): Method? {
+        var c: Class<*>? = start
+        while (c != null) {
+            val m = runCatching { c.getDeclaredMethod(name, *params).apply { isAccessible = true } }.getOrNull()
+            if (m != null) return m
+            c = c.superclass
+        }
+        return null
     }
 
     private fun findFieldDeep(start: Class<*>, name: String): Field? {

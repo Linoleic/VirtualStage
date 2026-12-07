@@ -162,4 +162,83 @@ class AutoStageLeavePolicyTest {
             )
         )
     }
+
+    @Test
+    fun `classifyActivityState distinguishes stopping active stopped and finishing`() {
+        assertEquals(
+            LeaveActivityState.ACTIVE_OR_STOPPING,
+            AutoStageLeavePolicy.classifyActivityState("STOPPED", inStoppingQueue = true)
+        )
+        assertEquals(
+            LeaveActivityState.ACTIVE_OR_STOPPING,
+            AutoStageLeavePolicy.classifyActivityState("PAUSED", inStoppingQueue = false)
+        )
+        assertEquals(
+            LeaveActivityState.ACTIVE_OR_STOPPING,
+            AutoStageLeavePolicy.classifyActivityState("STOPPING", inStoppingQueue = false)
+        )
+        assertEquals(
+            LeaveActivityState.STOPPED,
+            AutoStageLeavePolicy.classifyActivityState("STOPPED", inStoppingQueue = false)
+        )
+        assertEquals(
+            LeaveActivityState.FINISHING_OR_DESTROYED,
+            AutoStageLeavePolicy.classifyActivityState("FINISHING", inStoppingQueue = false)
+        )
+        assertEquals(
+            LeaveActivityState.FINISHING_OR_DESTROYED,
+            AutoStageLeavePolicy.classifyActivityState("DESTROYED", inStoppingQueue = false)
+        )
+        assertEquals(
+            LeaveActivityState.UNKNOWN,
+            AutoStageLeavePolicy.classifyActivityState(null, inStoppingQueue = false)
+        )
+    }
+
+    @Test
+    fun `evaluateReadiness waits while activity is active or stopping then stages on stopped`() {
+        val pausedHidden = LeaveTaskSnapshot(
+            existsOnDisplay0 = true,
+            isTopOnDisplay0 = false,
+            visibleOnDisplay0 = false,
+            isRunning = true,
+            topActivityState = LeaveActivityState.ACTIVE_OR_STOPPING
+        )
+        assertEquals(
+            AutoStageReadiness.WAIT_TRANSITION,
+            AutoStageLeavePolicy.evaluateReadiness(
+                autoStageEnabled = true,
+                inWhitelist = true,
+                snapshot = pausedHidden,
+                transitionActive = false,
+                elapsedMs = 700L,
+                nowUptimeMs = 5000L,
+                returnedCooldownUntilMs = 0L
+            )
+        )
+        assertEquals(
+            AutoStageReadiness.STAGE_NOW,
+            AutoStageLeavePolicy.evaluateReadiness(
+                autoStageEnabled = true,
+                inWhitelist = true,
+                snapshot = pausedHidden.copy(topActivityState = LeaveActivityState.STOPPED),
+                transitionActive = false,
+                elapsedMs = 950L,
+                nowUptimeMs = 5000L,
+                returnedCooldownUntilMs = 0L
+            )
+        )
+        assertEquals(
+            AutoStageReadiness.ABORT,
+            AutoStageLeavePolicy.evaluateReadiness(
+                autoStageEnabled = true,
+                inWhitelist = true,
+                snapshot = pausedHidden.copy(topActivityState = LeaveActivityState.FINISHING_OR_DESTROYED),
+                transitionActive = false,
+                elapsedMs = 700L,
+                nowUptimeMs = 5000L,
+                returnedCooldownUntilMs = 0L
+            )
+        )
+    }
 }
