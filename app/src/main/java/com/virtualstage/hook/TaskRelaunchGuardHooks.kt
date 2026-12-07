@@ -36,6 +36,17 @@ internal object TaskRelaunchGuardHooks {
         }
     }
 
+    internal inline fun <T> runInPhantomReparent(taskId: Int, block: () -> T): T {
+        markTaskMigrating(taskId)
+        val prev = inPhantomReparent.get() == true
+        inPhantomReparent.set(true)
+        return try {
+            block()
+        } finally {
+            inPhantomReparent.set(prev)
+        }
+    }
+
     fun install(
         xposed: XposedInterface,
         cl: ClassLoader,

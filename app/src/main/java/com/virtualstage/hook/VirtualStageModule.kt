@@ -159,6 +159,10 @@ class VirtualStageModule : XposedModule() {
             hasPhantomDisplays = { phantomDisplayToGroup.isNotEmpty() },
             isPhantomDisplay = ::isPhantomDisplayActive,
             lookupCachedTaskDisplay = { taskId -> stagedTaskDisplays[taskId] ?: -1 },
+            lookupStagedTaskByPackage = { pkg ->
+                stagedTaskPackages.entries.firstOrNull { it.value == pkg }?.key ?: -1
+            },
+            isShellTransitionActive = ::isShellTransitionActive,
             onTaskReturned = ::onTaskReturnedToDisplay0
         )
         TaskRelaunchGuardHooks.install(
