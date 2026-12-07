@@ -1,8 +1,31 @@
 # Changelog
 
 <!--
-Release notes are generated from the matching `## vX.Y.Z` section, verbatim.
+Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Keep every section
+bilingual, Chinese first, grouped under ### 新增 / ### 变更 / ### 修复 and ### Added / ### Changed / ### Fixed.
 -->
+
+## v0.2.1 - 2026-12-07
+
+**中文**
+
+### 修复
+
+- 修复开启「切换应用时自动挂起（`autoStageOnLeave`）」后，在 Android 16（ColorOS 16 / HyperOS 3 等）通过全面屏返回手势或切换应用离开白名单应用时，因在 Shell 转场动画尚未结束前即调用 `moveRootTaskToDisplay` 迁移任务而导致的屏幕闪回、目标应用全屏滞留及全面屏手势/状态栏失效问题（#1、#2）：
+  - 离开目标应用后增加 `650ms` 初始防抖并轮询等待 `TransitionController.inTransition()` 结束且目标任务在主屏变为不可见（`visible == false`），超时或用户切回时自动取消挂起。
+  - 为归还主屏的任务增加 `2500ms` 冷却保护（覆盖从最近任务/桌面图标返回及手动归还路径），避免刚归还主屏后立刻被重复挂回虚拟屏。
+- 修复 Android 16 上 UID 0 `StageDaemon` 进程直接通过 `ContentResolver` 读取 `Settings.Global` 时触发 `Unable to find app for caller` 异常并静默回退默认配置的问题：
+  - 新增 `DaemonSettingsBridge`，在 `ContentResolver` 不可用时自动切换至 `settings get global` + TTL 内存缓存 + `/data/local/tmp/virtualstage_config.json` 持久化兜底，并在保存配置时经 `SYNC_CONFIG <json>` 直接同步给守护进程，恢复固定分辨率、单应用预设、挂起自动静音、安全保护阈值与常驻通知开关在守护进程侧的正常生效，同时消除冷启动 `recoverStaleMutes` 警告。
+
+**English**
+
+### Fixed
+
+- Fixed screen flicker, full-screen task freeze, and unresponsive gesture navigation / status bar when leaving a whitelisted app via gesture back or app switching with `autoStageOnLeave` enabled on Android 16 (ColorOS 16 / HyperOS 3), caused by calling `moveRootTaskToDisplay` before the Shell transition finished (#1, #2):
+  - Added a `650ms` initial settle delay and polling gate waiting for `TransitionController.inTransition()` to finish and the left task on Display #0 to become non-visible (`visible == false`), aborting cleanly if the user switches back or the wait times out.
+  - Added a `2500ms` return cooldown across all Display #0 return paths (Recents, launcher reuse, and manual unstage) to prevent immediate re-staging bounce-back.
+- Fixed `StageDaemon` (UID 0 `app_process`) failing to read `Settings.Global` via `ContentResolver` on Android 16 (`Unable to find app for caller`) and silently falling back to default `StageConfig`:
+  - Added `DaemonSettingsBridge` to latch onto `settings get global`, a short-TTL cache, and `/data/local/tmp/virtualstage_config.json` backup fallback, and pushed `SYNC_CONFIG <json>` directly when saving settings—restoring fixed resolution, per-app overrides, auto-mute, safety thresholds, and ongoing notification toggles while eliminating cold-start `recoverStaleMutes` warnings.
 
 ## v0.2.0 - 2026-12-01
 
