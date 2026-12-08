@@ -40,6 +40,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -218,6 +219,7 @@ private fun VirtualStageScreen(vm: MainViewModel = viewModel()) {
             else -> DestinationLayout.BottomBar
         }
         val isWide = navigation != DestinationLayout.BottomBar
+        val isShortHeight = maxHeight < 480.dp
         val stagedCount = state.daemonStatus.stagedTasks.size
         val stagedPackages = remember(state.daemonStatus.stagedTasks) {
             state.daemonStatus.stagedTasks.mapTo(mutableSetOf()) { it.packageName }
@@ -227,6 +229,7 @@ private fun VirtualStageScreen(vm: MainViewModel = viewModel()) {
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 TopAppBar(
+                    expandedHeight = if (isShortHeight) 48.dp else TopAppBarDefaults.TopAppBarExpandedHeight,
                     title = {
                         Text(
                             text = stringResource(R.string.app_name),
@@ -317,6 +320,7 @@ private fun VirtualStageScreen(vm: MainViewModel = viewModel()) {
 
                         MainTab.APPS -> AppsTab(
                             isWide = isWide,
+                            isShortHeight = isShortHeight,
                             installedApps = state.installedApps,
                             isLoadingApps = state.isLoadingApps,
                             whitelist = state.config.whitelistPackages,

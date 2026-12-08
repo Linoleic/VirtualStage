@@ -1078,11 +1078,13 @@ private fun BackupRestoreCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val backupBtnPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 OutlinedButton(
                     onClick = {
                         val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
                         exportLauncher.launch("virtualstage-backup-$stamp.json")
                     },
+                    contentPadding = backupBtnPadding,
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
@@ -1095,6 +1097,7 @@ private fun BackupRestoreCard(
                     onClick = {
                         importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                     },
+                    contentPadding = backupBtnPadding,
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(

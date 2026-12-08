@@ -1,6 +1,7 @@
 package com.virtualstage.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,9 +15,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
@@ -68,10 +71,10 @@ private enum class AppFilterMode {
     SELECTED
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppsTab(
     isWide: Boolean,
+    isShortHeight: Boolean = false,
     installedApps: List<AppEntry>,
     isLoadingApps: Boolean,
     whitelist: Set<String>,
@@ -146,130 +149,199 @@ fun AppsTab(
         )
     }
 
-    Column(
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(if (isWide) 2 else 1),
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = if (isWide) 20.dp else 16.dp)
+            .padding(horizontal = if (isWide) 20.dp else 16.dp),
+        contentPadding = PaddingValues(top = if (isShortHeight) 4.dp else 8.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(R.string.apps_title_count, whitelist.size),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            if (whitelist.isNotEmpty()) {
-                TextButton(onClick = { showClearDialog = true }) {
-                    Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(4.dp))
-                    Text(stringResource(R.string.apps_action_clear_all))
+        item(key = "apps_header", span = { GridItemSpan(maxLineSpan) }) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(if (isShortHeight) 4.dp else 6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.apps_title_count, whitelist.size),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (whitelist.isNotEmpty()) {
+                        TextButton(onClick = { showClearDialog = true }) {
+                            Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(4.dp))
+                            Text(stringResource(R.string.apps_action_clear_all))
+                        }
+                    }
                 }
-            }
-        }
-        Text(
-            text = stringResource(R.string.apps_subtitle_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.apps_subtitle_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = if (isShortHeight) 1 else Int.MAX_VALUE,
+                    overflow = TextOverflow.Ellipsis
+                )
 
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text(stringResource(R.string.apps_search_hint)) },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Clear,
-                            contentDescription = stringResource(R.string.apps_clear_search)
+                val chipScrollState = rememberScrollState()
+                if (isShortHeight) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text(stringResource(R.string.apps_search_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Clear,
+                                            contentDescription = stringResource(R.string.apps_clear_search)
+                                        )
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(chipScrollState),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = filterMode == AppFilterMode.ALL,
+                                onClick = { filterMode = AppFilterMode.ALL },
+                                label = { Text(stringResource(R.string.apps_filter_all, baseApps.size)) }
+                            )
+                            FilterChip(
+                                selected = filterMode == AppFilterMode.SELECTED,
+                                onClick = { filterMode = AppFilterMode.SELECTED },
+                                label = { Text(stringResource(R.string.apps_filter_selected, whitelist.size)) }
+                            )
+                            FilterChip(
+                                selected = showSystemApps,
+                                onClick = { showSystemApps = !showSystemApps },
+                                leadingIcon = if (showSystemApps) {
+                                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                label = { Text(stringResource(R.string.apps_filter_system)) }
+                            )
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text(stringResource(R.string.apps_search_hint)) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Clear,
+                                        contentDescription = stringResource(R.string.apps_clear_search)
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(chipScrollState),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = filterMode == AppFilterMode.ALL,
+                            onClick = { filterMode = AppFilterMode.ALL },
+                            label = { Text(stringResource(R.string.apps_filter_all, baseApps.size)) }
+                        )
+                        FilterChip(
+                            selected = filterMode == AppFilterMode.SELECTED,
+                            onClick = { filterMode = AppFilterMode.SELECTED },
+                            label = { Text(stringResource(R.string.apps_filter_selected, whitelist.size)) }
+                        )
+                        FilterChip(
+                            selected = showSystemApps,
+                            onClick = { showSystemApps = !showSystemApps },
+                            leadingIcon = if (showSystemApps) {
+                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            label = { Text(stringResource(R.string.apps_filter_system)) }
                         )
                     }
                 }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(Modifier.height(8.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            FilterChip(
-                selected = filterMode == AppFilterMode.ALL,
-                onClick = { filterMode = AppFilterMode.ALL },
-                label = { Text(stringResource(R.string.apps_filter_all, baseApps.size)) }
-            )
-            FilterChip(
-                selected = filterMode == AppFilterMode.SELECTED,
-                onClick = { filterMode = AppFilterMode.SELECTED },
-                label = { Text(stringResource(R.string.apps_filter_selected, whitelist.size)) }
-            )
-            FilterChip(
-                selected = showSystemApps,
-                onClick = { showSystemApps = !showSystemApps },
-                leadingIcon = if (showSystemApps) {
-                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                } else null,
-                label = { Text(stringResource(R.string.apps_filter_system)) }
-            )
+            }
         }
-
-        Spacer(Modifier.height(6.dp))
 
         when {
             isLoadingApps && installedApps.isEmpty() -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CircularProgressIndicator()
+                item(key = "apps_state", span = { GridItemSpan(maxLineSpan) }) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 180.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CircularProgressIndicator()
+                            Text(
+                                text = stringResource(R.string.apps_loading),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+            filtered.isEmpty() -> {
+                item(key = "apps_state", span = { GridItemSpan(maxLineSpan) }) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 180.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Text(
-                            text = stringResource(R.string.apps_loading),
+                            text = stringResource(R.string.apps_empty_match),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             }
-            filtered.isEmpty() -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = stringResource(R.string.apps_empty_match),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
             else -> {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(if (isWide) 2 else 1),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(filtered, key = { it.packageName }) { app ->
-                        val checked = app.packageName in whitelist
-                        val isStagedNow = app.packageName in stagedPackages
-                        val policy = perAppPolicies[app.packageName]
-                        val hasCustomPolicy = policy?.isDefault() == false
-                        val policySummary = AppPolicySummaryFormatter.format(policy, globalConfig, summaryLabels)
-                        WhitelistAppRow(
-                            app = app,
-                            checked = checked,
-                            isStagedNow = isStagedNow,
-                            hasCustomPolicy = hasCustomPolicy,
-                            policySummary = policySummary,
-                            onToggle = { onTogglePackage(app.packageName, !checked) },
-                            onEditPolicy = { policyTargetApp = app }
-                        )
-                    }
+                items(filtered, key = { it.packageName }) { app ->
+                    val checked = app.packageName in whitelist
+                    val isStagedNow = app.packageName in stagedPackages
+                    val policy = perAppPolicies[app.packageName]
+                    val hasCustomPolicy = policy?.isDefault() == false
+                    val policySummary = AppPolicySummaryFormatter.format(policy, globalConfig, summaryLabels)
+                    WhitelistAppRow(
+                        app = app,
+                        checked = checked,
+                        isStagedNow = isStagedNow,
+                        hasCustomPolicy = hasCustomPolicy,
+                        policySummary = policySummary,
+                        onToggle = { onTogglePackage(app.packageName, !checked) },
+                        onEditPolicy = { policyTargetApp = app }
+                    )
                 }
             }
         }
