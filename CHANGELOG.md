@@ -5,6 +5,22 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first, grouped under ### 新增 / ### 变更 / ### 修复 and ### Added / ### Changed / ### Fixed.
 -->
 
+## v0.2.5 - 2026-12-08
+
+**中文**
+
+### 修复
+
+- **修复从最近任务切回已挂起应用时偶发全屏闪屏（#3）**：在最近任务返回路径同步延迟窗口布局提交，并在转场开始前临时隐藏预迁移任务图层（无转场或回退时自动恢复），避免转场同步等待期间提前露出一帧全屏画面。
+- **优化手机端竖屏与横屏 UI 布局**：修复窄屏下控制台操作按钮、熄屏测试按钮及资源指标被截断的问题；将「应用」页头部纳入列表随内容滚动，筛选标签改为单行横向布局，并针对手机横屏压缩顶栏与搜索区高度以扩大列表可视区域。
+
+**English**
+
+### Fixed
+
+- **Fix intermittent full-screen flash when returning from Recents (#3)**: Defer window layout submission and temporarily hide the pre-reparented task surface across `startActivityFromRecents` (with automatic visibility restore on non-transition or fallback paths), preventing the task from flashing full-screen while the transition syncs.
+- **Improve phone portrait and landscape UI layout**: Prevent truncation of Console action buttons, screen-off controls, and resource metrics on narrow screens; make the Apps tab header scroll with the list using a single-row filter bar, and compact the top bar and search header in short-height landscape mode.
+
 ## v0.2.4 - 2026-12-08
 
 **中文**
