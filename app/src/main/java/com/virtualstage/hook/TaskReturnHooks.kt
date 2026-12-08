@@ -113,20 +113,31 @@ internal object TaskReturnHooks {
                     val bOptions = args.getOrNull(1) as? Bundle
                     val taskDisplay = resolveTaskDisplayId(chain.thisObject, taskId, lookupCachedTaskDisplay)
                     if (taskId > 0 && isPhantomDisplay(taskDisplay)) {
-                        val silentMoved = silentReparentToDisplay0Bottom(
+                        val preReparent = silentReparentToDisplay0Bottom(
                             xposed = xposed,
                             atms = chain.thisObject,
                             taskId = taskId,
                             fromDisplayId = taskDisplay,
                             isPhantomDisplay = isPhantomDisplay,
                             isShellTransitionActive = isShellTransitionActive,
-                            keepLayoutDeferred = false
-                        ).moved
-                        if (silentMoved) {
+                            keepLayoutDeferred = true
+                        )
+                        if (preReparent.moved) {
                             val normalizedOpts = normalizeLaunchDisplayOption(bOptions) ?: bOptions
-                            val res = chain.proceed(arrayOf<Any?>(args[0], normalizedOpts))
+                            val res = try {
+                                chain.proceed(arrayOf<Any?>(args[0], normalizedOpts))
+                            } finally {
+                                if (preReparent.layoutDeferred) {
+                                    continueWindowLayoutSafe(chain.thisObject)
+                                }
+                                val hiddenSc = preReparent.hiddenSurface
+                                if (hiddenSc != null && !isShellTransitionActive()) {
+                                    setSurfaceVisibility(hiddenSc, visible = true)
+                                }
+                            }
                             val liveDisplay = resolveLiveTaskDisplayId(chain.thisObject, taskId)
                             if (isPhantomDisplay(liveDisplay)) {
+                                preReparent.hiddenSurface?.let { setSurfaceVisibility(it, visible = true) }
                                 pullTaskToDisplay0(xposed, chain.thisObject, taskId, liveDisplay, "recents_fallback", onTaskReturned)
                             } else {
                                 xposed.log(
