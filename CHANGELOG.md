@@ -5,6 +5,38 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first, grouped under ### 新增 / ### 变更 / ### 修复 and ### Added / ### Changed / ### Fixed.
 -->
 
+## v0.2.6 - 2026-12-09
+
+**中文**
+
+### 新增
+
+- **新增正式应用图标**：采用双屏概念的自适应矢量图标（Adaptive Icon），支持 Android 13+ 单色桌面动态取色（`<monochrome>`）。
+
+### 变更
+
+- **控制台「归还主屏」与「全部归还」改为静默归还至主屏后台**：从控制台解除挂起时直接将任务静默放回主屏底层，不再抢占当前前台界面；预览弹窗、悬浮小窗及通知栏单应用归还保留前台切回动效。
+
+### 修复
+
+- **修复 SELinux `Enforcing` 状态下后台服务连接失败（#5）**：保留抽象 `LocalSocket` 优先并在受限时自动回退至带随机令牌认证的本地 `127.0.0.1` loopback 通道（`0600` 端点文件隔离），使应用端与 `system_server` 在 `Enforcing` 模式下均可正常通信。
+- **修复「挂起后台」偶发先呼出目标应用再挂起的问题**：挂起前等待新建虚拟屏与活跃转场就绪，并改为直接静默 `reparent` 迁移任务，消除跨屏过渡导致的前台闪出。
+
+**English**
+
+### Added
+
+- **Official adaptive app icon**: Added a dual-screen Adaptive `VectorDrawable` launcher icon with Android 13+ `<monochrome>` themed icon support.
+
+### Changed
+
+- **Silent background return for Console unstage & Return All**: Console single-task unstage and Return All now silently move tasks back to Display #0 bottom without covering VirtualStage, while Preview Dialog, Floating Preview, and single-app notification returns keep animated foreground return.
+
+### Fixed
+
+- **Fix daemon connection failures under SELinux `Enforcing` (#5)**: Keep abstract `LocalSocket` first and automatically fall back to an authenticated `127.0.0.1` loopback channel (with per-session random tokens in `0600` endpoint files) for both the app and `system_server`.
+- **Fix staging briefly popping target apps onto the main screen**: Wait for newly created VirtualDisplays and active Shell transitions to settle, and silently reparent tasks directly onto the VirtualDisplay to eliminate foreground flashes during staging.
+
 ## v0.2.5 - 2026-12-08
 
 **中文**
