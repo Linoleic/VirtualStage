@@ -37,7 +37,7 @@ internal object DiagnosticReportCollector {
 
             appendLine("--- StageDaemon Status ---")
             appendLine(
-                "connected=${status.connected} pid=${status.pid} vdCount=${status.vdCount} vdIds=${status.vdIds} " +
+                "connected=${status.connected} transport=${DaemonClient.activeTransportName()} pid=${status.pid} vdCount=${status.vdCount} vdIds=${status.vdIds} " +
                     "frames=${status.frameCount} wakeLock=${status.wakeLockHeld} bat=${status.batteryPercent}% " +
                     "temp=${if (status.batteryTempC.isFinite()) "${status.batteryTempC}C" else "-"} " +
                     "power=${if (status.powerWatts.isFinite()) "${status.powerWatts}W" else "-"} " +

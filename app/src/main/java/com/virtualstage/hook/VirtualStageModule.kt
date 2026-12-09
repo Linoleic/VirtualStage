@@ -16,6 +16,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import com.virtualstage.BuildConfig
+import com.virtualstage.model.DaemonLoopbackAuth
 import com.virtualstage.model.MutedAppEntry
 import com.virtualstage.model.StageConfig
 import com.virtualstage.model.StageConstants
@@ -24,10 +25,13 @@ import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import java.io.BufferedReader
 import java.io.BufferedWriter
+import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -43,6 +47,8 @@ class VirtualStageModule : XposedModule() {
 
     @Volatile private var powerKeyHooked = false
     @Volatile private var goToSleepHooked = false
+    @Volatile private var preferDaemonLoopback = false
+    @Volatile private var loggedLoopbackFallback = false
     @Volatile private var freezerHooked = false
     @Volatile private var audioFocusHooked = false
     @Volatile private var oemHooksCount = 0
@@ -846,7 +852,26 @@ class VirtualStageModule : XposedModule() {
     }
 
     private fun sendDaemonSocketCommand(cmd: String, timeoutMs: Int = 1500) {
-        try {
+        val tryLoopbackFirst = preferDaemonLoopback
+        if (tryLoopbackFirst) {
+            if (sendDaemonLoopbackCommand(cmd, timeoutMs) || sendDaemonLocalSocketCommand(cmd, timeoutMs)) {
+                return
+            }
+        } else {
+            if (sendDaemonLocalSocketCommand(cmd, timeoutMs)) return
+            if (sendDaemonLoopbackCommand(cmd, timeoutMs)) {
+                preferDaemonLoopback = true
+                if (!loggedLoopbackFallback) {
+                    loggedLoopbackFallback = true
+                    log(Log.INFO, StageConstants.HOOK_TAG, "Daemon LocalSocket unavailable; using authenticated loopback")
+                }
+                return
+            }
+        }
+    }
+
+    private fun sendDaemonLocalSocketCommand(cmd: String, timeoutMs: Int): Boolean {
+        return try {
             LocalSocket().use { sock ->
                 sock.connect(LocalSocketAddress(StageConstants.DAEMON_SOCKET_NAME, LocalSocketAddress.Namespace.ABSTRACT))
                 sock.soTimeout = timeoutMs
@@ -857,7 +882,49 @@ class VirtualStageModule : XposedModule() {
                 writer.flush()
                 reader.readLine()
             }
+            true
         } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun sendDaemonLoopbackCommand(cmd: String, timeoutMs: Int): Boolean {
+        val ep = DaemonLoopbackAuth.readEndpointFile(File(StageConstants.DAEMON_SYS_ENDPOINT_PATH))
+            ?: return false
+        return try {
+            Socket().use { sock ->
+                sock.connect(InetSocketAddress(StageConstants.DAEMON_LOOPBACK_HOST, ep.port), timeoutMs)
+                sock.tcpNoDelay = true
+                sock.soTimeout = timeoutMs
+                val out = sock.getOutputStream()
+                out.write(DaemonLoopbackAuth.formatAuthLine(ep.token).toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+                val ack = DaemonLoopbackAuth.readAsciiLine(sock.getInputStream(), 64)
+                if (ack != StageConstants.DAEMON_AUTH_OK) return false
+                val writer = BufferedWriter(OutputStreamWriter(out, StandardCharsets.UTF_8))
+                val reader = BufferedReader(InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8))
+                writer.write(cmd)
+                writer.newLine()
+                writer.flush()
+                reader.readLine()
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun prepareSystemEndpointFile() {
+        runCatching {
+            val file = File(StageConstants.DAEMON_SYS_ENDPOINT_PATH)
+            if (!file.exists()) {
+                file.parentFile?.mkdirs()
+                file.createNewFile()
+                file.setReadable(false, false)
+                file.setReadable(true, true)
+                file.setWritable(false, false)
+                file.setWritable(true, true)
+            }
         }
     }
 
@@ -867,6 +934,7 @@ class VirtualStageModule : XposedModule() {
                 Thread.sleep(10_000L)
                 awaitBootCompleted()
                 recoverStaleMutedAppsOnBoot()
+                prepareSystemEndpointFile()
                 registerCommandReceiver()
                 registerDisplayListener()
                 registerTaskListener()

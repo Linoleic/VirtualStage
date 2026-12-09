@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.hardware.display.DisplayManager;
 import android.net.Credentials;
@@ -15,18 +16,25 @@ import android.os.Bundle;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Process;
+import android.system.Os;
 import android.util.Log;
+import com.virtualstage.model.DaemonLoopbackAuth;
+import com.virtualstage.model.LoopbackEndpoint;
 import com.virtualstage.model.StageConfig;
 import com.virtualstage.model.StageConstants;
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.lang.reflect.Method;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -36,6 +44,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
@@ -79,6 +88,9 @@ public final class StageDaemon {
     private final VirtualDisplayPool.TaskQuery taskQuery = this::queryTasksOnDisplay;
 
     private volatile LocalServerSocket serverSocket;
+    private volatile ServerSocket tcpServerSocket;
+    private volatile String loopbackToken;
+    private volatile int loopbackPort = -1;
     private PowerManager.WakeLock wakeLock;
     private int cachedAppUid = -1;
     private int lastNotifiedStagedCount = 0;
@@ -319,6 +331,7 @@ public final class StageDaemon {
         LocalServerSocket server = new LocalServerSocket(StageConstants.DAEMON_SOCKET_NAME);
         this.serverSocket = server;
         Log.i(TAG, "StageDaemon listening on @" + StageConstants.DAEMON_SOCKET_NAME + " pid=" + Process.myPid());
+        startLoopbackListener(clientPool);
         try {
             while (running.get()) {
                 final LocalSocket client;
@@ -340,9 +353,113 @@ public final class StageDaemon {
             }
         } finally {
             closeServerQuietly(server);
+            closeTcpServerQuietly(tcpServerSocket);
+            clearLoopbackEndpoints();
             clientPool.shutdownNow();
             releaseWakeLock();
             displayPool.shutdown();
+        }
+    }
+
+    private void startLoopbackListener(ExecutorService clientPool) {
+        try {
+            String token = DaemonLoopbackAuth.generateToken();
+            ServerSocket tcp = new ServerSocket(0, 16, InetAddress.getByName(StageConstants.DAEMON_LOOPBACK_HOST));
+            this.loopbackToken = token;
+            this.loopbackPort = tcp.getLocalPort();
+            this.tcpServerSocket = tcp;
+            publishLoopbackEndpoints();
+            Log.i(TAG, "StageDaemon loopback listening on " + StageConstants.DAEMON_LOOPBACK_HOST + ":" + loopbackPort);
+
+            Thread acceptThread = new Thread(() -> {
+                while (running.get()) {
+                    final Socket tcpClient;
+                    try {
+                        tcpClient = tcp.accept();
+                    } catch (IOException e) {
+                        if (!running.get() || tcp.isClosed()) break;
+                        Log.w(TAG, "Loopback accept failed: " + e.getMessage());
+                        continue;
+                    }
+                    try {
+                        clientPool.execute(() -> handleTcpClient(tcpClient));
+                    } catch (RejectedExecutionException full) {
+                        Log.w(TAG, "Client pool saturated (loopback), dropping connection");
+                        try {
+                            tcpClient.close();
+                        } catch (IOException ignored) {
+                        }
+                    }
+                }
+            }, "VirtualStage-TcpAccept");
+            acceptThread.setDaemon(true);
+            acceptThread.start();
+        } catch (Throwable t) {
+            Log.w(TAG, "Loopback listener unavailable: " + t.getMessage());
+        }
+    }
+
+    private void publishLoopbackEndpoints() {
+        int port = this.loopbackPort;
+        String token = this.loopbackToken;
+        if (port <= 0 || token == null) return;
+        String json = new LoopbackEndpoint(port, token, Process.myPid()).toJson();
+
+        if (cachedAppUid <= 0) refreshAppUid();
+        File appEndpoint = resolveAppEndpointFile();
+        if (appEndpoint != null) {
+            writeEndpointSecurely(appEndpoint, json, cachedAppUid > 0 ? cachedAppUid : -1);
+        }
+        writeEndpointSecurely(new File(StageConstants.DAEMON_SYS_ENDPOINT_PATH), json, Process.SYSTEM_UID);
+    }
+
+    private void clearLoopbackEndpoints() {
+        File appEndpoint = resolveAppEndpointFile();
+        if (appEndpoint != null && appEndpoint.exists()) {
+            DaemonLoopbackAuth.writeFileInPlace(appEndpoint, "");
+        }
+        File sysEndpoint = new File(StageConstants.DAEMON_SYS_ENDPOINT_PATH);
+        if (sysEndpoint.exists()) {
+            DaemonLoopbackAuth.writeFileInPlace(sysEndpoint, "");
+        }
+    }
+
+    private File resolveAppEndpointFile() {
+        try {
+            ApplicationInfo info = systemContext.getPackageManager().getApplicationInfo(APP_PACKAGE, 0);
+            if (info != null && info.dataDir != null && !info.dataDir.isEmpty()) {
+                return new File(new File(info.dataDir, "files"), StageConstants.DAEMON_APP_ENDPOINT_FILE);
+            }
+        } catch (Throwable ignored) {
+        }
+        return new File("/data/user/0/" + APP_PACKAGE + "/files/" + StageConstants.DAEMON_APP_ENDPOINT_FILE);
+    }
+
+    private void writeEndpointSecurely(File file, String json, int ownerUid) {
+        try {
+            if (file.exists()) {
+                DaemonLoopbackAuth.writeFileInPlace(file, json);
+                return;
+            }
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
+            if (!DaemonLoopbackAuth.writeFileInPlace(file, json)) return;
+            Os.chmod(file.getAbsolutePath(), 0600);
+            if (ownerUid > 0) {
+                Os.chown(file.getAbsolutePath(), ownerUid, ownerUid);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed writing endpoint " + file.getAbsolutePath() + ": " + t.getMessage());
+        }
+    }
+
+    private void closeTcpServerQuietly(ServerSocket server) {
+        if (server == null) return;
+        try {
+            server.close();
+        } catch (IOException ignored) {
         }
     }
 
@@ -362,34 +479,56 @@ public final class StageDaemon {
                 Log.w(TAG, "Rejected unauthorized socket peer uid=" + peerUid);
                 return;
             }
-            InputStream rawIn = new BufferedInputStream(s.getInputStream());
-            OutputStream rawOut = s.getOutputStream();
-            String line = DaemonCommandParser.readAsciiLine(rawIn, 65536);
-            String trimmed = line == null ? "" : line.trim();
-            String upper = trimmed.toUpperCase();
-            if (upper.startsWith("SNAPSHOT_BIN")) {
-                captureService.handleSnapshotBin(trimmed, rawOut);
-                return;
-            }
-            if (upper.startsWith("PREVIEW_STREAM")) {
-                captureService.handlePreviewStream(trimmed, rawOut);
-                return;
-            }
-            if (upper.startsWith("PREVIEW_H264")) {
-                h264Service.handleH264Stream(trimmed, rawOut);
-                return;
-            }
-            if (upper.startsWith("INPUT_STREAM")) {
-                inputService.handleInputStream(trimmed, rawIn);
-                return;
-            }
-            String resp = handleCommand(trimmed);
-            byte[] respBytes = (resp + "\n").getBytes(StandardCharsets.UTF_8);
-            rawOut.write(respBytes);
-            rawOut.flush();
+            handleClientStream(new BufferedInputStream(s.getInputStream()), s.getOutputStream());
         } catch (Throwable t) {
             Log.w(TAG, "Client error: " + t.getMessage());
         }
+    }
+
+    private void handleTcpClient(Socket client) {
+        try (Socket s = client) {
+            s.setTcpNoDelay(true);
+            s.setSoTimeout(3000);
+            InputStream rawIn = new BufferedInputStream(s.getInputStream());
+            OutputStream rawOut = s.getOutputStream();
+            String authLine = DaemonCommandParser.readAsciiLine(rawIn, 256);
+            if (!DaemonLoopbackAuth.verifyAuthLine(authLine, loopbackToken)) {
+                Log.w(TAG, "Rejected unauthenticated loopback client");
+                return;
+            }
+            rawOut.write((StageConstants.DAEMON_AUTH_OK + "\n").getBytes(StandardCharsets.UTF_8));
+            rawOut.flush();
+            s.setSoTimeout(0);
+            handleClientStream(rawIn, rawOut);
+        } catch (Throwable t) {
+            Log.w(TAG, "Loopback client error: " + t.getMessage());
+        }
+    }
+
+    private void handleClientStream(InputStream rawIn, OutputStream rawOut) throws IOException {
+        String line = DaemonCommandParser.readAsciiLine(rawIn, 65536);
+        String trimmed = line == null ? "" : line.trim();
+        String upper = trimmed.toUpperCase();
+        if (upper.startsWith("SNAPSHOT_BIN")) {
+            captureService.handleSnapshotBin(trimmed, rawOut);
+            return;
+        }
+        if (upper.startsWith("PREVIEW_STREAM")) {
+            captureService.handlePreviewStream(trimmed, rawOut);
+            return;
+        }
+        if (upper.startsWith("PREVIEW_H264")) {
+            h264Service.handleH264Stream(trimmed, rawOut);
+            return;
+        }
+        if (upper.startsWith("INPUT_STREAM")) {
+            inputService.handleInputStream(trimmed, rawIn);
+            return;
+        }
+        String resp = handleCommand(trimmed);
+        byte[] respBytes = (resp + "\n").getBytes(StandardCharsets.UTF_8);
+        rawOut.write(respBytes);
+        rawOut.flush();
     }
 
     private String handleCommand(String cmdLine) {
@@ -500,6 +639,12 @@ public final class StageDaemon {
                     int rot = displayPool.toggleDisplayRotation(did);
                     return new JSONObject().put("ok", rot >= 0).put("displayId", did).put("rotation", rot).toString();
                 }
+                case "PUBLISH_ENDPOINTS":
+                    if (loopbackPort > 0 && loopbackToken != null) {
+                        publishLoopbackEndpoints();
+                        return new JSONObject().put("ok", true).put("port", loopbackPort).toString();
+                    }
+                    return errorJson("loopback unavailable");
                 case "SHUTDOWN":
                     unstageAllTasks("shutdown");
                     displayPool.releaseAll();
@@ -512,6 +657,8 @@ public final class StageDaemon {
                     }
                     running.set(false);
                     closeServerQuietly(serverSocket);
+                    closeTcpServerQuietly(tcpServerSocket);
+                    clearLoopbackEndpoints();
                     return new JSONObject().put("ok", true).toString();
                 default:
                     return errorJson("unknown command: " + op);

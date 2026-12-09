@@ -2,13 +2,11 @@ package com.virtualstage.ui
 
 import android.media.MediaCodec
 import android.media.MediaFormat
-import android.net.LocalSocket
-import android.net.LocalSocketAddress
 import android.os.Build
 import android.util.Log
 import android.view.Surface
+import com.virtualstage.daemon.DaemonClient
 import com.virtualstage.daemon.H264StreamCodec
-import com.virtualstage.model.StageConstants
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.nio.charset.StandardCharsets
@@ -43,19 +41,19 @@ internal object H264PreviewPlayer {
         onClosed: () -> Unit,
         onFallbackToJpeg: (reason: String) -> Unit
     ) = streamMutex.withLock { withContext(Dispatchers.IO) {
-        val sock = LocalSocket()
+        var conn: DaemonClient.DaemonConnection? = null
         var codec: MediaCodec? = null
         val decodedFrames = AtomicLong(0L)
 
         try {
-            sock.connect(LocalSocketAddress(StageConstants.DAEMON_SOCKET_NAME, LocalSocketAddress.Namespace.ABSTRACT))
-            sock.soTimeout = 3500
+            val activeConn = DaemonClient.openConnection(readTimeoutMs = 3500)
+            conn = activeConn
             val cmd = "PREVIEW_H264 $displayId $maxEdge $bitrateKbps $targetFps\n"
                 .toByteArray(StandardCharsets.UTF_8)
-            sock.outputStream.write(cmd)
-            sock.outputStream.flush()
+            activeConn.outputStream.write(cmd)
+            activeConn.outputStream.flush()
 
-            val input = DataInputStream(BufferedInputStream(sock.inputStream, 64 * 1024))
+            val input = DataInputStream(BufferedInputStream(activeConn.inputStream, 64 * 1024))
             val header = H264StreamCodec.readHeader(input)
             if (header.videoWidth <= 0 || header.videoHeight <= 0 || header.displayWidth <= 0 || header.displayHeight <= 0) {
                 withContext(Dispatchers.Main) {
@@ -176,8 +174,8 @@ internal object H264PreviewPlayer {
                 }
             }
         } finally {
-            runCatching { sock.shutdownInput() }
-            runCatching { sock.close() }
+            conn?.shutdownInput()
+            runCatching { conn?.close() }
             codec?.let { dec ->
                 runCatching { dec.stop() }
                 runCatching { dec.release() }

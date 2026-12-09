@@ -7,6 +7,11 @@ object StageConstants {
     const val HOOK_TAG = "VirtualStage-Hook"
     const val DAEMON_TAG = "VirtualStage-Daemon"
     const val DAEMON_SOCKET_NAME = "virtualstage_daemon_v1"
+    const val DAEMON_LOOPBACK_HOST = "127.0.0.1"
+    const val DAEMON_AUTH_PREFIX = "AUTH "
+    const val DAEMON_AUTH_OK = "OK"
+    const val DAEMON_APP_ENDPOINT_FILE = ".daemon_endpoint.json"
+    const val DAEMON_SYS_ENDPOINT_PATH = "/data/system/virtualstage_daemon_endpoint.json"
 
     // Settings.Global keys readable by app without root; written by system_server / root
     const val SETTING_BEACON = "virtualstage_beacon"
