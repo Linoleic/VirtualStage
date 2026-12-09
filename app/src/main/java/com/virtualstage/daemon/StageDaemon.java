@@ -72,6 +72,7 @@ public final class StageDaemon {
     private final PowerManager powerManager;
     private final Object atm;
     private final Method moveRootTaskMethod;
+    private final Method moveRootTaskToBottomMethod;
     private final Method getTasksOnDisplayMethod;
     private final Method startActivityFromRecentsMethod;
 
@@ -110,6 +111,12 @@ public final class StageDaemon {
         Class<?> atmClass = Class.forName("android.app.ActivityTaskManager");
         this.atm = atmClass.getMethod("getService").invoke(null);
         this.moveRootTaskMethod = atm.getClass().getMethod("moveRootTaskToDisplay", int.class, int.class);
+        Method moveToBottomMethod = null;
+        try {
+            moveToBottomMethod = atm.getClass().getMethod("moveRootTaskToDisplayToBottom", int.class, int.class);
+        } catch (Throwable ignored) {
+        }
+        this.moveRootTaskToBottomMethod = moveToBottomMethod;
         this.getTasksOnDisplayMethod = atm.getClass().getMethod("getAllRootTaskInfosOnDisplay", int.class);
         Method recentsMethod = null;
         try {
@@ -573,7 +580,13 @@ public final class StageDaemon {
                 case "UNSTAGE": {
                     if (parts.length < 2) return errorJson("missing taskId");
                     int tid = Integer.parseInt(parts[1]);
-                    unstageTask(tid);
+                    unstageTask(tid, true);
+                    return buildStatusJson().toString();
+                }
+                case "UNSTAGE_BG": {
+                    if (parts.length < 2) return errorJson("missing taskId");
+                    int tid = Integer.parseInt(parts[1]);
+                    unstageTask(tid, false);
                     return buildStatusJson().toString();
                 }
                 case "UNSTAGE_ALL":
@@ -722,9 +735,27 @@ public final class StageDaemon {
         return taskId;
     }
 
-    private void unstageTask(int taskId) throws Exception {
+    private void moveTaskToDisplay0Bottom(int taskId) throws Exception {
+        try {
+            moveRootTaskMethod.invoke(atm, taskId, StageConstants.DISPLAY_ID_RETURN_D0_BOTTOM);
+            return;
+        } catch (Throwable t) {
+            Log.w(TAG, "silent background return sentinel failed for #" + taskId + ", falling back: " + t.getMessage());
+        }
+        if (moveRootTaskToBottomMethod != null) {
+            try {
+                moveRootTaskToBottomMethod.invoke(atm, taskId, 0);
+                return;
+            } catch (Throwable t) {
+                Log.w(TAG, "moveRootTaskToDisplayToBottom failed for #" + taskId + ", falling back: " + t.getMessage());
+            }
+        }
+        moveRootTaskMethod.invoke(atm, taskId, 0);
+    }
+
+    private void unstageTask(int taskId, boolean bringToFront) throws Exception {
         boolean animatedReturn = false;
-        if (startActivityFromRecentsMethod != null) {
+        if (bringToFront && startActivityFromRecentsMethod != null) {
             try {
                 startActivityFromRecentsMethod.invoke(atm, taskId, null);
                 boolean stillOnSlot = false;
@@ -752,7 +783,11 @@ public final class StageDaemon {
                 }
             }
         } else {
-            moveRootTaskMethod.invoke(atm, taskId, 0);
+            if (bringToFront) {
+                moveRootTaskMethod.invoke(atm, taskId, 0);
+            } else {
+                moveTaskToDisplay0Bottom(taskId);
+            }
             for (VirtualDisplayPool.StageSlot slot : displayPool.snapshotSlots()) {
                 boolean empty = false;
                 try {
@@ -766,7 +801,7 @@ public final class StageDaemon {
         }
         reconcileResourceAndMuteState(readConfig(), readDeviceBatteryInfo(), false, "unstaged");
         syncWakeLock();
-        Log.i(TAG, "Unstaged task #" + taskId + " -> D#0 (animated=" + animatedReturn + ")");
+        Log.i(TAG, "Unstaged task #" + taskId + " -> D#0 (" + (bringToFront ? "animated=" + animatedReturn : "background=true") + ")");
     }
 
     private void unstageAllTasks(String reason) {
@@ -775,7 +810,7 @@ public final class StageDaemon {
                 List<TaskSummary> staged = queryTasksOnDisplay(slot.displayId);
                 for (TaskSummary t : staged) {
                     try {
-                        moveRootTaskMethod.invoke(atm, t.taskId, 0);
+                        moveTaskToDisplay0Bottom(t.taskId);
                     } catch (Throwable tr) {
                         Log.w(TAG, "Failed to move task #" + t.taskId + " back: " + tr.getMessage());
                     }

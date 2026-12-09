@@ -111,7 +111,7 @@ fun ConsoleTab(
     onToggleBlackout: () -> Unit,
     onExitBlackout: () -> Unit,
     onStageTask: (Int) -> Unit,
-    onUnstageTask: (Int) -> Unit,
+    onUnstageTask: (Int, Boolean) -> Unit,
     onUnstageAll: () -> Unit,
     onToggleTaskMute: (Int, Boolean) -> Unit,
     onClearSessionHistory: () -> Unit,
@@ -153,7 +153,7 @@ fun ConsoleTab(
         DisplayPreviewDialog(
             task = activePreviewTask,
             onDismiss = { previewTask = null },
-            onUnstageTask = onUnstageTask,
+            onUnstageTask = { tid -> onUnstageTask(tid, true) },
             onPopOutFloating = {
                 previewTask = null
                 launchFloatingForTask(activePreviewTask, activeLabel)
@@ -237,7 +237,7 @@ fun ConsoleTab(
                         floatingDisplayId = floatingDisplayId,
                         onPreviewTask = openDialogPreview,
                         onToggleFloating = launchFloatingForTask,
-                        onUnstageTask = onUnstageTask,
+                        onUnstageTask = { tid -> onUnstageTask(tid, false) },
                         onUnstageAll = onUnstageAll,
                         onToggleTaskMute = onToggleTaskMute
                     )
@@ -288,7 +288,7 @@ fun ConsoleTab(
                     floatingDisplayId = floatingDisplayId,
                     onPreviewTask = openDialogPreview,
                     onToggleFloating = launchFloatingForTask,
-                    onUnstageTask = onUnstageTask,
+                    onUnstageTask = { tid -> onUnstageTask(tid, false) },
                     onUnstageAll = onUnstageAll,
                     onToggleTaskMute = onToggleTaskMute
                 )

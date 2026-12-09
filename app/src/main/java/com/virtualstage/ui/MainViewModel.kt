@@ -219,10 +219,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun unstageTask(taskId: Int) {
+    fun unstageTask(taskId: Int, bringToFront: Boolean = false) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                DaemonClient.sendCommand("UNSTAGE $taskId")
+                val cmd = if (bringToFront) "UNSTAGE $taskId" else "UNSTAGE_BG $taskId"
+                DaemonClient.sendCommand(cmd)
             }
             emitToast(R.string.msg_task_unstaged)
             refreshAll()
