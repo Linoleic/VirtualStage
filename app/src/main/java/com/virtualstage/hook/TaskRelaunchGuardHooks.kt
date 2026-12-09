@@ -1,5 +1,8 @@
 package com.virtualstage.hook
 
+import android.os.Binder
+import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import com.virtualstage.model.StageConstants
@@ -16,6 +19,8 @@ import java.util.concurrent.ConcurrentHashMap
 internal object TaskRelaunchGuardHooks {
 
     private const val MIGRATION_GRACE_MS = 3000L
+    private const val STAGE_TRANSITION_POLL_MS = 20L
+    private const val STAGE_TRANSITION_MAX_WAIT_MS = 400L
 
     private val migratingTaskDeadlines = ConcurrentHashMap<Int, Long>()
     private val inPhantomReparent = ThreadLocal.withInitial { false }
@@ -54,6 +59,7 @@ internal object TaskRelaunchGuardHooks {
         isPhantomDisplay: (Int) -> Boolean,
         probePhantomDisplay: (Int) -> Boolean,
         lookupCachedTaskDisplay: (Int) -> Int,
+        isShellTransitionActive: () -> Boolean = { false },
         onTaskReturningToDisplay0: (Int) -> Unit = {}
     ): Int {
         var count = 0
@@ -69,38 +75,84 @@ internal object TaskRelaunchGuardHooks {
                 atmsClass.getMethod("getAllRootTaskInfos")
             }.getOrNull()
 
-            atmsClass.declaredMethods.firstOrNull { m ->
-                m.name == "moveRootTaskToDisplay" &&
-                    m.parameterTypes.size == 2 &&
-                    m.parameterTypes[0] == Int::class.javaPrimitiveType &&
-                    m.parameterTypes[1] == Int::class.javaPrimitiveType
-            }?.let { m ->
-                if (hookMethodSafe(xposed, m) { chain ->
-                        val args = chain.args
-                        val taskId = (args.getOrNull(0) as? Number)?.toInt() ?: -1
-                        val targetDisplayId = (args.getOrNull(1) as? Number)?.toInt() ?: -1
-                        val migrating = taskId > 0 && (
-                            probePhantomDisplay(targetDisplayId) ||
-                                (targetDisplayId == 0 && (
-                                    isPhantomDisplay(lookupCachedTaskDisplay(taskId)) ||
-                                        (hasPhantomDisplays() && isTaskOnPhantomDisplay(chain.thisObject, taskId, probePhantomDisplay))
-                                    ))
-                            )
-                        if (migrating) {
-                            if (targetDisplayId == 0) {
+            for (methodName in arrayOf("moveRootTaskToDisplay", "moveRootTaskToDisplayToBottom")) {
+                atmsClass.declaredMethods.firstOrNull { m ->
+                    m.name == methodName &&
+                        m.parameterTypes.size == 2 &&
+                        m.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                        m.parameterTypes[1] == Int::class.javaPrimitiveType
+                }?.let { m ->
+                    if (hookMethodSafe(xposed, m) { chain ->
+                            val args = chain.args
+                            val taskId = (args.getOrNull(0) as? Number)?.toInt() ?: -1
+                            val targetDisplayId = (args.getOrNull(1) as? Number)?.toInt() ?: -1
+                            val cachedDisplay = lookupCachedTaskDisplay(taskId)
+                            val isPrivilegedCaller = Binder.getCallingUid().let { it == 0 || it == Process.SYSTEM_UID }
+
+                            val isBackgroundReturnRequest = taskId > 0 && isPrivilegedCaller && (
+                                targetDisplayId == StageConstants.DISPLAY_ID_RETURN_D0_BOTTOM ||
+                                    (methodName == "moveRootTaskToDisplayToBottom" && targetDisplayId == 0)
+                                )
+                            if (isBackgroundReturnRequest && (
+                                isPhantomDisplay(cachedDisplay) ||
+                                    (hasPhantomDisplays() && isTaskOnPhantomDisplay(chain.thisObject, taskId, probePhantomDisplay))
+                                )
+                            ) {
                                 onTaskReturningToDisplay0(taskId)
-                            }
-                            markTaskMigrating(taskId)
-                            inPhantomReparent.set(true)
-                            try {
+                                markTaskMigrating(taskId)
+                                if (TaskReturnHooks.silentReturnToDisplay0Background(
+                                        xposed = xposed,
+                                        atms = chain.thisObject,
+                                        taskId = taskId,
+                                        fromDisplayId = cachedDisplay,
+                                        isPhantomDisplay = isPhantomDisplay
+                                    )
+                                ) {
+                                    return@hookMethodSafe null
+                                }
+                                if (methodName == "moveRootTaskToDisplayToBottom") {
+                                    return@hookMethodSafe runInPhantomReparent(taskId) { chain.proceed() }
+                                }
                                 return@hookMethodSafe chain.proceed()
-                            } finally {
-                                inPhantomReparent.set(false)
                             }
-                        }
-                        chain.proceed()
-                    }) {
-                    count++
+
+                            if (taskId > 0 && targetDisplayId > 0 && probePhantomDisplay(targetDisplayId)) {
+                                if (Looper.myLooper() != Looper.getMainLooper()) {
+                                    waitForActiveTransitionBeforeStaging(
+                                        xposed = xposed,
+                                        taskId = taskId,
+                                        targetDisplayId = targetDisplayId,
+                                        isShellTransitionActive = isShellTransitionActive
+                                    )
+                                }
+                                markTaskMigrating(taskId)
+                                if (isPrivilegedCaller && methodName == "moveRootTaskToDisplay" &&
+                                    TaskReturnHooks.silentStageToPhantomDisplay(
+                                        xposed = xposed,
+                                        atms = chain.thisObject,
+                                        taskId = taskId,
+                                        targetDisplayId = targetDisplayId,
+                                        isShellTransitionActive = isShellTransitionActive
+                                    )
+                                ) {
+                                    return@hookMethodSafe null
+                                }
+                                return@hookMethodSafe runInPhantomReparent(taskId) { chain.proceed() }
+                            }
+
+                            if (methodName == "moveRootTaskToDisplay" && targetDisplayId == 0 && taskId > 0 && (
+                                isPhantomDisplay(cachedDisplay) ||
+                                    (hasPhantomDisplays() && isTaskOnPhantomDisplay(chain.thisObject, taskId, probePhantomDisplay))
+                                )
+                            ) {
+                                onTaskReturningToDisplay0(taskId)
+                                return@hookMethodSafe runInPhantomReparent(taskId) { chain.proceed() }
+                            }
+
+                            chain.proceed()
+                        }) {
+                        count++
+                    }
                 }
             }
         }
@@ -193,6 +245,32 @@ internal object TaskRelaunchGuardHooks {
             "[RelaunchGuard] Hooked $count methods (arShouldRelaunch=$arHooked, appCompatShouldRelaunch=$appCompatHooked, deopt=$deoptCount, reflectionOk=$reflectionOk)"
         )
         return count
+    }
+
+    private fun waitForActiveTransitionBeforeStaging(
+        xposed: XposedInterface,
+        taskId: Int,
+        targetDisplayId: Int,
+        isShellTransitionActive: () -> Boolean
+    ) {
+        if (!isShellTransitionActive()) return
+        val start = SystemClock.uptimeMillis()
+        while (isShellTransitionActive() && SystemClock.uptimeMillis() - start < STAGE_TRANSITION_MAX_WAIT_MS) {
+            try {
+                Thread.sleep(STAGE_TRANSITION_POLL_MS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            }
+        }
+        val waitedMs = SystemClock.uptimeMillis() - start
+        if (waitedMs > 0) {
+            xposed.log(
+                Log.INFO,
+                StageConstants.HOOK_TAG,
+                "[RelaunchGuard] Waited ${waitedMs}ms for active transition before staging task #$taskId -> D#$targetDisplayId"
+            )
+        }
     }
 
     private fun handleShouldRelaunchLocked(

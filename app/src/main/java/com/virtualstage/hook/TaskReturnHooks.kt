@@ -48,6 +48,9 @@ internal object TaskReturnHooks {
     @Volatile private var atmsContinueWindowLayoutMethod: Method? = null
     @Volatile private var rwcAnyTaskForIdMethod: Method? = null
     @Volatile private var rwcEnsureActivitiesVisibleMethod: Method? = null
+    @Volatile private var rwcGetDisplayContentMethod: Method? = null
+    @Volatile private var rwcResumeFocusedTasksMethod: Method? = null
+    @Volatile private var dcGetDefaultTdaMethod: Method? = null
     @Volatile private var taskReparentToTdaMethod: Method? = null
     @Volatile private var reqIntentField: Field? = null
     @Volatile private var reqActivityInfoField: Field? = null
@@ -225,6 +228,24 @@ internal object TaskReturnHooks {
                     isAccessible = true
                 }
                 rwcEnsureActivitiesVisibleMethod = rwcClass.getDeclaredMethod("ensureActivitiesVisible").apply {
+                    isAccessible = true
+                }
+                rwcGetDisplayContentMethod = runCatching {
+                    rwcClass.getDeclaredMethod("getDisplayContent", Int::class.javaPrimitiveType!!).apply {
+                        isAccessible = true
+                    }
+                }.getOrElse {
+                    rwcClass.getDeclaredMethod("getDisplayContentOrCreate", Int::class.javaPrimitiveType!!).apply {
+                        isAccessible = true
+                    }
+                }
+                rwcResumeFocusedTasksMethod = runCatching {
+                    rwcClass.getDeclaredMethod("resumeFocusedTasksTopActivities").apply { isAccessible = true }
+                }.getOrNull()
+            }
+            runCatching {
+                val dcClass = Class.forName("com.android.server.wm.DisplayContent", false, cl)
+                dcGetDefaultTdaMethod = dcClass.getDeclaredMethod("getDefaultTaskDisplayArea").apply {
                     isAccessible = true
                 }
             }
@@ -565,6 +586,96 @@ internal object TaskReturnHooks {
                 ?: (safeOptsOriginalField?.get(safeOpts) as? ActivityOptions)
         }.getOrNull()
         return readLaunchDisplayId(opts)
+    }
+
+    fun silentReturnToDisplay0Background(
+        xposed: XposedInterface,
+        atms: Any,
+        taskId: Int,
+        fromDisplayId: Int,
+        isPhantomDisplay: (Int) -> Boolean
+    ): Boolean {
+        val moved = silentReparentToDisplay0Bottom(
+            xposed = xposed,
+            atms = atms,
+            taskId = taskId,
+            fromDisplayId = fromDisplayId,
+            isPhantomDisplay = isPhantomDisplay,
+            isShellTransitionActive = { false },
+            keepLayoutDeferred = false
+        ).moved
+        if (moved) {
+            xposed.log(
+                Log.INFO,
+                StageConstants.HOOK_TAG,
+                "[TaskReturn] Returned task #$taskId from D#$fromDisplayId -> D#0 bottom (reason=background_unstage)"
+            )
+        }
+        return moved
+    }
+
+    fun silentStageToPhantomDisplay(
+        xposed: XposedInterface,
+        atms: Any,
+        taskId: Int,
+        targetDisplayId: Int,
+        isShellTransitionActive: () -> Boolean
+    ): Boolean {
+        if (taskId <= 0 || targetDisplayId <= 0) return false
+        val globalLock = runCatching { atmsGlobalLockField?.get(atms) }.getOrNull() ?: return false
+        val anyTaskMethod = rwcAnyTaskForIdMethod ?: return false
+        val getDcMethod = rwcGetDisplayContentMethod ?: return false
+        val getDcDefaultTdaMethod = dcGetDefaultTdaMethod ?: return false
+        val reparentMethod = taskReparentToTdaMethod ?: return false
+        val deferMethod = atmsDeferWindowLayoutMethod
+        val continueMethod = atmsContinueWindowLayoutMethod
+        val canDefer = deferMethod != null && continueMethod != null
+        val token = Binder.clearCallingIdentity()
+        return try {
+            TaskRelaunchGuardHooks.runInPhantomReparent(taskId) {
+                synchronized(globalLock) {
+                    if (isShellTransitionActive()) return@synchronized false
+                    val rwc = atmsRootWcField?.get(atms) ?: return@synchronized false
+                    val task = anyTaskMethod.invoke(rwc, taskId) ?: return@synchronized false
+                    val fromDisplay = readDisplayId(task)
+                    if (fromDisplay == targetDisplayId) return@synchronized true
+                    val targetDc = getDcMethod.invoke(rwc, targetDisplayId) ?: return@synchronized false
+                    val targetTda = getDcDefaultTdaMethod.invoke(targetDc) ?: return@synchronized false
+                    var deferred = false
+                    try {
+                        if (canDefer) {
+                            deferMethod.invoke(atms)
+                            deferred = true
+                        }
+                        reparentMethod.invoke(task, targetTda, true)
+                        runCatching { rwcResumeFocusedTasksMethod?.invoke(rwc) }
+                        runCatching { rwcEnsureActivitiesVisibleMethod?.invoke(rwc) }
+                    } finally {
+                        if (deferred) {
+                            runCatching { continueMethod?.invoke(atms) }
+                        }
+                    }
+                    val moved = readDisplayId(task) == targetDisplayId
+                    if (moved) {
+                        xposed.log(
+                            Log.INFO,
+                            StageConstants.HOOK_TAG,
+                            "[TaskReturn] Silently staged task #$taskId from D#$fromDisplay -> D#$targetDisplayId"
+                        )
+                    }
+                    moved
+                }
+            }
+        } catch (t: Throwable) {
+            xposed.log(
+                Log.WARN,
+                StageConstants.HOOK_TAG,
+                "[TaskReturn] Silent stage failed for task #$taskId -> D#$targetDisplayId: ${t.message}"
+            )
+            false
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
     }
 
     private fun silentReparentToDisplay0Bottom(

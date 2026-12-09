@@ -178,6 +178,7 @@ class VirtualStageModule : XposedModule() {
             isPhantomDisplay = ::isPhantomDisplayActive,
             probePhantomDisplay = ::isPhantomDisplayOrProbe,
             lookupCachedTaskDisplay = { taskId -> stagedTaskDisplays[taskId] ?: -1 },
+            isShellTransitionActive = ::isShellTransitionActive,
             onTaskReturningToDisplay0 = ::markTaskReturnedCooldown
         )
         startWatchdog()

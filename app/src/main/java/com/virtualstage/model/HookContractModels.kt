@@ -13,6 +13,10 @@ object StageConstants {
     const val DAEMON_APP_ENDPOINT_FILE = ".daemon_endpoint.json"
     const val DAEMON_SYS_ENDPOINT_PATH = "/data/system/virtualstage_daemon_endpoint.json"
 
+    // Internal negative displayId sentinel used by StageDaemon (uid 0) to request
+    // silent background return to Display #0 bottom via TaskRelaunchGuardHooks.
+    const val DISPLAY_ID_RETURN_D0_BOTTOM = -100
+
     // Settings.Global keys readable by app without root; written by system_server / root
     const val SETTING_BEACON = "virtualstage_beacon"
     const val SETTING_CONFIG = "virtualstage_config"

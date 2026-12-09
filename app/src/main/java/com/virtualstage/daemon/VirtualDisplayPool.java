@@ -13,6 +13,7 @@ import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.util.Log;
+import android.view.Display;
 import android.view.Surface;
 import com.virtualstage.model.StageConfig;
 import com.virtualstage.model.StageConstants;
@@ -36,6 +37,8 @@ final class VirtualDisplayPool {
     private static final String TAG = StageConstants.DAEMON_TAG;
     private static final long STAGING_GRACE_MS = 3000L;
     static final long EMPTY_REAP_GRACE_MS = 1000L;
+    private static final long NEW_DISPLAY_STATE_ON_TIMEOUT_MS = 150L;
+    private static final long NEW_DISPLAY_WAKE_SETTLE_MS = 60L;
 
     private final DisplayManager displayManager;
     private final PowerManager powerManager;
@@ -163,6 +166,8 @@ final class VirtualDisplayPool {
         int w = spec[0];
         int h = spec[1];
         int dpi = spec[2];
+        StageSlot newlyCreated = null;
+        int allocatedDisplayId = -1;
         synchronized (vdLock) {
             for (StageSlot slot : slots.values()) {
                 if (slot.ownerTaskId <= 0 && slot.width == w && slot.height == h && slot.dpi == dpi) {
@@ -181,7 +186,36 @@ final class VirtualDisplayPool {
             created.ownerTaskId = taskId;
             created.stagingDeadlineMs = deadline;
             created.emptySinceMs = 0L;
-            return created.displayId;
+            newlyCreated = created;
+            allocatedDisplayId = created.displayId;
+        }
+        if (newlyCreated != null) {
+            awaitNewlyCreatedDisplaySettled(newlyCreated);
+        }
+        return allocatedDisplayId;
+    }
+
+    private void awaitNewlyCreatedDisplaySettled(StageSlot slot) {
+        long deadline = System.currentTimeMillis() + NEW_DISPLAY_STATE_ON_TIMEOUT_MS;
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                Display display = slot.virtualDisplay.getDisplay();
+                if (display != null && display.getState() == Display.STATE_ON) {
+                    break;
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                Thread.sleep(15L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        try {
+            Thread.sleep(NEW_DISPLAY_WAKE_SETTLE_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
