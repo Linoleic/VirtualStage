@@ -168,6 +168,7 @@ class VirtualStageModule : XposedModule() {
             lookupStagedTaskByPackage = { pkg ->
                 stagedTaskPackages.entries.firstOrNull { it.value == pkg }?.key ?: -1
             },
+            isStagedUid = { uid -> uid in stagedUids },
             isShellTransitionActive = ::isShellTransitionActive,
             onTaskReturned = ::onTaskReturnedToDisplay0
         )

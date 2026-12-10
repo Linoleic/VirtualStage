@@ -1,6 +1,7 @@
 package com.virtualstage.hook
 
 import android.app.ActivityOptions
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Binder
@@ -33,6 +34,9 @@ internal object TaskReturnHooks {
     @Volatile private var moveRootTaskToDisplayMethod: Method? = null
     @Volatile private var getAllRootTaskInfosMethod: Method? = null
     @Volatile private var taskIdField: Field? = null
+    @Volatile private var taskEffectiveUidField: Field? = null
+    @Volatile private var taskRealActivityField: Field? = null
+    @Volatile private var taskOrigActivityField: Field? = null
     @Volatile private var starterServiceField: Field? = null
     @Volatile private var starterSourceField: Field? = null
     @Volatile private var starterOptionsField: Field? = null
@@ -40,6 +44,10 @@ internal object TaskReturnHooks {
     @Volatile private var starterPreferredTdaField: Field? = null
     @Volatile private var starterLaunchParamsField: Field? = null
     @Volatile private var starterTargetRootTaskField: Field? = null
+    @Volatile private var starterCallingUidField: Field? = null
+    @Volatile private var starterRealCallingUidField: Field? = null
+    @Volatile private var starterRequestField: Field? = null
+    @Volatile private var starterStartActivityField: Field? = null
     @Volatile private var getDefaultTdaMethod: Method? = null
     @Volatile private var launchParamsPreferredTdaField: Field? = null
     @Volatile private var atmsGlobalLockField: Field? = null
@@ -55,12 +63,18 @@ internal object TaskReturnHooks {
     @Volatile private var reqIntentField: Field? = null
     @Volatile private var reqActivityInfoField: Field? = null
     @Volatile private var reqCallingPackageField: Field? = null
+    @Volatile private var reqCallingUidField: Field? = null
+    @Volatile private var reqRealCallingUidField: Field? = null
+    @Volatile private var reqOriginatingPendingIntentField: Field? = null
     @Volatile private var reqResultToField: Field? = null
     @Volatile private var reqInTaskField: Field? = null
     @Volatile private var reqActivityOptionsField: Field? = null
     @Volatile private var safeOptsGetOriginalMethod: Method? = null
     @Volatile private var safeOptsOriginalField: Field? = null
     @Volatile private var arForTokenLockedMethod: Method? = null
+    @Volatile private var arGetUidMethod: Method? = null
+    @Volatile private var arPackageNameField: Field? = null
+    @Volatile private var arInfoField: Field? = null
     @Volatile private var wcGetSurfaceControlMethod: Method? = null
     @Volatile private var txHideMethod: Method? = null
     @Volatile private var txShowMethod: Method? = null
@@ -73,6 +87,7 @@ internal object TaskReturnHooks {
         isPhantomDisplay: (Int) -> Boolean,
         lookupCachedTaskDisplay: (Int) -> Int,
         lookupStagedTaskByPackage: (String) -> Int = { -1 },
+        isStagedUid: (Int) -> Boolean = { false },
         isShellTransitionActive: () -> Boolean = { false },
         onTaskReturned: (Int, String) -> Unit
     ): Int {
@@ -213,6 +228,9 @@ internal object TaskReturnHooks {
         }.getOrNull()
         if (starterClass != null && taskClass != null) {
             taskIdField = runCatching { taskClass.getDeclaredField("mTaskId").apply { isAccessible = true } }.getOrNull()
+            taskEffectiveUidField = findFieldDeep(taskClass, "effectiveUid")
+            taskRealActivityField = findFieldDeep(taskClass, "realActivity")
+            taskOrigActivityField = findFieldDeep(taskClass, "origActivity")
             starterServiceField = runCatching { starterClass.getDeclaredField("mService").apply { isAccessible = true } }.getOrNull()
             starterSourceField = runCatching { starterClass.getDeclaredField("mSourceRecord").apply { isAccessible = true } }.getOrNull()
             starterOptionsField = runCatching { starterClass.getDeclaredField("mOptions").apply { isAccessible = true } }.getOrNull()
@@ -220,6 +238,10 @@ internal object TaskReturnHooks {
             starterPreferredTdaField = runCatching { starterClass.getDeclaredField("mPreferredTaskDisplayArea").apply { isAccessible = true } }.getOrNull()
             starterLaunchParamsField = runCatching { starterClass.getDeclaredField("mLaunchParams").apply { isAccessible = true } }.getOrNull()
             starterTargetRootTaskField = runCatching { starterClass.getDeclaredField("mTargetRootTask").apply { isAccessible = true } }.getOrNull()
+            starterCallingUidField = findFieldDeep(starterClass, "mCallingUid")
+            starterRealCallingUidField = findFieldDeep(starterClass, "mRealCallingUid")
+            starterRequestField = findFieldDeep(starterClass, "mRequest")
+            starterStartActivityField = findFieldDeep(starterClass, "mStartActivity")
 
             runCatching {
                 val rwcClass = Class.forName("com.android.server.wm.RootWindowContainer", false, cl)
@@ -262,6 +284,9 @@ internal object TaskReturnHooks {
                 reqIntentField = findFieldDeep(reqClass, "intent")
                 reqActivityInfoField = findFieldDeep(reqClass, "activityInfo")
                 reqCallingPackageField = findFieldDeep(reqClass, "callingPackage")
+                reqCallingUidField = findFieldDeep(reqClass, "callingUid")
+                reqRealCallingUidField = findFieldDeep(reqClass, "realCallingUid")
+                reqOriginatingPendingIntentField = findFieldDeep(reqClass, "originatingPendingIntent")
                 reqResultToField = findFieldDeep(reqClass, "resultTo")
                 reqInTaskField = findFieldDeep(reqClass, "inTask")
                 reqActivityOptionsField = findFieldDeep(reqClass, "activityOptions")
@@ -282,6 +307,11 @@ internal object TaskReturnHooks {
                 arForTokenLockedMethod = arClass.getDeclaredMethod("forTokenLocked", IBinder::class.java).apply {
                     isAccessible = true
                 }
+                arGetUidMethod = runCatching {
+                    arClass.getDeclaredMethod("getUid").apply { isAccessible = true }
+                }.getOrNull()
+                arPackageNameField = findFieldDeep(arClass, "packageName")
+                arInfoField = findFieldDeep(arClass, "info")
             }
             runCatching {
                 val safeOptsClass = Class.forName("com.android.server.wm.SafeActivityOptions", false, cl)
@@ -312,7 +342,18 @@ internal object TaskReturnHooks {
                             val sourceDisplay = if (sourceRecord != null) readDisplayId(sourceRecord) else -1
                             val options = runCatching { starterOptionsField?.get(chain.thisObject) as? ActivityOptions }.getOrNull()
                             val requestedDisplay = readLaunchDisplayId(options)
-                            if (!isPhantomDisplay(sourceDisplay) && !isPhantomDisplay(requestedDisplay)) {
+                            val startRecord = chain.args.getOrNull(0)
+                            val targetTask = chain.args.getOrNull(2)
+                            if (!shouldKeepStarterOnPhantomDisplay(
+                                    starter = chain.thisObject,
+                                    startRecord = startRecord,
+                                    targetTask = targetTask,
+                                    sourceIsPhantom = isPhantomDisplay(sourceDisplay),
+                                    requestedDisplay = requestedDisplay,
+                                    isPhantomDisplay = isPhantomDisplay,
+                                    isStagedUid = isStagedUid
+                                )
+                            ) {
                                 if (redirectStarterToDefaultDisplay(chain.thisObject, isPhantomDisplay)) {
                                     if (requestedDisplay > 0) {
                                         runCatching { options?.setLaunchDisplayId(Display.DEFAULT_DISPLAY) }
@@ -346,7 +387,16 @@ internal object TaskReturnHooks {
                             val sourceDisplay = if (sourceRecord != null) readDisplayId(sourceRecord) else -1
                             val options = runCatching { starterOptionsField?.get(chain.thisObject) as? ActivityOptions }.getOrNull()
                             val requestedDisplay = readLaunchDisplayId(options)
-                            if (!isPhantomDisplay(sourceDisplay) && !isPhantomDisplay(requestedDisplay)) {
+                            if (!shouldKeepStarterOnPhantomDisplay(
+                                    starter = chain.thisObject,
+                                    startRecord = null,
+                                    targetTask = targetTask,
+                                    sourceIsPhantom = isPhantomDisplay(sourceDisplay),
+                                    requestedDisplay = requestedDisplay,
+                                    isPhantomDisplay = isPhantomDisplay,
+                                    isStagedUid = isStagedUid
+                                )
+                            ) {
                                 val taskId = runCatching { taskIdField?.getInt(targetTask) ?: -1 }.getOrDefault(-1)
                                 val atms = runCatching { starterServiceField?.get(chain.thisObject) }.getOrNull()
                                 if (taskId > 0 && atms != null) {
@@ -388,11 +438,20 @@ internal object TaskReturnHooks {
                             val callingPkg = runCatching { reqCallingPackageField?.get(req) as? String }.getOrNull()
                             if (!targetPkg.isNullOrEmpty() && targetPkg != callingPkg) {
                                 val sourceDisplay = readSourceDisplayFromToken(resultTo)
-                                val fromStagedCaller = resultTo != null && sourceDisplay < 0 &&
-                                    callingPkg != null && lookupStagedTaskByPackage(callingPkg) > 0
+                                val hasPendingIntent = runCatching {
+                                    reqOriginatingPendingIntentField?.get(req) != null
+                                }.getOrDefault(false)
+                                val realUid = readIntField(reqRealCallingUidField, req)
+                                val callUid = readIntField(reqCallingUidField, req)
+                                val effectiveCallerUid = if (realUid >= 0) realUid else callUid
                                 val requestedDisplay = readSafeActivityOptionsDisplayId(
                                     runCatching { reqActivityOptionsField?.get(req) }.getOrNull()
                                 )
+                                val fromStagedCaller = requestedDisplay != Display.DEFAULT_DISPLAY && !hasPendingIntent && (
+                                    (resultTo != null && sourceDisplay < 0 &&
+                                        callingPkg != null && lookupStagedTaskByPackage(callingPkg) > 0) ||
+                                        isStagedUid(effectiveCallerUid)
+                                    )
                                 if (!isPhantomDisplay(sourceDisplay) && !fromStagedCaller && !isPhantomDisplay(requestedDisplay)) {
                                     val stagedTaskId = lookupStagedTaskByPackage(targetPkg)
                                     if (stagedTaskId > 0) {
@@ -560,6 +619,88 @@ internal object TaskReturnHooks {
             c = c.superclass
         }
         return null
+    }
+
+    private fun shouldKeepStarterOnPhantomDisplay(
+        starter: Any,
+        startRecord: Any?,
+        targetTask: Any?,
+        sourceIsPhantom: Boolean,
+        requestedDisplay: Int,
+        isPhantomDisplay: (Int) -> Boolean,
+        isStagedUid: (Int) -> Boolean
+    ): Boolean {
+        val requestedIsPhantom = isPhantomDisplay(requestedDisplay)
+        if (sourceIsPhantom || requestedIsPhantom) return true
+        val req = runCatching { starterRequestField?.get(starter) }.getOrNull()
+        val hasPendingIntent = req != null && runCatching {
+            reqOriginatingPendingIntentField?.get(req) != null
+        }.getOrDefault(false)
+        val realUid = readIntField(starterRealCallingUidField, starter)
+            .takeIf { it >= 0 }
+            ?: readIntField(reqRealCallingUidField, req)
+        val callUid = readIntField(starterCallingUidField, starter)
+            .takeIf { it >= 0 }
+            ?: readIntField(reqCallingUidField, req)
+        val effectiveCallerUid = if (realUid >= 0) realUid else callUid
+
+        val record = startRecord ?: runCatching { starterStartActivityField?.get(starter) }.getOrNull()
+        val targetUid = readTaskEffectiveUid(targetTask)
+            .takeIf { it >= 0 }
+            ?: readRecordUid(record)
+        val callingPkg = if (req != null) {
+            runCatching { reqCallingPackageField?.get(req) as? String }.getOrNull()
+        } else {
+            null
+        }
+        val targetPkg = readTaskPackageName(targetTask)
+            ?: readRecordPackageName(record)
+            ?: if (req != null) resolveRequestTargetPackage(req) else null
+
+        return TaskReturnPolicy.shouldKeepOnPhantomDisplay(
+            sourceIsPhantom = false,
+            requestedDisplayId = requestedDisplay,
+            requestedIsPhantom = false,
+            hasOriginatingPendingIntent = hasPendingIntent,
+            effectiveCallerUid = effectiveCallerUid,
+            targetUid = targetUid,
+            callingPackage = callingPkg,
+            targetPackage = targetPkg,
+            isCallerUidStaged = effectiveCallerUid >= 0 && isStagedUid(effectiveCallerUid)
+        )
+    }
+
+    private fun readIntField(field: Field?, target: Any?): Int {
+        if (field == null || target == null) return -1
+        return runCatching { field.getInt(target) }.getOrDefault(-1)
+    }
+
+    private fun readTaskEffectiveUid(task: Any?): Int {
+        if (task == null) return -1
+        return readIntField(taskEffectiveUidField, task)
+    }
+
+    private fun readTaskPackageName(task: Any?): String? {
+        if (task == null) return null
+        val real = runCatching { (taskRealActivityField?.get(task) as? ComponentName)?.packageName }.getOrNull()
+        if (!real.isNullOrEmpty()) return real
+        return runCatching { (taskOrigActivityField?.get(task) as? ComponentName)?.packageName }.getOrNull()
+    }
+
+    private fun readRecordUid(record: Any?): Int {
+        if (record == null) return -1
+        val viaMethod = runCatching { (arGetUidMethod?.invoke(record) as? Number)?.toInt() ?: -1 }.getOrDefault(-1)
+        if (viaMethod >= 0) return viaMethod
+        return runCatching {
+            (arInfoField?.get(record) as? ActivityInfo)?.applicationInfo?.uid ?: -1
+        }.getOrDefault(-1)
+    }
+
+    private fun readRecordPackageName(record: Any?): String? {
+        if (record == null) return null
+        val pkg = runCatching { arPackageNameField?.get(record) as? String }.getOrNull()
+        if (!pkg.isNullOrEmpty()) return pkg
+        return runCatching { (arInfoField?.get(record) as? ActivityInfo)?.packageName }.getOrNull()
     }
 
     private fun resolveRequestTargetPackage(req: Any): String? {
