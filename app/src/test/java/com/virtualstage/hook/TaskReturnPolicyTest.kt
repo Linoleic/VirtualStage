@@ -103,4 +103,40 @@ class TaskReturnPolicyTest {
             )
         )
     }
+
+    @Test
+    fun sourceOnDisplay0ReturnsToDisplay0EvenWhenUidMatchesOrStaged() {
+        assertFalse(
+            TaskReturnPolicy.shouldKeepOnPhantomDisplay(
+                sourceIsPhantom = false,
+                requestedDisplayId = -1,
+                requestedIsPhantom = false,
+                hasOriginatingPendingIntent = false,
+                effectiveCallerUid = 10428,
+                targetUid = 10428,
+                callingPackage = "io.dcloud.H576E6CC7",
+                targetPackage = "io.dcloud.H576E6CC7",
+                isCallerUidStaged = true,
+                sourceDisplayId = 0
+            )
+        )
+    }
+
+    @Test
+    fun sourceOnDisplay0WithExplicitPhantomDisplayStaysOnPhantomDisplay() {
+        assertTrue(
+            TaskReturnPolicy.shouldKeepOnPhantomDisplay(
+                sourceIsPhantom = false,
+                requestedDisplayId = 7,
+                requestedIsPhantom = true,
+                hasOriginatingPendingIntent = false,
+                effectiveCallerUid = 10428,
+                targetUid = 10428,
+                callingPackage = "io.dcloud.H576E6CC7",
+                targetPackage = "io.dcloud.H576E6CC7",
+                isCallerUidStaged = true,
+                sourceDisplayId = 0
+            )
+        )
+    }
 }

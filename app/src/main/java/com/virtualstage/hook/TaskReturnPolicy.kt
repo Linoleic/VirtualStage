@@ -27,9 +27,11 @@ internal object TaskReturnPolicy {
         targetUid: Int,
         callingPackage: String?,
         targetPackage: String?,
-        isCallerUidStaged: Boolean
+        isCallerUidStaged: Boolean,
+        sourceDisplayId: Int = -1
     ): Boolean {
         if (sourceIsPhantom || requestedIsPhantom) return true
+        if (sourceDisplayId == DEFAULT_DISPLAY_ID) return false
         if (requestedDisplayId == DEFAULT_DISPLAY_ID) return false
         if (hasOriginatingPendingIntent) return false
 

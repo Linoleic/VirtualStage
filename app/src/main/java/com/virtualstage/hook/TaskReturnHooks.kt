@@ -348,7 +348,7 @@ internal object TaskReturnHooks {
                                     starter = chain.thisObject,
                                     startRecord = startRecord,
                                     targetTask = targetTask,
-                                    sourceIsPhantom = isPhantomDisplay(sourceDisplay),
+                                    sourceDisplay = sourceDisplay,
                                     requestedDisplay = requestedDisplay,
                                     isPhantomDisplay = isPhantomDisplay,
                                     isStagedUid = isStagedUid
@@ -391,7 +391,7 @@ internal object TaskReturnHooks {
                                     starter = chain.thisObject,
                                     startRecord = null,
                                     targetTask = targetTask,
-                                    sourceIsPhantom = isPhantomDisplay(sourceDisplay),
+                                    sourceDisplay = sourceDisplay,
                                     requestedDisplay = requestedDisplay,
                                     isPhantomDisplay = isPhantomDisplay,
                                     isStagedUid = isStagedUid
@@ -447,11 +447,11 @@ internal object TaskReturnHooks {
                                 val requestedDisplay = readSafeActivityOptionsDisplayId(
                                     runCatching { reqActivityOptionsField?.get(req) }.getOrNull()
                                 )
-                                val fromStagedCaller = requestedDisplay != Display.DEFAULT_DISPLAY && !hasPendingIntent && (
-                                    (resultTo != null && sourceDisplay < 0 &&
-                                        callingPkg != null && lookupStagedTaskByPackage(callingPkg) > 0) ||
-                                        isStagedUid(effectiveCallerUid)
-                                    )
+                                val fromStagedCaller = requestedDisplay != Display.DEFAULT_DISPLAY && !hasPendingIntent &&
+                                    sourceDisplay < 0 && (
+                                        (resultTo != null && callingPkg != null && lookupStagedTaskByPackage(callingPkg) > 0) ||
+                                            isStagedUid(effectiveCallerUid)
+                                        )
                                 if (!isPhantomDisplay(sourceDisplay) && !fromStagedCaller && !isPhantomDisplay(requestedDisplay)) {
                                     val stagedTaskId = lookupStagedTaskByPackage(targetPkg)
                                     if (stagedTaskId > 0) {
@@ -625,13 +625,15 @@ internal object TaskReturnHooks {
         starter: Any,
         startRecord: Any?,
         targetTask: Any?,
-        sourceIsPhantom: Boolean,
+        sourceDisplay: Int,
         requestedDisplay: Int,
         isPhantomDisplay: (Int) -> Boolean,
         isStagedUid: (Int) -> Boolean
     ): Boolean {
+        val sourceIsPhantom = isPhantomDisplay(sourceDisplay)
         val requestedIsPhantom = isPhantomDisplay(requestedDisplay)
         if (sourceIsPhantom || requestedIsPhantom) return true
+        if (sourceDisplay == Display.DEFAULT_DISPLAY) return false
         val req = runCatching { starterRequestField?.get(starter) }.getOrNull()
         val hasPendingIntent = req != null && runCatching {
             reqOriginatingPendingIntentField?.get(req) != null
@@ -666,7 +668,8 @@ internal object TaskReturnHooks {
             targetUid = targetUid,
             callingPackage = callingPkg,
             targetPackage = targetPkg,
-            isCallerUidStaged = effectiveCallerUid >= 0 && isStagedUid(effectiveCallerUid)
+            isCallerUidStaged = effectiveCallerUid >= 0 && isStagedUid(effectiveCallerUid),
+            sourceDisplayId = sourceDisplay
         )
     }
 
