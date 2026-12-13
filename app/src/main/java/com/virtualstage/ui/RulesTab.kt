@@ -19,6 +19,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -31,11 +32,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -44,6 +47,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhonelinkLock
+import androidx.compose.material.icons.rounded.PhonelinkSetup
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -137,8 +141,11 @@ private const val GITHUB_REPO_URL = "https://github.com/Linoleic/VirtualStage"
 fun RulesTab(
     isWide: Boolean,
     config: StageConfig,
+    blackoutCountdownSec: Int = 0,
     onChange: (StageConfig) -> Unit,
     onResetDefaults: () -> Unit,
+    onTestBlackout5s: () -> Unit = {},
+    onToggleBlackout: () -> Unit = {},
     onNotificationPermissionGranted: () -> Unit = {}
 ) {
     var showResetDialog by remember { mutableStateOf(false) }
@@ -181,7 +188,10 @@ fun RulesTab(
                 item {
                     PowerAndLockCard(
                         config = config,
+                        blackoutCountdownSec = blackoutCountdownSec,
                         onChange = onChange,
+                        onTestBlackout5s = onTestBlackout5s,
+                        onToggleBlackout = onToggleBlackout,
                         onNotificationPermissionGranted = onNotificationPermissionGranted
                     )
                 }
@@ -238,7 +248,10 @@ fun RulesTab(
 @Composable
 private fun PowerAndLockCard(
     config: StageConfig,
+    blackoutCountdownSec: Int = 0,
     onChange: (StageConfig) -> Unit,
+    onTestBlackout5s: () -> Unit = {},
+    onToggleBlackout: () -> Unit = {},
     onNotificationPermissionGranted: () -> Unit
 ) {
     val context = LocalContext.current
@@ -445,6 +458,72 @@ private fun PowerAndLockCard(
                             enabled = !planAOverridesPowerKey,
                             onCheckedChange = { onChange(config.copy(powerKeyBlackoutOnWhitelistFront = it)) }
                         )
+                        SettingsDivider()
+                        Spacer(Modifier.height(4.dp))
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val testLabel = if (blackoutCountdownSec > 0) {
+                                stringResource(R.string.action_testing_blackout_countdown, blackoutCountdownSec)
+                            } else {
+                                stringResource(R.string.action_test_blackout_5s)
+                            }
+                            val toggleLabel = stringResource(R.string.action_toggle_blackout)
+                            val fontScale = LocalConfiguration.current.fontScale
+                            val stackButtons = maxWidth < 290.dp || fontScale > 1.1f ||
+                                (maxWidth < 360.dp && (testLabel.length > 10 || toggleLabel.length > 10))
+                            val btnPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+
+                            if (stackButtons) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = onTestBlackout5s,
+                                        enabled = blackoutCountdownSec == 0,
+                                        contentPadding = btnPadding,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.Rounded.Bedtime, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(text = testLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    OutlinedButton(
+                                        onClick = onToggleBlackout,
+                                        contentPadding = btnPadding,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.Rounded.PhonelinkSetup, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(text = toggleLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = onTestBlackout5s,
+                                        enabled = blackoutCountdownSec == 0,
+                                        contentPadding = btnPadding,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Rounded.Bedtime, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(text = testLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    OutlinedButton(
+                                        onClick = onToggleBlackout,
+                                        contentPadding = btnPadding,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Rounded.PhonelinkSetup, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(text = toggleLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

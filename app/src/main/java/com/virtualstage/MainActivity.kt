@@ -303,12 +303,9 @@ private fun VirtualStageScreen(vm: MainViewModel = viewModel()) {
                             sessionHistory = state.sessionHistory,
                             config = state.config,
                             isStartingDaemon = state.isStartingDaemon,
-                            blackoutCountdownSec = state.blackoutCountdownSec,
                             onStartDaemon = vm::startDaemon,
                             onEnsureVd = vm::ensureVd,
                             onReleaseVd = vm::releaseVd,
-                            onTestBlackout5s = vm::testBlackout5s,
-                            onToggleBlackout = vm::toggleBlackout,
                             onExitBlackout = vm::exitBlackout,
                             onStageTask = vm::stageTask,
                             onUnstageTask = { tid, bringToFront -> vm.unstageTask(tid, bringToFront) },
@@ -337,8 +334,11 @@ private fun VirtualStageScreen(vm: MainViewModel = viewModel()) {
                         MainTab.RULES -> RulesTab(
                             isWide = isWide,
                             config = state.config,
+                            blackoutCountdownSec = state.blackoutCountdownSec,
                             onChange = { vm.updateConfig(it) },
                             onResetDefaults = vm::resetRules,
+                            onTestBlackout5s = vm::testBlackout5s,
+                            onToggleBlackout = vm::toggleBlackout,
                             onNotificationPermissionGranted = vm::triggerRefresh
                         )
                     }
