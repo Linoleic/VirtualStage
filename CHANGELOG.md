@@ -5,6 +5,36 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first, grouped under ### 新增 / ### 变更 / ### 修复 and ### Added / ### Changed / ### Fixed.
 -->
 
+## v0.2.7 - 2026-12-13
+
+**中文**
+
+### 新增
+
+- **悬浮小窗支持默认开启触摸交互（#6）**：在「设置 → 虚拟屏与悬浮窗」中新增可选开关（默认关闭），开启后弹出悬浮小窗默认即可直接触摸操作，点击按钮仍可随时切换锁定，且同屏重载时保留当前已切换状态。
+
+### 变更
+
+- **重构设置页 UI 并精简控制台入口**：按功能分组为 Material 3 Expressive 卡片，精简说明文案并升级「关于」卡片图标与徽章布局；将控制台底部的「5 秒熄屏测试」与「仅熄灭物理屏」收纳至设置页「仅熄灭屏幕（兼容模式）」折叠区。
+
+### 修复
+
+- **修复部分应用在虚拟屏内通过 `ApplicationContext` 跳转新页面时被误拉回主屏（#4）**：对已挂起应用无来源 Activity 的同包内部跳转保持留在当前虚拟屏，同时保留来自主屏源 Activity 的跨应用正常返回行为。
+
+**English**
+
+### Added
+
+- **Opt-in floating preview touch-on-open (#6)**: Added a toggle under *Settings → Virtual Display & Floating Preview* (off by default) to open floating previews directly in touch mode while still allowing one-tap lock toggling and preserving the toggled state across same-display restarts.
+
+### Changed
+
+- **Redesign Settings UI and streamline Console controls**: Reorganized Settings into Material 3 Expressive cards with tighter copy and an icon/badge About header, and moved the *5s Screen-Off Test* and *Physical Screen Off* actions from the Console into the collapsible *Screen-Off Compatibility* drawer in Settings.
+
+### Fixed
+
+- **Keep in-app `ApplicationContext` self-launches on the virtual display (#4)**: Staged apps launching internal activities without a source Activity now stay on their assigned virtual display, while preserving normal foreground return when launched from a Display #0 source Activity.
+
 ## v0.2.6 - 2026-12-09
 
 **中文**
