@@ -14,9 +14,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -33,20 +37,34 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhonelinkLock
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -64,9 +82,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -159,9 +185,14 @@ fun RulesTab(
                         onNotificationPermissionGranted = onNotificationPermissionGranted
                     )
                 }
-                item { BlackoutFallbackCard(config = config, onChange = onChange) }
-                item { BackupRestoreCard(config = config, onImportConfig = onChange) }
-                item { AboutCard() }
+                item { VirtualDisplayAndFloatingCard(config = config, onChange = onChange) }
+                item {
+                    ConfigManagementCard(
+                        config = config,
+                        onImportConfig = onChange,
+                        onRequestReset = { showResetDialog = true }
+                    )
+                }
             }
             LazyColumn(
                 modifier = Modifier.weight(1f),
@@ -169,17 +200,8 @@ fun RulesTab(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item { SafetyCard(config = config, onChange = onChange) }
-                item { VirtualDisplayCard(config = config, onChange = onChange) }
-                item { FloatingPreviewCard() }
                 item { AppearanceCard() }
-                item {
-                    OutlinedButton(
-                        onClick = { showResetDialog = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(stringResource(R.string.action_reset_defaults))
-                    }
-                }
+                item { AboutCard() }
             }
         }
     } else {
@@ -197,20 +219,16 @@ fun RulesTab(
                     onNotificationPermissionGranted = onNotificationPermissionGranted
                 )
             }
-            item { BlackoutFallbackCard(config = config, onChange = onChange) }
+            item { VirtualDisplayAndFloatingCard(config = config, onChange = onChange) }
             item { SafetyCard(config = config, onChange = onChange) }
-            item { VirtualDisplayCard(config = config, onChange = onChange) }
-            item { FloatingPreviewCard() }
             item { AppearanceCard() }
             item {
-                OutlinedButton(
-                    onClick = { showResetDialog = true },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(stringResource(R.string.action_reset_defaults))
-                }
+                ConfigManagementCard(
+                    config = config,
+                    onImportConfig = onChange,
+                    onRequestReset = { showResetDialog = true }
+                )
             }
-            item { BackupRestoreCard(config = config, onImportConfig = onChange) }
             item { AboutCard() }
             item { Spacer(Modifier.height(12.dp)) }
         }
@@ -272,23 +290,24 @@ private fun PowerAndLockCard(
         }
     }
 
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = stringResource(R.string.rules_section_power_lock),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
+    val planAOverridesPowerKey = config.lockScreenKeepAlive && config.powerKeyStageAndLock
+    var blackoutExpanded by remember(planAOverridesPowerKey) { mutableStateOf(!planAOverridesPowerKey) }
+
+    SettingsCard {
+        SettingsSectionHeader(
+            icon = Icons.Rounded.PhonelinkLock,
+            title = stringResource(R.string.rules_section_power_lock),
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            iconTint = MaterialTheme.colorScheme.onPrimaryContainer
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             RuleToggleItem(
                 title = stringResource(R.string.rule_lock_keep_alive_title),
                 description = stringResource(R.string.rule_lock_keep_alive_desc),
                 checked = config.lockScreenKeepAlive,
                 onCheckedChange = { onChange(config.copy(lockScreenKeepAlive = it)) }
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            SettingsDivider()
             RuleToggleItem(
                 title = stringResource(R.string.rule_power_stage_lock_title),
                 description = stringResource(R.string.rule_power_stage_lock_desc),
@@ -296,21 +315,21 @@ private fun PowerAndLockCard(
                 enabled = config.lockScreenKeepAlive,
                 onCheckedChange = { onChange(config.copy(powerKeyStageAndLock = it)) }
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            SettingsDivider()
             RuleToggleItem(
                 title = stringResource(R.string.rule_auto_leave_title),
                 description = stringResource(R.string.rule_auto_leave_desc),
                 checked = config.autoStageOnLeave,
                 onCheckedChange = { onChange(config.copy(autoStageOnLeave = it)) }
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            SettingsDivider()
             RuleToggleItem(
                 title = stringResource(R.string.rule_mute_staged_title),
                 description = stringResource(R.string.rule_mute_staged_desc),
                 checked = config.muteStagedApps,
                 onCheckedChange = { onChange(config.copy(muteStagedApps = it)) }
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            SettingsDivider()
             RuleToggleItem(
                 title = stringResource(R.string.rule_persistent_notif_title),
                 description = stringResource(R.string.rule_persistent_notif_desc),
@@ -322,113 +341,111 @@ private fun PowerAndLockCard(
                     }
                 }
             )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPerm) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPerm) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { requestOrOpenNotifPermission() }
+            ) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { requestOrOpenNotifPermission() }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    Icon(
+                        imageVector = Icons.Rounded.NotificationsOff,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.NotificationsOff,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.notif_permission_missing_title),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = stringResource(R.string.notif_permission_missing_desc),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
                         Text(
-                            text = stringResource(R.string.notif_permission_action_grant),
+                            text = stringResource(R.string.notif_permission_missing_title),
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = stringResource(R.string.notif_permission_missing_desc),
+                            style = MaterialTheme.typography.bodySmall
                         )
                     }
+                    Text(
+                        text = stringResource(R.string.notif_permission_action_grant),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun BlackoutFallbackCard(
-    config: StageConfig,
-    onChange: (StageConfig) -> Unit
-) {
-    val planAOverridesPowerKey = config.lockScreenKeepAlive && config.powerKeyStageAndLock
-    var expanded by remember(planAOverridesPowerKey) { mutableStateOf(!planAOverridesPowerKey) }
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { expanded = !expanded },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { blackoutExpanded = !blackoutExpanded }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.rules_section_blackout),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (planAOverridesPowerKey) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
-                            text = stringResource(R.string.rules_blackout_overridden_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
+                            text = stringResource(R.string.rules_section_blackout),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (planAOverridesPowerKey) {
+                            Text(
+                                text = stringResource(R.string.rules_blackout_overridden_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = if (blackoutExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = stringResource(R.string.rules_blackout_expand_cd),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                AnimatedVisibility(visible = blackoutExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        RuleToggleItem(
+                            title = stringResource(R.string.rule_blackout_staged_title),
+                            description = stringResource(R.string.rule_blackout_staged_desc),
+                            checked = config.powerKeyBlackoutOnStaged,
+                            enabled = !planAOverridesPowerKey,
+                            onCheckedChange = { onChange(config.copy(powerKeyBlackoutOnStaged = it)) }
+                        )
+                        SettingsDivider()
+                        RuleToggleItem(
+                            title = stringResource(R.string.rule_blackout_front_title),
+                            description = stringResource(R.string.rule_blackout_front_desc),
+                            checked = config.powerKeyBlackoutOnWhitelistFront,
+                            enabled = !planAOverridesPowerKey,
+                            onCheckedChange = { onChange(config.copy(powerKeyBlackoutOnWhitelistFront = it)) }
                         )
                     }
-                }
-                Icon(
-                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = stringResource(R.string.rules_blackout_expand_cd),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            AnimatedVisibility(visible = expanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    RuleToggleItem(
-                        title = stringResource(R.string.rule_blackout_staged_title),
-                        description = stringResource(R.string.rule_blackout_staged_desc),
-                        checked = config.powerKeyBlackoutOnStaged,
-                        enabled = !planAOverridesPowerKey,
-                        onCheckedChange = { onChange(config.copy(powerKeyBlackoutOnStaged = it)) }
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                    RuleToggleItem(
-                        title = stringResource(R.string.rule_blackout_front_title),
-                        description = stringResource(R.string.rule_blackout_front_desc),
-                        checked = config.powerKeyBlackoutOnWhitelistFront,
-                        enabled = !planAOverridesPowerKey,
-                        onCheckedChange = { onChange(config.copy(powerKeyBlackoutOnWhitelistFront = it)) }
-                    )
                 }
             }
         }
@@ -446,152 +463,148 @@ private fun SafetyCard(
         sliderBat = config.minBatteryPercent.coerceIn(0, 50).toFloat()
     }
 
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    SettingsCard {
+        SettingsSectionHeader(
+            icon = Icons.Rounded.Shield,
+            title = stringResource(R.string.rules_section_safety),
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            iconTint = MaterialTheme.colorScheme.onTertiaryContainer
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = stringResource(R.string.rules_section_safety),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+                text = stringResource(R.string.rule_timeout_title),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium
             )
+            Text(
+                text = stringResource(R.string.rule_timeout_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                TIMEOUT_PRESETS.forEach { minutes ->
+                    FilterChip(
+                        selected = config.blackoutTimeoutMinutes == minutes,
+                        onClick = { onChange(config.copy(blackoutTimeoutMinutes = minutes)) },
+                        label = { Text(stringResource(R.string.timeout_minutes, minutes)) }
+                    )
+                }
+            }
+        }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        SettingsDivider()
+
+        Column {
+            val previewBat = ((sliderBat / 5f).roundToInt() * 5).coerceIn(0, 50)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = stringResource(R.string.rule_timeout_title),
+                    text = stringResource(R.string.rule_battery_title),
                     style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
                 )
-                Text(
-                    text = stringResource(R.string.rule_timeout_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                ValueBadge(
+                    text = if (previewBat == 0) {
+                        stringResource(R.string.rule_battery_off)
+                    } else {
+                        stringResource(R.string.rule_battery_on, previewBat)
+                    },
+                    active = previewBat > 0
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    TIMEOUT_PRESETS.forEach { minutes ->
-                        FilterChip(
-                            selected = config.blackoutTimeoutMinutes == minutes,
-                            onClick = { onChange(config.copy(blackoutTimeoutMinutes = minutes)) },
-                            label = { Text(stringResource(R.string.timeout_minutes, minutes)) }
-                        )
+            }
+            Slider(
+                value = sliderBat,
+                onValueChange = { sliderBat = it },
+                onValueChangeFinished = {
+                    val snapped = ((sliderBat / 5f).roundToInt() * 5).coerceIn(0, 50)
+                    sliderBat = snapped.toFloat()
+                    if (snapped != config.minBatteryPercent) {
+                        onChange(config.copy(minBatteryPercent = snapped))
                     }
-                }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-
-            Column {
-                val previewBat = ((sliderBat / 5f).roundToInt() * 5).coerceIn(0, 50)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.rule_battery_title),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = if (previewBat == 0) {
-                            stringResource(R.string.rule_battery_off)
-                        } else {
-                            stringResource(R.string.rule_battery_on, previewBat)
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Slider(
-                    value = sliderBat,
-                    onValueChange = { sliderBat = it },
-                    onValueChangeFinished = {
-                        val snapped = ((sliderBat / 5f).roundToInt() * 5).coerceIn(0, 50)
-                        sliderBat = snapped.toFloat()
-                        if (snapped != config.minBatteryPercent) {
-                            onChange(config.copy(minBatteryPercent = snapped))
-                        }
-                    },
-                    valueRange = 0f..50f,
-                    steps = 9
-                )
-            }
-
-            RuleToggleItem(
-                title = stringResource(R.string.rule_low_battery_stop_title),
-                description = stringResource(R.string.rule_low_battery_stop_desc),
-                checked = config.lowBatteryStopStaged,
-                enabled = config.minBatteryPercent > 0,
-                onCheckedChange = { onChange(config.copy(lowBatteryStopStaged = it)) }
+                },
+                valueRange = 0f..50f,
+                steps = 9
             )
+        }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        RuleToggleItem(
+            title = stringResource(R.string.rule_low_battery_stop_title),
+            description = stringResource(R.string.rule_low_battery_stop_desc),
+            checked = config.lowBatteryStopStaged,
+            enabled = config.minBatteryPercent > 0,
+            onCheckedChange = { onChange(config.copy(lowBatteryStopStaged = it)) }
+        )
 
-            Column {
-                var sliderTemp by remember(config.maxBatteryTempC) {
-                    mutableFloatStateOf(
-                        if (config.maxBatteryTempC <= 0) 34f
-                        else config.maxBatteryTempC.coerceIn(
-                            StageConfig.MIN_BATTERY_TEMP_C,
-                            StageConfig.MAX_BATTERY_TEMP_C
-                        ).toFloat()
-                    )
-                }
-                val previewTemp = sliderTemp.roundToInt().let { if (it <= 34) 0 else it }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.rule_thermal_title),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = if (previewTemp == 0) {
-                            stringResource(R.string.rule_thermal_off)
-                        } else {
-                            stringResource(R.string.rule_thermal_on, previewTemp)
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.rule_thermal_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Slider(
-                    value = sliderTemp,
-                    onValueChange = { sliderTemp = it },
-                    onValueChangeFinished = {
-                        val snapped = sliderTemp.roundToInt()
-                        val targetTemp = if (snapped <= 34) 0 else snapped.coerceIn(
-                            StageConfig.MIN_BATTERY_TEMP_C,
-                            StageConfig.MAX_BATTERY_TEMP_C
-                        )
-                        sliderTemp = if (targetTemp == 0) 34f else targetTemp.toFloat()
-                        if (targetTemp != config.maxBatteryTempC) {
-                            onChange(config.copy(maxBatteryTempC = targetTemp))
-                        }
-                    },
-                    valueRange = 34f..60f,
-                    steps = 25
+        SettingsDivider()
+
+        Column {
+            var sliderTemp by remember(config.maxBatteryTempC) {
+                mutableFloatStateOf(
+                    if (config.maxBatteryTempC <= 0) 34f
+                    else config.maxBatteryTempC.coerceIn(
+                        StageConfig.MIN_BATTERY_TEMP_C,
+                        StageConfig.MAX_BATTERY_TEMP_C
+                    ).toFloat()
                 )
             }
+            val previewTemp = sliderTemp.roundToInt().let { if (it <= 34) 0 else it }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.rule_thermal_title),
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+                ValueBadge(
+                    text = if (previewTemp == 0) {
+                        stringResource(R.string.rule_thermal_off)
+                    } else {
+                        stringResource(R.string.rule_thermal_on, previewTemp)
+                    },
+                    active = previewTemp > 0
+                )
+            }
+            Text(
+                text = stringResource(R.string.rule_thermal_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Slider(
+                value = sliderTemp,
+                onValueChange = { sliderTemp = it },
+                onValueChangeFinished = {
+                    val snapped = sliderTemp.roundToInt()
+                    val targetTemp = if (snapped <= 34) 0 else snapped.coerceIn(
+                        StageConfig.MIN_BATTERY_TEMP_C,
+                        StageConfig.MAX_BATTERY_TEMP_C
+                    )
+                    sliderTemp = if (targetTemp == 0) 34f else targetTemp.toFloat()
+                    if (targetTemp != config.maxBatteryTempC) {
+                        onChange(config.copy(maxBatteryTempC = targetTemp))
+                    }
+                },
+                valueRange = 34f..60f,
+                steps = 25
+            )
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun VirtualDisplayCard(
+private fun VirtualDisplayAndFloatingCard(
     config: StageConfig,
     onChange: (StageConfig) -> Unit
 ) {
@@ -608,6 +621,9 @@ private fun VirtualDisplayCard(
         Triple(minOf(rawW, rawH), maxOf(rawW, rawH), dpi)
     }
     var showCustomDialog by remember { mutableStateOf(false) }
+    var touchOnOpen by remember(context) {
+        mutableStateOf(FloatingPreviewPreferences.touchOnOpen(context))
+    }
 
     val matchedPreset = VD_PRESETS.any { preset ->
         config.virtualWidth == preset.width &&
@@ -639,82 +655,113 @@ private fun VirtualDisplayCard(
         )
     }
 
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = stringResource(R.string.rules_section_vd),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+    SettingsCard {
+        SettingsSectionHeader(
+            icon = Icons.Rounded.PictureInPictureAlt,
+            title = stringResource(R.string.rules_section_display_preview),
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            iconTint = MaterialTheme.colorScheme.onSecondaryContainer
+        )
+        Text(
+            text = stringResource(R.string.rules_section_vd),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = if (config.matchMainDisplay) {
+                stringResource(R.string.rule_vd_desc_native, mainShort, mainLong, mainDpi)
+            } else {
+                stringResource(R.string.rule_vd_desc_fixed, config.virtualWidth, config.virtualHeight, config.virtualDpi)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            FilterChip(
+                selected = config.matchMainDisplay,
+                onClick = { onChange(config.copy(matchMainDisplay = true)) },
+                label = { Text(stringResource(R.string.vd_preset_native)) }
             )
-            Text(
-                text = if (config.matchMainDisplay) {
-                    stringResource(R.string.rule_vd_desc_native, mainShort, mainLong, mainDpi)
-                } else {
-                    stringResource(R.string.rule_vd_desc_fixed, config.virtualWidth, config.virtualHeight, config.virtualDpi)
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+            VD_PRESETS.forEach { preset ->
+                val selected = !config.matchMainDisplay &&
+                    config.virtualWidth == preset.width &&
+                    config.virtualHeight == preset.height &&
+                    config.virtualDpi == preset.dpi
                 FilterChip(
-                    selected = config.matchMainDisplay,
-                    onClick = { onChange(config.copy(matchMainDisplay = true)) },
-                    label = { Text(stringResource(R.string.vd_preset_native)) }
-                )
-                VD_PRESETS.forEach { preset ->
-                    val selected = !config.matchMainDisplay &&
-                        config.virtualWidth == preset.width &&
-                        config.virtualHeight == preset.height &&
-                        config.virtualDpi == preset.dpi
-                    FilterChip(
-                        selected = selected,
-                        onClick = {
-                            onChange(
-                                config.copy(
-                                    matchMainDisplay = false,
-                                    virtualWidth = preset.width,
-                                    virtualHeight = preset.height,
-                                    virtualDpi = preset.dpi
-                                )
+                    selected = selected,
+                    onClick = {
+                        onChange(
+                            config.copy(
+                                matchMainDisplay = false,
+                                virtualWidth = preset.width,
+                                virtualHeight = preset.height,
+                                virtualDpi = preset.dpi
                             )
-                        },
-                        label = { Text(stringResource(preset.labelRes)) }
-                    )
-                }
-                FilterChip(
-                    selected = isCustomSelected,
-                    onClick = { showCustomDialog = true },
-                    label = {
-                        Text(
-                            if (isCustomSelected) {
-                                stringResource(R.string.vd_preset_custom_value, config.virtualWidth, config.virtualHeight, config.virtualDpi)
-                            } else {
-                                stringResource(R.string.vd_preset_custom)
-                            }
                         )
-                    }
+                    },
+                    label = { Text(stringResource(preset.labelRes)) }
                 )
             }
-            if (!config.matchMainDisplay && config.virtualDpi != mainDpi) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-                    shape = RoundedCornerShape(12.dp)
+            FilterChip(
+                selected = isCustomSelected,
+                onClick = { showCustomDialog = true },
+                label = {
+                    Text(
+                        if (isCustomSelected) {
+                            stringResource(R.string.vd_preset_custom_value, config.virtualWidth, config.virtualHeight, config.virtualDpi)
+                        } else {
+                            stringResource(R.string.vd_preset_custom)
+                        }
+                    )
+                }
+            )
+        }
+        if (!config.matchMainDisplay && config.virtualDpi != mainDpi) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier
+                            .padding(top = 1.dp)
+                            .size(16.dp)
+                    )
                     Text(
                         text = stringResource(R.string.rule_vd_dpi_warning, config.virtualDpi, mainDpi),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(10.dp)
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 }
             }
         }
+        SettingsDivider()
+        Text(
+            text = stringResource(R.string.rules_section_floating),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary
+        )
+        RuleToggleItem(
+            title = stringResource(R.string.rule_floating_touch_on_open_title),
+            description = stringResource(R.string.rule_floating_touch_on_open_desc),
+            checked = touchOnOpen,
+            onCheckedChange = {
+                FloatingPreviewPreferences.setTouchOnOpen(context, it)
+                touchOnOpen = it
+            }
+        )
     }
 }
 
@@ -843,6 +890,108 @@ private fun CustomVirtualDisplayDialog(
 }
 
 @Composable
+private fun SettingsCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    ElevatedCard(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(
+    icon: ImageVector,
+    title: String,
+    subtitle: String? = null,
+    containerColor: Color,
+    iconTint: Color
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(11.dp),
+            color = containerColor,
+            modifier = Modifier.size(36.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrEmpty()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsDivider() {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f))
+}
+
+@Composable
+private fun ValueBadge(
+    text: String,
+    active: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(999.dp),
+        color = if (active) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        }
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = if (active) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
 private fun RuleToggleItem(
     title: String,
     description: String,
@@ -854,8 +1003,9 @@ private fun RuleToggleItem(
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (enabled) 1f else 0.5f)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(vertical = 6.dp),
+            .padding(horizontal = 4.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -879,37 +1029,7 @@ private fun RuleToggleItem(
     }
 }
 
-@Composable
-private fun FloatingPreviewCard() {
-    val context = LocalContext.current
-    var touchOnOpen by remember(context) {
-        mutableStateOf(FloatingPreviewPreferences.touchOnOpen(context))
-    }
-
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = stringResource(R.string.rules_section_floating),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            RuleToggleItem(
-                title = stringResource(R.string.rule_floating_touch_on_open_title),
-                description = stringResource(R.string.rule_floating_touch_on_open_desc),
-                checked = touchOnOpen,
-                onCheckedChange = {
-                    FloatingPreviewPreferences.setTouchOnOpen(context, it)
-                    touchOnOpen = it
-                }
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AppearanceCard() {
     val context = LocalContext.current
@@ -928,79 +1048,86 @@ private fun AppearanceCard() {
         "en" to R.string.appearance_lang_en
     )
 
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = stringResource(R.string.rules_section_appearance),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
+    SettingsCard {
+        SettingsSectionHeader(
+            icon = Icons.Rounded.Palette,
+            title = stringResource(R.string.rules_section_appearance),
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            iconTint = MaterialTheme.colorScheme.onPrimaryContainer
+        )
 
-            Text(
-                text = stringResource(R.string.appearance_theme_title),
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                themeOptions.forEach { (value, labelRes) ->
-                    FilterChip(
-                        selected = themeMode == value,
-                        onClick = { ThemeSettings.setMode(context, value) },
-                        label = { Text(stringResource(labelRes)) }
-                    )
-                }
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                HorizontalDivider()
-                RuleToggleItem(
-                    title = stringResource(R.string.appearance_dynamic_title),
-                    description = stringResource(R.string.appearance_dynamic_desc),
-                    checked = dynamicColor,
-                    onCheckedChange = { ThemeSettings.setDynamicColor(context, it) }
+        Text(
+            text = stringResource(R.string.appearance_theme_title),
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium
+        )
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            themeOptions.forEachIndexed { index, (value, labelRes) ->
+                SegmentedButton(
+                    selected = themeMode == value,
+                    onClick = { ThemeSettings.setMode(context, value) },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = themeOptions.size),
+                    label = {
+                        Text(
+                            text = stringResource(labelRes),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 )
             }
+        }
 
-            HorizontalDivider()
-            Text(
-                text = stringResource(R.string.appearance_language_title),
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            SettingsDivider()
+            RuleToggleItem(
+                title = stringResource(R.string.appearance_dynamic_title),
+                description = stringResource(R.string.appearance_dynamic_desc),
+                checked = dynamicColor,
+                onCheckedChange = { ThemeSettings.setDynamicColor(context, it) }
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                languageOptions.forEach { (tag, labelRes) ->
-                    FilterChip(
-                        selected = languageTag == tag,
-                        onClick = {
-                            if (languageTag != tag) {
-                                ThemeSettings.setLanguageTag(context, tag)
-                                AppLocaleHelper.applyLanguage(context, tag)
-                                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                                    (context as? Activity)?.recreate()
-                                }
+        }
+
+        SettingsDivider()
+        Text(
+            text = stringResource(R.string.appearance_language_title),
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium
+        )
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            languageOptions.forEachIndexed { index, (tag, labelRes) ->
+                SegmentedButton(
+                    selected = languageTag == tag,
+                    onClick = {
+                        if (languageTag != tag) {
+                            ThemeSettings.setLanguageTag(context, tag)
+                            AppLocaleHelper.applyLanguage(context, tag)
+                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                (context as? Activity)?.recreate()
                             }
-                        },
-                        label = { Text(stringResource(labelRes)) }
-                    )
-                }
+                        }
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = languageOptions.size),
+                    label = {
+                        Text(
+                            text = stringResource(labelRes),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun BackupRestoreCard(
+private fun ConfigManagementCard(
     config: StageConfig,
-    onImportConfig: (StageConfig) -> Unit
+    onImportConfig: (StageConfig) -> Unit,
+    onRequestReset: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1092,58 +1219,88 @@ private fun BackupRestoreCard(
         )
     }
 
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = stringResource(R.string.rules_section_backup),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = stringResource(R.string.backup_desc),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+    SettingsCard {
+        SettingsSectionHeader(
+            icon = Icons.Rounded.Tune,
+            title = stringResource(R.string.rules_section_backup),
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            iconTint = MaterialTheme.colorScheme.onSecondaryContainer
+        )
+        Text(
+            text = stringResource(R.string.backup_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        val btnPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilledTonalButton(
+                onClick = {
+                    val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                    exportLauncher.launch("virtualstage-backup-$stamp.json")
+                },
+                contentPadding = btnPadding,
+                modifier = Modifier.weight(1f)
             ) {
-                val backupBtnPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                OutlinedButton(
-                    onClick = {
-                        val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-                        exportLauncher.launch("virtualstage-backup-$stamp.json")
-                    },
-                    contentPadding = backupBtnPadding,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(
-                        text = stringResource(R.string.action_export_config),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                OutlinedButton(
-                    onClick = {
-                        importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                    },
-                    contentPadding = backupBtnPadding,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(
-                        text = stringResource(R.string.action_import_config),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.Upload,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.size(6.dp))
+                Text(
+                    text = stringResource(R.string.action_export_config),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
+            OutlinedButton(
+                onClick = {
+                    importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                },
+                contentPadding = btnPadding,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.size(6.dp))
+                Text(
+                    text = stringResource(R.string.action_import_config),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        SettingsDivider()
+        OutlinedButton(
+            onClick = onRequestReset,
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = MaterialTheme.colorScheme.error
+            ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.RestartAlt,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.size(8.dp))
+            Text(
+                text = stringResource(R.string.action_reset_defaults),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AboutCard() {
     val context = LocalContext.current
@@ -1152,6 +1309,8 @@ private fun AboutCard() {
     var availableManifest by remember { mutableStateOf<UpdateChecker.UpdateManifest?>(null) }
     val upToDateMsg = stringResource(R.string.update_up_to_date, BuildConfig.VERSION_NAME)
     val checkFailedFmt = stringResource(R.string.update_check_failed, "__ERR__")
+    val versionLabel = stringResource(R.string.about_version_label)
+    val licenseLabel = stringResource(R.string.about_license_label)
 
     availableManifest?.let { manifest ->
         AlertDialog(
@@ -1200,25 +1359,31 @@ private fun AboutCard() {
         )
     }
 
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+    SettingsCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = colorResource(R.color.ic_launcher_background),
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Info,
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher_foreground),
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer(scaleX = 1.45f, scaleY = 1.45f)
                 )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 Text(
                     text = stringResource(R.string.about_title),
                     style = MaterialTheme.typography.titleMedium,
@@ -1226,156 +1391,133 @@ private fun AboutCard() {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-
-            Text(
-                text = stringResource(R.string.about_desc),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 18.sp
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.about_version_label),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
+                    ValueBadge(
                         text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontFamily = FontFamily.Monospace
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        active = true,
+                        modifier = Modifier.semantics {
+                            contentDescription = "$versionLabel: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+                        }
                     )
-                }
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.about_license_label),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "GNU GPL-3.0",
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                        maxLines = 1
+                    ValueBadge(
+                        text = "GPL-3.0",
+                        active = false,
+                        modifier = Modifier.semantics {
+                            contentDescription = "$licenseLabel: GPL-3.0"
+                        }
                     )
                 }
             }
+        }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        Text(
+            text = stringResource(R.string.about_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            lineHeight = 18.sp
+        )
 
-            Surface(
-                onClick = {
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_REPO_URL)))
-                    }
-                },
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh
+        SettingsDivider()
+
+        Surface(
+            onClick = {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_REPO_URL)))
+                }
+            },
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Code,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column {
-                            Text(
-                                text = stringResource(R.string.about_github_title),
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                            )
-                            Text(
-                                text = "github.com/Linoleic/VirtualStage",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = stringResource(R.string.about_open_link_cd),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            OutlinedButton(
-                onClick = {
-                    if (checkingUpdate) return@OutlinedButton
-                    checkingUpdate = true
-                    scope.launch {
-                        val res = UpdateChecker.checkLatest()
-                        checkingUpdate = false
-                        when (res) {
-                            is UpdateChecker.UpdateCheckResult.UpdateAvailable -> {
-                                availableManifest = res.manifest
-                            }
-                            is UpdateChecker.UpdateCheckResult.UpToDate -> {
-                                Toast.makeText(
-                                    context,
-                                    upToDateMsg,
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                            is UpdateChecker.UpdateCheckResult.Failed -> {
-                                Toast.makeText(
-                                    context,
-                                    checkFailedFmt.replace("__ERR__", res.message),
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    }
-                },
-                enabled = !checkingUpdate,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (checkingUpdate) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp
-                    )
-                    Spacer(Modifier.size(8.dp))
-                    Text(stringResource(R.string.update_checking))
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
+                        imageVector = Icons.Rounded.Code,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
                     )
-                    Spacer(Modifier.size(8.dp))
-                    Text(stringResource(R.string.action_check_update))
+                    Column {
+                        Text(
+                            text = stringResource(R.string.about_github_title),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                        Text(
+                            text = "github.com/Linoleic/VirtualStage",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                    contentDescription = stringResource(R.string.about_open_link_cd),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        FilledTonalButton(
+            onClick = {
+                if (checkingUpdate) return@FilledTonalButton
+                checkingUpdate = true
+                scope.launch {
+                    val res = UpdateChecker.checkLatest()
+                    checkingUpdate = false
+                    when (res) {
+                        is UpdateChecker.UpdateCheckResult.UpdateAvailable -> {
+                            availableManifest = res.manifest
+                        }
+                        is UpdateChecker.UpdateCheckResult.UpToDate -> {
+                            Toast.makeText(
+                                context,
+                                upToDateMsg,
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        is UpdateChecker.UpdateCheckResult.Failed -> {
+                            Toast.makeText(
+                                context,
+                                checkFailedFmt.replace("__ERR__", res.message),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
+            },
+            enabled = !checkingUpdate,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            if (checkingUpdate) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp
+                )
+                Spacer(Modifier.size(8.dp))
+                Text(stringResource(R.string.update_checking))
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.size(8.dp))
+                Text(stringResource(R.string.action_check_update))
             }
         }
     }

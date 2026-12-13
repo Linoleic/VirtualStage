@@ -86,28 +86,29 @@
 
     <string name="rules_section_power_lock">Lock Screen &amp; Background Keep-Alive</string>
     <string name="rule_lock_keep_alive_title">Keep Running While Locked</string>
-    <string name="rule_lock_keep_alive_desc">Keep isolated virtual displays awake while the main screen sleeps and locks, and attempt to exempt staged apps from Doze, freezer, and background network restrictions (varies by ROM).</string>
+    <string name="rule_lock_keep_alive_desc">Keep virtual displays awake while locked and exempt staged apps from Doze, freezer, and network limits.</string>
     <string name="rule_power_stage_lock_title">Power Key Auto-Stage &amp; Lock</string>
-    <string name="rule_power_stage_lock_desc">When a managed app is in front, pressing Power moves it to a virtual display first, then lets the main screen sleep and lock (requires “Keep Running While Locked” above).</string>
+    <string name="rule_power_stage_lock_desc">Stage a foreground managed app before locking on Power press (requires keep-alive above).</string>
     <string name="rule_auto_leave_title">Auto-Stage When Leaving App</string>
-    <string name="rule_auto_leave_desc">Automatically move a managed app to a background virtual display when you return Home or switch apps.</string>
+    <string name="rule_auto_leave_desc">Automatically stage managed apps when returning Home or switching away.</string>
 
     <string name="rules_section_blackout">Screen-Off Only (Compatibility Mode)</string>
-    <string name="rules_blackout_overridden_hint">Disabled while “Power Key Auto-Stage &amp; Lock” is active above.</string>
+    <string name="rules_blackout_overridden_hint">Overridden by “Power Key Auto-Stage &amp; Lock” above.</string>
     <string name="rules_blackout_expand_cd">Expand or collapse compatibility options</string>
     <string name="rule_blackout_staged_title">Turn Off Panel When Staged</string>
-    <string name="rule_blackout_staged_desc">When “Power Key Auto-Stage &amp; Lock” is off and tasks are staged, pressing Power cuts panel power without triggering lock screen.</string>
+    <string name="rule_blackout_staged_desc">When tasks are staged, Power turns off only the physical panel without locking.</string>
     <string name="rule_blackout_front_title">Turn Off Panel for Front Managed App</string>
-    <string name="rule_blackout_front_desc">When “Power Key Auto-Stage &amp; Lock” is off and a managed app is in front, pressing Power cuts only panel power.</string>
+    <string name="rule_blackout_front_desc">When a managed app is in front, Power turns off only the physical panel.</string>
 
     <string name="rules_section_safety">Safety Guards</string>
     <string name="rule_timeout_title">Screen Blackout Time Limit</string>
-    <string name="rule_timeout_desc">Automatically restore the physical display after the selected duration in blackout mode.</string>
+    <string name="rule_timeout_desc">Auto-restore the physical display after this duration in blackout mode.</string>
     <string name="timeout_minutes">%1$d min</string>
     <string name="rule_battery_title">Low-Battery Protection Threshold</string>
-    <string name="rule_battery_on">Trigger at ≤ %1$d%%</string>
-    <string name="rule_battery_off">Disabled (0%)</string>
+    <string name="rule_battery_on">≤ %1$d%%</string>
+    <string name="rule_battery_off">Off</string>
 
+    <string name="rules_section_display_preview">Virtual Display &amp; Preview</string>
     <string name="rules_section_vd">Virtual Display Size &amp; Density</string>
     <string name="rule_vd_desc_native">Matching main screen (%1$d×%2$d · %3$d DPI, auto orientation). Applies to new virtual displays.</string>
     <string name="rule_vd_desc_fixed">Fixed size (%1$d×%2$d · %3$d DPI, auto orientation). Applies to new virtual displays.</string>
@@ -117,7 +118,7 @@
     <string name="vd_preset_tablet">1200×1920 · Tablet</string>
     <string name="vd_preset_custom">Custom…</string>
     <string name="vd_preset_custom_value">Custom (%1$d×%2$d · %3$d DPI)</string>
-    <string name="rule_vd_dpi_warning">Tip: Virtual DPI (%1$d) differs from main screen (%2$d) — great for power-saving in games. Apps that self-restart on DPI changes (e.g. QQ / WeChat) should use "Match Main Screen" globally or via per-app override.</string>
+    <string name="rule_vd_dpi_warning">Virtual DPI (%1$d) differs from main screen (%2$d) — good for games, but some apps may restart on return.</string>
     <string name="vd_custom_dialog_title">Custom Resolution &amp; DPI</string>
     <string name="vd_custom_dialog_hint">Enter one set of dimensions; orientation automatically follows the staged app.</string>
     <string name="vd_custom_width_label">Width (px)</string>
@@ -181,14 +182,14 @@
     <string name="appearance_lang_en">English</string>
 
     <string name="about_title">About VirtualStage</string>
-    <string name="about_desc">Root + LSPosed virtual display keep-alive tool with lock-screen rendering, up to 60fps live preview, and remote touch — no target app hooks needed.</string>
+    <string name="about_desc">Root + LSPosed virtual display keep-alive tool with lock-screen rendering, 60fps preview, and remote touch.</string>
     <string name="about_version_label">Version</string>
     <string name="about_license_label">License</string>
     <string name="about_github_title">GitHub Repository</string>
     <string name="about_open_link_cd">Open link</string>
 
     <string name="rule_mute_staged_title">Mute Staged Apps Automatically</string>
-    <string name="rule_mute_staged_desc">Mute audio output and isolate audio focus for apps while staged in a virtual display, automatically restoring when they return.</string>
+    <string name="rule_mute_staged_desc">Mute audio and isolate audio focus while staged; restores on return.</string>
     <string name="badge_muted">Muted</string>
     <string name="action_mute_task">Mute app audio</string>
     <string name="action_unmute_task">Unmute app audio</string>
@@ -211,9 +212,9 @@
     <string name="history_reason_low_battery">Low Battery Stop</string>
 
     <string name="rule_low_battery_stop_title">Stop Staged Apps on Low Battery</string>
-    <string name="rule_low_battery_stop_desc">When battery drops to or below the threshold above while not charging, return staged apps to the main display and release virtual displays.</string>
+    <string name="rule_low_battery_stop_desc">Auto-unstage apps when not charging and battery reaches the threshold above.</string>
     <string name="rule_thermal_title">Thermal Protection (Auto-Unstage)</string>
-    <string name="rule_thermal_desc">Automatically return staged apps and release virtual displays if battery temperature stays at or above this limit.</string>
+    <string name="rule_thermal_desc">Auto-unstage all apps if battery temperature stays at or above this limit.</string>
     <string name="rule_thermal_off">Off</string>
     <string name="rule_thermal_on">Stop at %1$d°C</string>
     <string name="pill_overheat">Overheat %1$d°C</string>
@@ -253,7 +254,7 @@
     <string name="action_stop_floating_preview">Close Floating PiP</string>
     <string name="rules_section_floating">Floating preview</string>
     <string name="rule_floating_touch_on_open_title">Enable touch when opening</string>
-    <string name="rule_floating_touch_on_open_desc">Open new floating previews in touch mode instead of drag mode. You can still switch modes from the top bar.</string>
+    <string name="rule_floating_touch_on_open_desc">Start new floating previews in touch mode; still toggleable from the top bar.</string>
     <string name="msg_overlay_permission_needed">Please grant \"Display over other apps\" permission for Floating PiP preview.</string>
     <string name="floating_channel_name">Floating PiP Preview</string>
     <string name="floating_channel_desc">Keeps the floating virtual-display preview window active over other apps.</string>
@@ -271,7 +272,7 @@
     <string name="floating_hint_touch_off">Drag mode · Drag corners to resize, double-tap to return</string>
 
     <string name="rule_persistent_notif_title">Ongoing Control Notification</string>
-    <string name="rule_persistent_notif_desc">Show a grouped notification with live CPU/RAM stats and quick Blackout, PiP, Mute, and Return buttons while apps are staged.</string>
+    <string name="rule_persistent_notif_desc">Show live stats and quick controls in an ongoing notification while apps are staged.</string>
     <string name="staged_notif_channel_name">Staged Apps Control</string>
     <string name="staged_notif_channel_desc">Ongoing status and quick controls for apps running in virtual displays.</string>
     <string name="staged_notif_single_title">Staged: %1$s</string>
@@ -292,8 +293,8 @@
     <string name="preview_protected_waiting_hint">If the app is on a secure page (FLAG_SECURE), preview frames may stay blank</string>
     <string name="floating_protected_hint">Protected / blank frame</string>
 
-    <string name="rules_section_backup">Backup &amp; Restore</string>
-    <string name="backup_desc">Export or import your managed apps list, global rules, and per-app policies as JSON.</string>
+    <string name="rules_section_backup">Configuration &amp; Backup</string>
+    <string name="backup_desc">Export or import managed apps, rules, and per-app policies as JSON.</string>
     <string name="action_export_config">Export JSON</string>
     <string name="action_import_config">Import JSON</string>
     <string name="msg_backup_exported">Configuration exported</string>
