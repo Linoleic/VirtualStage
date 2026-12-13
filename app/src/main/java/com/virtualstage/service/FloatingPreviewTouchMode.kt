@@ -9,6 +9,12 @@ internal class FloatingPreviewTouchMode {
         interactive = defaultInteractive
     }
 
+    fun syncForStart(defaultInteractive: Boolean, overlayAdded: Boolean, displayChanged: Boolean) {
+        if (!overlayAdded || displayChanged) {
+            open(defaultInteractive)
+        }
+    }
+
     fun toggle() {
         interactive = !interactive
     }

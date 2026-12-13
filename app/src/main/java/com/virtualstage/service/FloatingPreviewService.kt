@@ -147,7 +147,11 @@ class FloatingPreviewService : Service() {
         }
 
         collapsed = false
-        touchMode.open(FloatingPreviewPreferences.touchOnOpen(this))
+        touchMode.syncForStart(
+            defaultInteractive = FloatingPreviewPreferences.touchOnOpen(this),
+            overlayAdded = overlayAdded,
+            displayChanged = displayChanged
+        )
         updateTouchButtonAppearance()
         updateCardBorder()
         updateHeaderTexts()
