@@ -71,7 +71,9 @@ class FloatingPreviewService : Service() {
 
     private var currentShortEdgeDp = FloatingPreviewMath.DEFAULT_SHORT_EDGE_DP
     private var collapsed = false
-    private var touchInteractive = false
+    private val touchMode = FloatingPreviewTouchMode()
+    private val touchInteractive: Boolean
+        get() = touchMode.interactive
     private var displayW = 0
     private var displayH = 0
     private var displayRotation = 0
@@ -145,6 +147,9 @@ class FloatingPreviewService : Service() {
         }
 
         collapsed = false
+        touchMode.open(FloatingPreviewPreferences.touchOnOpen(this))
+        updateTouchButtonAppearance()
+        updateCardBorder()
         updateHeaderTexts()
         updateBubbleIcon()
         attachOrUpdateOverlay()
@@ -238,7 +243,7 @@ class FloatingPreviewService : Service() {
         }
 
         btnTouch = createBarButton(R.drawable.ic_pip_touch, R.string.floating_cd_touch) {
-            touchInteractive = !touchInteractive
+            touchMode.toggle()
             updateTouchButtonAppearance()
             updateHeaderTexts()
             updateCardBorder()
@@ -553,7 +558,7 @@ class FloatingPreviewService : Service() {
     private var savedWinY: Int? = null
 
     private fun loadWindowPrefs() {
-        val prefs = getSharedPreferences(PREFS_FLOATING, MODE_PRIVATE)
+        val prefs = getSharedPreferences(FloatingPreviewPreferences.FILE_NAME, MODE_PRIVATE)
         val storedShort = prefs.getFloat(KEY_SHORT_EDGE_DP, FloatingPreviewMath.DEFAULT_SHORT_EDGE_DP)
         currentShortEdgeDp = storedShort.coerceAtLeast(FloatingPreviewMath.MIN_SHORT_EDGE_DP)
         if (prefs.contains(KEY_WIN_X) && prefs.contains(KEY_WIN_Y)) {
@@ -564,7 +569,7 @@ class FloatingPreviewService : Service() {
 
     private fun saveWindowPrefs() {
         if (!::layoutParams.isInitialized) return
-        getSharedPreferences(PREFS_FLOATING, MODE_PRIVATE)
+        getSharedPreferences(FloatingPreviewPreferences.FILE_NAME, MODE_PRIVATE)
             .edit()
             .putFloat(KEY_SHORT_EDGE_DP, currentShortEdgeDp)
             .putInt(KEY_WIN_X, layoutParams.x)
@@ -1074,7 +1079,6 @@ class FloatingPreviewService : Service() {
     private fun dp(value: Int): Int = (value * density).toInt()
 
     companion object {
-        private const val PREFS_FLOATING = "virtualstage_floating_prefs"
         private const val KEY_SHORT_EDGE_DP = "short_edge_dp"
         private const val KEY_WIN_X = "win_x"
         private const val KEY_WIN_Y = "win_y"

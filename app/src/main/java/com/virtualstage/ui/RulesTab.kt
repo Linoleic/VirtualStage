@@ -78,6 +78,7 @@ import com.virtualstage.R
 import com.virtualstage.model.ConfigBackupCodec
 import com.virtualstage.model.StageConfig
 import com.virtualstage.receiver.StageNotificationHelper
+import com.virtualstage.service.FloatingPreviewPreferences
 import com.virtualstage.ui.theme.ThemeSettings
 import com.virtualstage.util.AppLocaleHelper
 import com.virtualstage.util.UpdateChecker
@@ -169,6 +170,7 @@ fun RulesTab(
             ) {
                 item { SafetyCard(config = config, onChange = onChange) }
                 item { VirtualDisplayCard(config = config, onChange = onChange) }
+                item { FloatingPreviewCard() }
                 item { AppearanceCard() }
                 item {
                     OutlinedButton(
@@ -198,6 +200,7 @@ fun RulesTab(
             item { BlackoutFallbackCard(config = config, onChange = onChange) }
             item { SafetyCard(config = config, onChange = onChange) }
             item { VirtualDisplayCard(config = config, onChange = onChange) }
+            item { FloatingPreviewCard() }
             item { AppearanceCard() }
             item {
                 OutlinedButton(
@@ -873,6 +876,36 @@ private fun RuleToggleItem(
             onCheckedChange = onCheckedChange,
             enabled = enabled
         )
+    }
+}
+
+@Composable
+private fun FloatingPreviewCard() {
+    val context = LocalContext.current
+    var touchOnOpen by remember(context) {
+        mutableStateOf(FloatingPreviewPreferences.touchOnOpen(context))
+    }
+
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = stringResource(R.string.rules_section_floating),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            RuleToggleItem(
+                title = stringResource(R.string.rule_floating_touch_on_open_title),
+                description = stringResource(R.string.rule_floating_touch_on_open_desc),
+                checked = touchOnOpen,
+                onCheckedChange = {
+                    FloatingPreviewPreferences.setTouchOnOpen(context, it)
+                    touchOnOpen = it
+                }
+            )
+        }
     }
 }
 

@@ -251,6 +251,9 @@
 
     <string name="action_floating_preview">全局悬浮小窗</string>
     <string name="action_stop_floating_preview">关闭悬浮小窗</string>
+    <string name="rules_section_floating">悬浮小窗</string>
+    <string name="rule_floating_touch_on_open_title">打开悬浮小窗时启用触控</string>
+    <string name="rule_floating_touch_on_open_desc">新打开的小窗直接进入触控模式，而不是拖动模式。仍可通过顶栏按钮切换模式。</string>
     <string name="msg_overlay_permission_needed">请先授予「显示在其他应用上层」权限以使用全局悬浮小窗预览。</string>
     <string name="floating_channel_name">悬浮小窗预览</string>
     <string name="floating_channel_desc">用于在任意应用上层持续显示虚拟屏实时悬浮预览。</string>

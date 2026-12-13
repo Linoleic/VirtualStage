@@ -251,6 +251,9 @@
 
     <string name="action_floating_preview">Floating PiP</string>
     <string name="action_stop_floating_preview">Close Floating PiP</string>
+    <string name="rules_section_floating">Floating preview</string>
+    <string name="rule_floating_touch_on_open_title">Enable touch when opening</string>
+    <string name="rule_floating_touch_on_open_desc">Open new floating previews in touch mode instead of drag mode. You can still switch modes from the top bar.</string>
     <string name="msg_overlay_permission_needed">Please grant \"Display over other apps\" permission for Floating PiP preview.</string>
     <string name="floating_channel_name">Floating PiP Preview</string>
     <string name="floating_channel_desc">Keeps the floating virtual-display preview window active over other apps.</string>
