@@ -1,5 +1,6 @@
 package com.virtualstage.hook
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -136,6 +137,107 @@ class TaskReturnPolicyTest {
                 targetPackage = "io.dcloud.H576E6CC7",
                 isCallerUidStaged = true,
                 sourceDisplayId = 0
+            )
+        )
+    }
+
+    @Test
+    fun preReparentBehaviorSkipsDeferAndHideDuringActiveTransition() {
+        assertEquals(
+            TaskReturnPolicy.PreReparentBehavior(keepLayoutDeferred = true, hideSurface = true),
+            TaskReturnPolicy.preReparentBehavior(transitionAlreadyActive = false)
+        )
+        assertEquals(
+            TaskReturnPolicy.PreReparentBehavior(keepLayoutDeferred = false, hideSurface = false),
+            TaskReturnPolicy.preReparentBehavior(transitionAlreadyActive = true)
+        )
+    }
+
+    @Test
+    fun shouldPreReparentInExecuteRequestHandlesLauncherNotificationAndSelfLaunches() {
+        assertTrue(
+            TaskReturnPolicy.shouldPreReparentInExecuteRequest(
+                targetPackage = "com.tencent.mobileqq",
+                callingPackage = "com.miui.home",
+                hasOriginatingPendingIntent = false,
+                sourceIsPhantom = false,
+                requestedIsPhantom = false,
+                fromStagedCaller = false
+            )
+        )
+        assertTrue(
+            TaskReturnPolicy.shouldPreReparentInExecuteRequest(
+                targetPackage = "com.tencent.mobileqq",
+                callingPackage = "com.tencent.mobileqq",
+                hasOriginatingPendingIntent = true,
+                sourceIsPhantom = false,
+                requestedIsPhantom = false,
+                fromStagedCaller = false
+            )
+        )
+        assertFalse(
+            TaskReturnPolicy.shouldPreReparentInExecuteRequest(
+                targetPackage = "com.tencent.mobileqq",
+                callingPackage = "com.tencent.mobileqq",
+                hasOriginatingPendingIntent = false,
+                sourceIsPhantom = false,
+                requestedIsPhantom = false,
+                fromStagedCaller = false
+            )
+        )
+        assertFalse(
+            TaskReturnPolicy.shouldPreReparentInExecuteRequest(
+                targetPackage = "com.tencent.mobileqq",
+                callingPackage = "com.miui.home",
+                hasOriginatingPendingIntent = false,
+                sourceIsPhantom = true,
+                requestedIsPhantom = false,
+                fromStagedCaller = false
+            )
+        )
+        assertFalse(
+            TaskReturnPolicy.shouldPreReparentInExecuteRequest(
+                targetPackage = "com.tencent.mobileqq",
+                callingPackage = "com.miui.home",
+                hasOriginatingPendingIntent = false,
+                sourceIsPhantom = false,
+                requestedIsPhantom = true,
+                fromStagedCaller = false
+            )
+        )
+        assertFalse(
+            TaskReturnPolicy.shouldPreReparentInExecuteRequest(
+                targetPackage = "com.tencent.mobileqq",
+                callingPackage = "com.miui.home",
+                hasOriginatingPendingIntent = false,
+                sourceIsPhantom = false,
+                requestedIsPhantom = false,
+                fromStagedCaller = true
+            )
+        )
+    }
+
+    @Test
+    fun shouldAbortStaleAutoStageOnlyForVisibleDisplay0AutoStage() {
+        assertTrue(
+            TaskReturnPolicy.shouldAbortStaleAutoStage(
+                isAutoStage = true,
+                fromDisplayId = 0,
+                isVisibleOnDisplay = true
+            )
+        )
+        assertFalse(
+            TaskReturnPolicy.shouldAbortStaleAutoStage(
+                isAutoStage = true,
+                fromDisplayId = 0,
+                isVisibleOnDisplay = false
+            )
+        )
+        assertFalse(
+            TaskReturnPolicy.shouldAbortStaleAutoStage(
+                isAutoStage = false,
+                fromDisplayId = 0,
+                isVisibleOnDisplay = true
             )
         )
     }

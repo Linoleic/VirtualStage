@@ -20,7 +20,7 @@ internal object TaskRelaunchGuardHooks {
 
     private const val MIGRATION_GRACE_MS = 3000L
     private const val STAGE_TRANSITION_POLL_MS = 20L
-    private const val STAGE_TRANSITION_MAX_WAIT_MS = 400L
+    private const val STAGE_TRANSITION_MAX_WAIT_MS = 1000L
 
     private val migratingTaskDeadlines = ConcurrentHashMap<Int, Long>()
     private val inPhantomReparent = ThreadLocal.withInitial { false }
@@ -60,7 +60,9 @@ internal object TaskRelaunchGuardHooks {
         probePhantomDisplay: (Int) -> Boolean,
         lookupCachedTaskDisplay: (Int) -> Int,
         isShellTransitionActive: () -> Boolean = { false },
-        onTaskReturningToDisplay0: (Int) -> Unit = {}
+        onTaskReturningToDisplay0: (Int) -> Unit = {},
+        isAutoStagePending: (Int) -> Boolean = { false },
+        onTaskStaged: (Int, Int, String?) -> Unit = { _, _, _ -> }
     ): Int {
         var count = 0
         var arHooked = 0
@@ -126,18 +128,29 @@ internal object TaskRelaunchGuardHooks {
                                     )
                                 }
                                 markTaskMigrating(taskId)
-                                if (isPrivilegedCaller && methodName == "moveRootTaskToDisplay" &&
-                                    TaskReturnHooks.silentStageToPhantomDisplay(
+                                if (isPrivilegedCaller && methodName == "moveRootTaskToDisplay") {
+                                    val stageRes = TaskReturnHooks.silentStageToPhantomDisplay(
                                         xposed = xposed,
                                         atms = chain.thisObject,
                                         taskId = taskId,
                                         targetDisplayId = targetDisplayId,
-                                        isShellTransitionActive = isShellTransitionActive
+                                        isShellTransitionActive = isShellTransitionActive,
+                                        abortIfVisibleOnDisplay0 = isAutoStagePending(taskId)
                                     )
-                                ) {
-                                    return@hookMethodSafe null
+                                    when (stageRes.outcome) {
+                                        TaskReturnHooks.SilentStageOutcome.MOVED -> {
+                                            onTaskStaged(taskId, targetDisplayId, stageRes.packageName)
+                                            return@hookMethodSafe null
+                                        }
+                                        TaskReturnHooks.SilentStageOutcome.ABORTED -> {
+                                            return@hookMethodSafe null
+                                        }
+                                        TaskReturnHooks.SilentStageOutcome.FAILED -> Unit
+                                    }
                                 }
-                                return@hookMethodSafe runInPhantomReparent(taskId) { chain.proceed() }
+                                val res = runInPhantomReparent(taskId) { chain.proceed() }
+                                onTaskStaged(taskId, targetDisplayId, null)
+                                return@hookMethodSafe res
                             }
 
                             if (methodName == "moveRootTaskToDisplay" && targetDisplayId == 0 && taskId > 0 && (

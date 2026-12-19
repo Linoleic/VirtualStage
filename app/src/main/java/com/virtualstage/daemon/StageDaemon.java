@@ -574,7 +574,8 @@ public final class StageDaemon {
                 case "STAGE_TASK": {
                     if (parts.length < 2) return errorJson("missing taskId");
                     int tid = Integer.parseInt(parts[1]);
-                    int id = stageTask(tid);
+                    boolean onlyIfBackground = parts.length >= 3 && "bg".equalsIgnoreCase(parts[2]);
+                    int id = stageTask(tid, onlyIfBackground);
                     return buildStatusJson().put("stagedTaskId", id).toString();
                 }
                 case "UNSTAGE": {
@@ -711,28 +712,72 @@ public final class StageDaemon {
     }
 
     private int stageTask(int taskId) throws Exception {
+        return stageTask(taskId, false);
+    }
+
+    private int stageTask(int taskId, boolean onlyIfBackground) throws Exception {
         StageConfig cfg = readConfig();
         Boolean preferLandscape = null;
         String targetPkg = null;
+        boolean visibleOnD0 = false;
         try {
             for (TaskSummary t : queryTasksOnDisplay(0)) {
                 if (t.taskId == taskId) {
                     preferLandscape = t.isLandscape;
                     targetPkg = t.packageName;
+                    visibleOnD0 = t.visible;
                     break;
                 }
             }
         } catch (Throwable ignored) {
         }
+        if (onlyIfBackground && visibleOnD0) {
+            Log.i(TAG, "Skipped stale auto-stage for #" + taskId + " (visible on D#0)");
+            return -1;
+        }
         StageConfig effectiveCfg = (targetPkg != null && !targetPkg.isEmpty())
                 ? cfg.resolveConfigForPackage(targetPkg)
                 : cfg;
         int targetVd = displayPool.allocateSlotForTask(taskId, effectiveCfg, preferLandscape, taskQuery);
+        if (onlyIfBackground && isTaskVisibleOnDisplay0(taskId)) {
+            displayPool.reapReturnedTaskSlot(taskId, taskQuery);
+            Log.i(TAG, "Skipped stale auto-stage for #" + taskId + " after VD alloc; released D#" + targetVd);
+            return -1;
+        }
         moveRootTaskMethod.invoke(atm, taskId, targetVd);
+        if (onlyIfBackground && !isTaskOnDisplay(taskId, targetVd)) {
+            displayPool.reapReturnedTaskSlot(taskId, taskQuery);
+            Log.i(TAG, "Auto-stage aborted for #" + taskId + "; released D#" + targetVd);
+            return -1;
+        }
         reconcileResourceAndMuteState(cfg, readDeviceBatteryInfo(), false, null);
         syncWakeLock();
         Log.i(TAG, "Staged task #" + taskId + " -> D#" + targetVd + " (preferLand=" + preferLandscape + ", active VDs=" + displayPool.snapshotSlots().size() + ")");
         return taskId;
+    }
+
+    private boolean isTaskVisibleOnDisplay0(int taskId) {
+        try {
+            for (TaskSummary t : queryTasksOnDisplay(0)) {
+                if (t.taskId == taskId) {
+                    return t.visible;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private boolean isTaskOnDisplay(int taskId, int displayId) {
+        try {
+            for (TaskSummary t : queryTasksOnDisplay(displayId)) {
+                if (t.taskId == taskId) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     private void moveTaskToDisplay0Bottom(int taskId) throws Exception {

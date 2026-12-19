@@ -1,12 +1,45 @@
 package com.virtualstage.hook
 
 internal object TaskReturnPolicy {
+    data class PreReparentBehavior(
+        val keepLayoutDeferred: Boolean,
+        val hideSurface: Boolean
+    )
+
     private const val DEFAULT_DISPLAY_ID = 0
     private const val FIRST_APPLICATION_UID = 10_000
     private const val PER_USER_RANGE = 100_000
 
     private fun isAppUid(uid: Int): Boolean {
         return uid >= FIRST_APPLICATION_UID && (uid % PER_USER_RANGE) >= FIRST_APPLICATION_UID
+    }
+
+    fun preReparentBehavior(transitionAlreadyActive: Boolean): PreReparentBehavior {
+        return PreReparentBehavior(
+            keepLayoutDeferred = !transitionAlreadyActive,
+            hideSurface = !transitionAlreadyActive
+        )
+    }
+
+    fun shouldPreReparentInExecuteRequest(
+        targetPackage: String?,
+        callingPackage: String?,
+        hasOriginatingPendingIntent: Boolean,
+        sourceIsPhantom: Boolean,
+        requestedIsPhantom: Boolean,
+        fromStagedCaller: Boolean
+    ): Boolean {
+        if (targetPackage.isNullOrEmpty()) return false
+        if (targetPackage == callingPackage && !hasOriginatingPendingIntent) return false
+        return !sourceIsPhantom && !requestedIsPhantom && !fromStagedCaller
+    }
+
+    fun shouldAbortStaleAutoStage(
+        isAutoStage: Boolean,
+        fromDisplayId: Int,
+        isVisibleOnDisplay: Boolean
+    ): Boolean {
+        return isAutoStage && fromDisplayId == DEFAULT_DISPLAY_ID && isVisibleOnDisplay
     }
 
     /**

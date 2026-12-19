@@ -83,6 +83,7 @@ class VirtualStageModule : XposedModule() {
     @Volatile private var appInfoPkgField: Field? = null
 
     private val returnedTaskCooldowns = ConcurrentHashMap<Int, Long>()
+    private val autoStageGuardDeadlines = ConcurrentHashMap<Int, Long>()
     private val pendingAutoStageLock = Any()
     private var pendingAutoStageTaskId: Int = -1
     private var pendingAutoStageFuture: ScheduledFuture<*>? = null
@@ -180,7 +181,9 @@ class VirtualStageModule : XposedModule() {
             probePhantomDisplay = ::isPhantomDisplayOrProbe,
             lookupCachedTaskDisplay = { taskId -> stagedTaskDisplays[taskId] ?: -1 },
             isShellTransitionActive = ::isShellTransitionActive,
-            onTaskReturningToDisplay0 = ::markTaskReturnedCooldown
+            onTaskReturningToDisplay0 = ::markTaskReturnedCooldown,
+            isAutoStagePending = ::isAutoStagePending,
+            onTaskStaged = ::onTaskStagedToPhantomDisplay
         )
         startWatchdog()
     }
@@ -499,11 +502,29 @@ class VirtualStageModule : XposedModule() {
                 topDisplay0TaskId = taskId
             }
         }
-        stateExecutor.execute {
-            refreshTaskStateSnapshot()
-            publishCurrentBeacon("returned_$reason")
-        }
+        refreshScheduler.request("returned_$reason")
         scheduleDeferredReap(taskId, reason)
+    }
+
+    private fun isAutoStagePending(taskId: Int): Boolean {
+        if (taskId <= 0) return false
+        val deadline = autoStageGuardDeadlines[taskId] ?: return false
+        if (SystemClock.uptimeMillis() <= deadline) {
+            return true
+        }
+        autoStageGuardDeadlines.remove(taskId, deadline)
+        return false
+    }
+
+    private fun onTaskStagedToPhantomDisplay(taskId: Int, displayId: Int, pkg: String?) {
+        autoStageGuardDeadlines.remove(taskId)
+        cancelPendingReap(taskId)
+        if (taskId > 0 && displayId > 0) {
+            stagedTaskDisplays[taskId] = displayId
+            if (!pkg.isNullOrEmpty()) {
+                stagedTaskPackages[taskId] = pkg
+            }
+        }
     }
 
     private fun cancelPendingReap(taskId: Int) {
@@ -584,11 +605,13 @@ class VirtualStageModule : XposedModule() {
 
     private fun markTaskReturnedCooldown(taskId: Int) {
         if (taskId <= 0) return
+        autoStageGuardDeadlines.remove(taskId)
         returnedTaskCooldowns[taskId] = SystemClock.uptimeMillis() + AutoStageLeavePolicy.RETURN_COOLDOWN_MS
         cancelPendingAutoStageIfTask(taskId)
     }
 
     private fun cancelPendingAutoStageIfTask(taskId: Int) {
+        autoStageGuardDeadlines.remove(taskId)
         synchronized(pendingAutoStageLock) {
             if (pendingAutoStageTaskId == taskId) {
                 pendingAutoStageFuture?.cancel(false)
@@ -683,8 +706,13 @@ class VirtualStageModule : XposedModule() {
                     "[AutoStage] Staging settled task #$leftTaskId ($leftPkg) after ${elapsedMs}ms (activityState=${snapshot.topActivityState})"
                 )
                 cancelPendingReap(leftTaskId)
+                autoStageGuardDeadlines[leftTaskId] = SystemClock.uptimeMillis() + 4000L
                 daemonIpcExecutor.execute {
-                    sendDaemonSocketCommand("STAGE_TASK $leftTaskId")
+                    try {
+                        sendDaemonSocketCommand("STAGE_TASK $leftTaskId bg", timeoutMs = 2500)
+                    } finally {
+                        autoStageGuardDeadlines.remove(leftTaskId)
+                    }
                     stateExecutor.execute {
                         syncPhantomDisplays()
                         refreshTaskStateSnapshot()

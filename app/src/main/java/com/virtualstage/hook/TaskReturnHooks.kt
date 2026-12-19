@@ -23,6 +23,13 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal object TaskReturnHooks {
 
+    enum class SilentStageOutcome { MOVED, ABORTED, FAILED }
+
+    data class SilentStageResult(
+        val outcome: SilentStageOutcome,
+        val packageName: String? = null
+    )
+
     private data class SilentReparentResult(
         val moved: Boolean,
         val layoutDeferred: Boolean,
@@ -76,6 +83,8 @@ internal object TaskReturnHooks {
     @Volatile private var arPackageNameField: Field? = null
     @Volatile private var arInfoField: Field? = null
     @Volatile private var wcGetSurfaceControlMethod: Method? = null
+    @Volatile private var wcIsVisibleMethod: Method? = null
+    @Volatile private var wcIsVisibleRequestedMethod: Method? = null
     @Volatile private var txHideMethod: Method? = null
     @Volatile private var txShowMethod: Method? = null
     private val getDisplayIdMethodCache = ConcurrentHashMap<Class<*>, Optional<Method>>()
@@ -296,6 +305,12 @@ internal object TaskReturnHooks {
                 wcGetSurfaceControlMethod = wcClass.getDeclaredMethod("getSurfaceControl").apply {
                     isAccessible = true
                 }
+                wcIsVisibleMethod = runCatching {
+                    wcClass.getDeclaredMethod("isVisible").apply { isAccessible = true }
+                }.getOrNull()
+                wcIsVisibleRequestedMethod = runCatching {
+                    wcClass.getDeclaredMethod("isVisibleRequested").apply { isAccessible = true }
+                }.getOrNull()
             }
             runCatching {
                 val txClass = SurfaceControl.Transaction::class.java
@@ -400,19 +415,44 @@ internal object TaskReturnHooks {
                                 val taskId = runCatching { taskIdField?.getInt(targetTask) ?: -1 }.getOrDefault(-1)
                                 val atms = runCatching { starterServiceField?.get(chain.thisObject) }.getOrNull()
                                 if (taskId > 0 && atms != null) {
-                                    pullTaskToDisplay0(xposed, atms, taskId, taskDisplay, "launcher_reuse", onTaskReturned)
+                                    val silentMoved = silentReparentTaskToDisplay0Bottom(
+                                        xposed = xposed,
+                                        atms = atms,
+                                        task = targetTask,
+                                        taskId = taskId,
+                                        fromDisplayId = taskDisplay,
+                                        isPhantomDisplay = isPhantomDisplay
+                                    )
+                                    val returnReason = if (silentMoved) {
+                                        "launcher_reuse_silent"
+                                    } else {
+                                        "launcher_reuse_fallback"
+                                    }
+                                    if (!silentMoved) {
+                                        pullTaskToDisplay0(xposed, atms, taskId, taskDisplay, returnReason, onTaskReturned = null)
+                                    }
                                     redirectStarterToDefaultDisplay(chain.thisObject, isPhantomDisplay)
                                     val postMoveDisplay = readDisplayId(targetTask)
                                     if (postMoveDisplay != Display.DEFAULT_DISPLAY) {
                                         xposed.log(
                                             Log.WARN,
                                             StageConstants.HOOK_TAG,
-                                            "[TaskReturn] Task #$taskId still on D#$postMoveDisplay after pullTaskToDisplay0"
+                                            "[TaskReturn] Task #$taskId still on D#$postMoveDisplay after $returnReason"
                                         )
                                     }
                                     if (requestedDisplay > 0) {
                                         runCatching { options?.setLaunchDisplayId(Display.DEFAULT_DISPLAY) }
                                     }
+                                    val res = chain.proceed()
+                                    if (silentMoved) {
+                                        xposed.log(
+                                            Log.INFO,
+                                            StageConstants.HOOK_TAG,
+                                            "[TaskReturn] Returned task #$taskId from D#$taskDisplay -> D#0 (reason=$returnReason)"
+                                        )
+                                    }
+                                    onTaskReturned(taskId, returnReason)
+                                    return@hookMethodSafe res
                                 }
                             }
                         }
@@ -436,57 +476,72 @@ internal object TaskReturnHooks {
                         if (inTask == null) {
                             val targetPkg = resolveRequestTargetPackage(req)
                             val callingPkg = runCatching { reqCallingPackageField?.get(req) as? String }.getOrNull()
-                            if (!targetPkg.isNullOrEmpty() && targetPkg != callingPkg) {
-                                val sourceDisplay = readSourceDisplayFromToken(resultTo)
-                                val hasPendingIntent = runCatching {
-                                    reqOriginatingPendingIntentField?.get(req) != null
-                                }.getOrDefault(false)
-                                val realUid = readIntField(reqRealCallingUidField, req)
-                                val callUid = readIntField(reqCallingUidField, req)
-                                val effectiveCallerUid = if (realUid >= 0) realUid else callUid
-                                val requestedDisplay = readSafeActivityOptionsDisplayId(
-                                    runCatching { reqActivityOptionsField?.get(req) }.getOrNull()
+                            val hasPendingIntent = runCatching {
+                                reqOriginatingPendingIntentField?.get(req) != null
+                            }.getOrDefault(false)
+                            val sourceDisplay = readSourceDisplayFromToken(resultTo)
+                            val realUid = readIntField(reqRealCallingUidField, req)
+                            val callUid = readIntField(reqCallingUidField, req)
+                            val effectiveCallerUid = if (realUid >= 0) realUid else callUid
+                            val requestedDisplay = readSafeActivityOptionsDisplayId(
+                                runCatching { reqActivityOptionsField?.get(req) }.getOrNull()
+                            )
+                            val fromStagedCaller = requestedDisplay != Display.DEFAULT_DISPLAY && !hasPendingIntent &&
+                                sourceDisplay < 0 && (
+                                    (resultTo != null && callingPkg != null && lookupStagedTaskByPackage(callingPkg) > 0) ||
+                                        isStagedUid(effectiveCallerUid)
+                                    )
+                            if (TaskReturnPolicy.shouldPreReparentInExecuteRequest(
+                                    targetPackage = targetPkg,
+                                    callingPackage = callingPkg,
+                                    hasOriginatingPendingIntent = hasPendingIntent,
+                                    sourceIsPhantom = isPhantomDisplay(sourceDisplay),
+                                    requestedIsPhantom = isPhantomDisplay(requestedDisplay),
+                                    fromStagedCaller = fromStagedCaller
                                 )
-                                val fromStagedCaller = requestedDisplay != Display.DEFAULT_DISPLAY && !hasPendingIntent &&
-                                    sourceDisplay < 0 && (
-                                        (resultTo != null && callingPkg != null && lookupStagedTaskByPackage(callingPkg) > 0) ||
-                                            isStagedUid(effectiveCallerUid)
+                            ) {
+                                val stagedTaskId = lookupStagedTaskByPackage(targetPkg!!)
+                                if (stagedTaskId > 0) {
+                                    val atms = runCatching { starterServiceField?.get(chain.thisObject) }.getOrNull()
+                                    val taskDisplay = resolveTaskDisplayId(atms, stagedTaskId, lookupCachedTaskDisplay)
+                                    if (atms != null && isPhantomDisplay(taskDisplay)) {
+                                        val transitionAlreadyActive = isShellTransitionActive()
+                                        val behavior = TaskReturnPolicy.preReparentBehavior(transitionAlreadyActive)
+                                        val preReparent = silentReparentToDisplay0Bottom(
+                                            xposed = xposed,
+                                            atms = atms,
+                                            taskId = stagedTaskId,
+                                            fromDisplayId = taskDisplay,
+                                            isPhantomDisplay = isPhantomDisplay,
+                                            isShellTransitionActive = isShellTransitionActive,
+                                            allowDuringTransition = true,
+                                            keepLayoutDeferred = behavior.keepLayoutDeferred,
+                                            hideSurface = behavior.hideSurface
                                         )
-                                if (!isPhantomDisplay(sourceDisplay) && !fromStagedCaller && !isPhantomDisplay(requestedDisplay)) {
-                                    val stagedTaskId = lookupStagedTaskByPackage(targetPkg)
-                                    if (stagedTaskId > 0) {
-                                        val atms = runCatching { starterServiceField?.get(chain.thisObject) }.getOrNull()
-                                        val taskDisplay = resolveTaskDisplayId(atms, stagedTaskId, lookupCachedTaskDisplay)
-                                        if (atms != null && isPhantomDisplay(taskDisplay)) {
-                                            val preReparent = silentReparentToDisplay0Bottom(
-                                                xposed = xposed,
-                                                atms = atms,
-                                                taskId = stagedTaskId,
-                                                fromDisplayId = taskDisplay,
-                                                isPhantomDisplay = isPhantomDisplay,
-                                                isShellTransitionActive = isShellTransitionActive,
-                                                keepLayoutDeferred = true
-                                            )
-                                            if (preReparent.moved) {
-                                                val res = try {
-                                                    chain.proceed()
-                                                } finally {
-                                                    if (preReparent.layoutDeferred) {
-                                                        continueWindowLayoutSafe(atms)
-                                                    }
-                                                    val hiddenSc = preReparent.hiddenSurface
-                                                    if (hiddenSc != null && !isShellTransitionActive()) {
-                                                        setSurfaceVisibility(hiddenSc, visible = true)
-                                                    }
-                                                }
-                                                xposed.log(
-                                                    Log.INFO,
-                                                    StageConstants.HOOK_TAG,
-                                                    "[TaskReturn] Returned task #$stagedTaskId from D#$taskDisplay -> D#0 (reason=launcher_silent_reparent)"
-                                                )
-                                                onTaskReturned(stagedTaskId, "launcher_silent_reparent")
-                                                return@hookMethodSafe res
+                                        if (preReparent.moved) {
+                                            val returnReason = if (transitionAlreadyActive) {
+                                                "launcher_silent_reparent_busy"
+                                            } else {
+                                                "launcher_silent_reparent"
                                             }
+                                            val res = try {
+                                                chain.proceed()
+                                            } finally {
+                                                if (preReparent.layoutDeferred) {
+                                                    continueWindowLayoutSafe(atms)
+                                                }
+                                                val hiddenSc = preReparent.hiddenSurface
+                                                if (hiddenSc != null && !isShellTransitionActive()) {
+                                                    setSurfaceVisibility(hiddenSc, visible = true)
+                                                }
+                                            }
+                                            xposed.log(
+                                                Log.INFO,
+                                                StageConstants.HOOK_TAG,
+                                                "[TaskReturn] Returned task #$stagedTaskId from D#$taskDisplay -> D#0 (reason=$returnReason)"
+                                            )
+                                            onTaskReturned(stagedTaskId, returnReason)
+                                            return@hookMethodSafe res
                                         }
                                     }
                                 }
@@ -746,7 +801,9 @@ internal object TaskReturnHooks {
             fromDisplayId = fromDisplayId,
             isPhantomDisplay = isPhantomDisplay,
             isShellTransitionActive = { false },
-            keepLayoutDeferred = false
+            allowDuringTransition = true,
+            keepLayoutDeferred = false,
+            hideSurface = false
         ).moved
         if (moved) {
             xposed.log(
@@ -758,18 +815,23 @@ internal object TaskReturnHooks {
         return moved
     }
 
-    fun silentStageToPhantomDisplay(
+    private fun isTaskVisibleOnDisplay(task: Any): Boolean {
+        return runCatching {
+            (wcIsVisibleMethod?.invoke(task) as? Boolean) == true ||
+                (wcIsVisibleRequestedMethod?.invoke(task) as? Boolean) == true
+        }.getOrDefault(false)
+    }
+
+    private fun silentReparentTaskToDisplay0Bottom(
         xposed: XposedInterface,
         atms: Any,
+        task: Any,
         taskId: Int,
-        targetDisplayId: Int,
-        isShellTransitionActive: () -> Boolean
+        fromDisplayId: Int,
+        isPhantomDisplay: (Int) -> Boolean
     ): Boolean {
-        if (taskId <= 0 || targetDisplayId <= 0) return false
         val globalLock = runCatching { atmsGlobalLockField?.get(atms) }.getOrNull() ?: return false
-        val anyTaskMethod = rwcAnyTaskForIdMethod ?: return false
-        val getDcMethod = rwcGetDisplayContentMethod ?: return false
-        val getDcDefaultTdaMethod = dcGetDefaultTdaMethod ?: return false
+        val defaultTdaMethod = getDefaultTdaMethod ?: return false
         val reparentMethod = taskReparentToTdaMethod ?: return false
         val deferMethod = atmsDeferWindowLayoutMethod
         val continueMethod = atmsContinueWindowLayoutMethod
@@ -778,13 +840,92 @@ internal object TaskReturnHooks {
         return try {
             TaskRelaunchGuardHooks.runInPhantomReparent(taskId) {
                 synchronized(globalLock) {
-                    if (isShellTransitionActive()) return@synchronized false
                     val rwc = atmsRootWcField?.get(atms) ?: return@synchronized false
-                    val task = anyTaskMethod.invoke(rwc, taskId) ?: return@synchronized false
+                    val liveDisplay = readDisplayId(task)
+                    if (!isPhantomDisplay(liveDisplay)) return@synchronized false
+                    val defaultTda = defaultTdaMethod.invoke(rwc) ?: return@synchronized false
+                    var deferred = false
+                    try {
+                        if (canDefer) {
+                            deferMethod.invoke(atms)
+                            deferred = true
+                        }
+                        reparentMethod.invoke(task, defaultTda, false)
+                    } finally {
+                        if (deferred) {
+                            runCatching { continueMethod?.invoke(atms) }
+                        }
+                    }
+                    val moved = readDisplayId(task) == Display.DEFAULT_DISPLAY
+                    if (moved) {
+                        xposed.log(
+                            Log.INFO,
+                            StageConstants.HOOK_TAG,
+                            "[TaskReturn] Silently reparented recycled task #$taskId from D#$fromDisplayId -> D#0 bottom"
+                        )
+                    }
+                    moved
+                }
+            }
+        } catch (t: Throwable) {
+            xposed.log(
+                Log.WARN,
+                StageConstants.HOOK_TAG,
+                "[TaskReturn] Silent recycle reparent failed for task #$taskId: ${t.message}"
+            )
+            false
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+    }
+
+    fun silentStageToPhantomDisplay(
+        xposed: XposedInterface,
+        atms: Any,
+        taskId: Int,
+        targetDisplayId: Int,
+        isShellTransitionActive: () -> Boolean,
+        abortIfVisibleOnDisplay0: Boolean = false
+    ): SilentStageResult {
+        if (taskId <= 0 || targetDisplayId <= 0) return SilentStageResult(SilentStageOutcome.FAILED)
+        val globalLock = runCatching { atmsGlobalLockField?.get(atms) }.getOrNull()
+            ?: return SilentStageResult(SilentStageOutcome.FAILED)
+        val anyTaskMethod = rwcAnyTaskForIdMethod ?: return SilentStageResult(SilentStageOutcome.FAILED)
+        val getDcMethod = rwcGetDisplayContentMethod ?: return SilentStageResult(SilentStageOutcome.FAILED)
+        val getDcDefaultTdaMethod = dcGetDefaultTdaMethod ?: return SilentStageResult(SilentStageOutcome.FAILED)
+        val reparentMethod = taskReparentToTdaMethod ?: return SilentStageResult(SilentStageOutcome.FAILED)
+        val deferMethod = atmsDeferWindowLayoutMethod
+        val continueMethod = atmsContinueWindowLayoutMethod
+        val canDefer = deferMethod != null && continueMethod != null
+        val token = Binder.clearCallingIdentity()
+        return try {
+            TaskRelaunchGuardHooks.runInPhantomReparent(taskId) {
+                synchronized(globalLock) {
+                    val rwc = atmsRootWcField?.get(atms) ?: return@synchronized SilentStageResult(SilentStageOutcome.FAILED)
+                    val task = anyTaskMethod.invoke(rwc, taskId) ?: return@synchronized SilentStageResult(SilentStageOutcome.FAILED)
                     val fromDisplay = readDisplayId(task)
-                    if (fromDisplay == targetDisplayId) return@synchronized true
-                    val targetDc = getDcMethod.invoke(rwc, targetDisplayId) ?: return@synchronized false
-                    val targetTda = getDcDefaultTdaMethod.invoke(targetDc) ?: return@synchronized false
+                    val pkg = readTaskPackageName(task)
+                    if (fromDisplay == targetDisplayId) {
+                        return@synchronized SilentStageResult(SilentStageOutcome.MOVED, pkg)
+                    }
+                    if (TaskReturnPolicy.shouldAbortStaleAutoStage(
+                            isAutoStage = abortIfVisibleOnDisplay0,
+                            fromDisplayId = fromDisplay,
+                            isVisibleOnDisplay = isTaskVisibleOnDisplay(task)
+                        )
+                    ) {
+                        xposed.log(
+                            Log.INFO,
+                            StageConstants.HOOK_TAG,
+                            "[TaskReturn] Aborted stale auto-stage for task #$taskId ($pkg): visible on D#0"
+                        )
+                        return@synchronized SilentStageResult(SilentStageOutcome.ABORTED, pkg)
+                    }
+                    val transitionActive = isShellTransitionActive()
+                    val targetDc = getDcMethod.invoke(rwc, targetDisplayId)
+                        ?: return@synchronized SilentStageResult(SilentStageOutcome.FAILED, pkg)
+                    val targetTda = getDcDefaultTdaMethod.invoke(targetDc)
+                        ?: return@synchronized SilentStageResult(SilentStageOutcome.FAILED, pkg)
                     var deferred = false
                     try {
                         if (canDefer) {
@@ -804,10 +945,12 @@ internal object TaskReturnHooks {
                         xposed.log(
                             Log.INFO,
                             StageConstants.HOOK_TAG,
-                            "[TaskReturn] Silently staged task #$taskId from D#$fromDisplay -> D#$targetDisplayId"
+                            "[TaskReturn] Silently staged task #$taskId from D#$fromDisplay -> D#$targetDisplayId (transition=$transitionActive)"
                         )
+                        SilentStageResult(SilentStageOutcome.MOVED, pkg)
+                    } else {
+                        SilentStageResult(SilentStageOutcome.FAILED, pkg)
                     }
-                    moved
                 }
             }
         } catch (t: Throwable) {
@@ -816,7 +959,7 @@ internal object TaskReturnHooks {
                 StageConstants.HOOK_TAG,
                 "[TaskReturn] Silent stage failed for task #$taskId -> D#$targetDisplayId: ${t.message}"
             )
-            false
+            SilentStageResult(SilentStageOutcome.FAILED)
         } finally {
             Binder.restoreCallingIdentity(token)
         }
@@ -829,9 +972,11 @@ internal object TaskReturnHooks {
         fromDisplayId: Int,
         isPhantomDisplay: (Int) -> Boolean,
         isShellTransitionActive: () -> Boolean,
-        keepLayoutDeferred: Boolean = false
+        allowDuringTransition: Boolean = false,
+        keepLayoutDeferred: Boolean = false,
+        hideSurface: Boolean = keepLayoutDeferred
     ): SilentReparentResult {
-        if (taskId <= 0 || isShellTransitionActive()) return SilentReparentResult(false, false)
+        if (taskId <= 0 || (!allowDuringTransition && isShellTransitionActive())) return SilentReparentResult(false, false)
         val globalLock = runCatching { atmsGlobalLockField?.get(atms) }.getOrNull()
             ?: return SilentReparentResult(false, false)
         val anyTaskMethod = rwcAnyTaskForIdMethod ?: return SilentReparentResult(false, false)
@@ -860,7 +1005,7 @@ internal object TaskReturnHooks {
                         reparentMethod.invoke(task, defaultTda, false)
                         runCatching { rwcEnsureActivitiesVisibleMethod?.invoke(rwc) }
                         moved = readDisplayId(task) == Display.DEFAULT_DISPLAY
-                        if (moved && keepLayoutDeferred) {
+                        if (moved && hideSurface) {
                             val sc = runCatching { wcGetSurfaceControlMethod?.invoke(task) as? SurfaceControl }.getOrNull()
                             if (sc != null && sc.isValid && setSurfaceVisibility(sc, visible = false)) {
                                 hiddenSc = sc
@@ -935,14 +1080,14 @@ internal object TaskReturnHooks {
         taskId: Int,
         fromDisplayId: Int,
         reason: String,
-        onTaskReturned: (Int, String) -> Unit
+        onTaskReturned: ((Int, String) -> Unit)?
     ) {
         val token = Binder.clearCallingIdentity()
         try {
             TaskRelaunchGuardHooks.markTaskMigrating(taskId)
             moveRootTaskToDisplayMethod?.invoke(atms, taskId, Display.DEFAULT_DISPLAY)
             xposed.log(Log.INFO, StageConstants.HOOK_TAG, "[TaskReturn] Returned task #$taskId from D#$fromDisplayId -> D#0 (reason=$reason)")
-            onTaskReturned(taskId, reason)
+            onTaskReturned?.invoke(taskId, reason)
         } catch (t: Throwable) {
             xposed.log(Log.WARN, StageConstants.HOOK_TAG, "[TaskReturn] Failed returning task #$taskId from D#$fromDisplayId: ${t.message}")
         } finally {
