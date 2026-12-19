@@ -5,6 +5,30 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first, grouped under ### 新增 / ### 变更 / ### 修复 and ### Added / ### Changed / ### Fixed.
 -->
 
+## v0.2.8-beta.1 - 2026-12-19
+
+**中文**
+
+### 修复
+
+- **修复桌面点击已挂起应用偶发闪一下又退回桌面的问题（#7）**：
+  - 在 `ActivityStarter.executeRequest` 路径允许活跃转场期间直接静默预迁回主屏底层（跳过隐藏 Surface 与延迟布局以避免无关转场滞留），同时放行通知 `PendingIntent` 的静默预迁移。
+  - 将 `ActivityStarter.recycleTask` 兜底路径改为优先静默 `reparent` 至主屏底层，并将状态同步移至 `chain.proceed()` 之后，避免启动中途触发原生 `moveRootTaskToDisplay` 与桌面转场冲突导致回弹和误重新挂起。
+- **修复自动挂起过程中偶发全面屏手势失效的问题（#7）**：
+  - 将挂起前等待活跃转场的上限从 `400 ms` 提升至 `1000 ms`，并移除静默挂起超时后退回原生 `moveRootTaskToDisplay` 的路径，避免在活跃转场期间强行触发跨屏原生迁移。
+  - 为自动挂起增加后台可见性二次校验（`STAGE_TASK <id> bg` 及 `system_server` 锁内校验），若用户在挂起途中已切回目标应用则立即放弃并回收虚拟屏，同时在挂起完成时同步刷新任务缓存消除 200 ms 空窗。
+
+**English**
+
+### Fixed
+
+- **Fix intermittent flash-and-bounce back to Home when tapping a staged app icon (#7)**:
+  - Allow `ActivityStarter.executeRequest` to silently pre-reparent tasks to Display #0 bottom even while another Shell transition is active (skipping surface hiding and deferred layout during busy transitions), and include notification `PendingIntent` returns.
+  - Switch `ActivityStarter.recycleTask` to prefer silent `Task.reparent` to Display #0 bottom and run return state updates after `chain.proceed()`, preventing competing native `moveRootTaskToDisplay` transitions from colliding with launcher animations and triggering immediate re-staging.
+- **Fix intermittent full-screen gesture freeze during auto-staging (#7)**:
+  - Extend the pre-staging transition wait window from `400 ms` to `1000 ms` and stop falling back from silent staging to native `moveRootTaskToDisplay` when a transition is still active.
+  - Add foreground visibility guards (`STAGE_TASK <id> bg` and an in-lock check in `system_server`) to abort stale auto-stage requests if the user already returned to the app, and synchronously update staged task caches on staging to eliminate the ~200 ms cache blind spot.
+
 ## v0.2.7 - 2026-12-13
 
 **中文**
