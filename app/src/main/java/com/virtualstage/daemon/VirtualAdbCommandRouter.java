@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.Deflater;
 
 /**
  * Strict allowlist command router for Virtual ADB Bridge.
@@ -176,7 +177,18 @@ final class VirtualAdbCommandRouter {
             String bin = basename(args.get(0));
             if ("gzip".equals(bin)) {
                 try {
-                    cur = CommandResult.okBytes(VirtualAdbProtocolHelper.gzipCompress(cur.stdout));
+                    int level = Deflater.DEFAULT_COMPRESSION;
+                    for (int idx = 1; idx < args.size(); idx++) {
+                        String a = args.get(idx);
+                        if ("--fast".equals(a)) {
+                            level = 1;
+                        } else if ("--best".equals(a)) {
+                            level = 9;
+                        } else if (a.length() == 2 && a.charAt(0) == '-' && a.charAt(1) >= '1' && a.charAt(1) <= '9') {
+                            level = a.charAt(1) - '0';
+                        }
+                    }
+                    cur = CommandResult.okBytes(VirtualAdbProtocolHelper.gzipCompress(cur.stdout, level));
                 } catch (IOException e) {
                     return CommandResult.error(1, "gzip failed: " + e.getMessage() + "\n");
                 }

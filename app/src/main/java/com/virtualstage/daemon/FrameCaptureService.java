@@ -1,6 +1,7 @@
 package com.virtualstage.daemon;
 
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.graphics.Matrix;
 import android.media.Image;
 import android.util.Log;
@@ -127,6 +128,50 @@ final class FrameCaptureService {
     }
 
     RawFrame captureSlotRgba(VirtualDisplayPool.StageSlot slot) {
+        VirtualDisplayPool.DisplayGeometry geo = pool.queryDisplayGeometry(slot);
+        if (geo.rotation == 0) {
+            synchronized (slot.frameHolder.lock) {
+                if (slot.frameHolder.released) {
+                    return null;
+                }
+                if (slot.frameHolder.heldImage == null) {
+                    int w = Math.max(1, geo.logicalWidth);
+                    int h = Math.max(1, geo.logicalHeight);
+                    byte[] rgba = new byte[w * h * 4];
+                    for (int i = 3; i < rgba.length; i += 4) {
+                        rgba[i] = (byte) 0xFF;
+                    }
+                    return new RawFrame(w, h, rgba);
+                }
+                Image img = slot.frameHolder.heldImage;
+                Image.Plane[] planes = img.getPlanes();
+                if (planes != null && planes.length > 0 && planes[0].getPixelStride() == 4) {
+                    int imgW = img.getWidth();
+                    int imgH = img.getHeight();
+                    Image.Plane plane = planes[0];
+                    ByteBuffer buf = plane.getBuffer();
+                    int rowStride = plane.getRowStride();
+                    int rowBytes = imgW * 4;
+                    byte[] rgba = new byte[rowBytes * imgH];
+                    buf.rewind();
+                    if (rowStride == rowBytes && buf.remaining() >= rgba.length) {
+                        buf.get(rgba, 0, rgba.length);
+                    } else {
+                        for (int y = 0; y < imgH; y++) {
+                            buf.position(y * rowStride);
+                            int toRead = Math.min(rowBytes, buf.remaining());
+                            if (toRead > 0) {
+                                buf.get(rgba, y * rowBytes, toRead);
+                            }
+                        }
+                    }
+                    if (rgba.length >= 4) {
+                        rgba[rgba.length - 1] = (byte) 0xFF;
+                    }
+                    return new RawFrame(imgW, imgH, rgba);
+                }
+            }
+        }
         Bitmap bmp = captureUprightBitmap(slot);
         if (bmp == null) {
             return null;
@@ -136,7 +181,11 @@ final class FrameCaptureService {
             int h = bmp.getHeight();
             ByteBuffer buf = ByteBuffer.allocate(w * h * 4);
             bmp.copyPixelsToBuffer(buf);
-            return new RawFrame(w, h, buf.array());
+            byte[] rgba = buf.array();
+            if (rgba.length >= 4) {
+                rgba[rgba.length - 1] = (byte) 0xFF;
+            }
+            return new RawFrame(w, h, rgba);
         } catch (Throwable t) {
             Log.w(TAG, "captureSlotRgba failed on D#" + slot.displayId + ": " + t.getMessage());
             return null;
@@ -202,7 +251,9 @@ final class FrameCaptureService {
                 VirtualDisplayPool.DisplayGeometry geo = pool.queryDisplayGeometry(slot);
                 int w = Math.max(1, geo.logicalWidth);
                 int h = Math.max(1, geo.logicalHeight);
-                return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                Bitmap blank = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                blank.eraseColor(Color.BLACK);
+                return blank;
             }
             Image img = slot.frameHolder.heldImage;
             Image.Plane[] planes = img.getPlanes();

@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
+import java.util.zip.Deflater;
 import java.util.zip.GZIPOutputStream;
 
 /**
@@ -151,8 +152,19 @@ final class VirtualAdbProtocolHelper {
     }
 
     static byte[] gzipCompress(byte[] data) throws IOException {
+        return gzipCompress(data, Deflater.DEFAULT_COMPRESSION);
+    }
+
+    static byte[] gzipCompress(byte[] data, int level) throws IOException {
+        int clamped = (level == Deflater.DEFAULT_COMPRESSION)
+                ? Deflater.DEFAULT_COMPRESSION
+                : Math.max(Deflater.NO_COMPRESSION, Math.min(Deflater.BEST_COMPRESSION, level));
         ByteArrayOutputStream baos = new ByteArrayOutputStream(Math.max(1024, data.length / 4));
-        try (GZIPOutputStream gz = new GZIPOutputStream(baos)) {
+        try (GZIPOutputStream gz = new GZIPOutputStream(baos, 65536) {
+            {
+                def.setLevel(clamped);
+            }
+        }) {
             gz.write(data);
         }
         return baos.toByteArray();

@@ -167,6 +167,9 @@ class VirtualAdbBridgeTest {
         val gzUnzipped = GZIPInputStream(ByteArrayInputStream(gzRes.stdout)).readBytes()
         assertArrayEquals(rawRes.stdout, gzUnzipped)
 
+        val fastGz = VirtualAdbProtocolHelper.gzipCompress(backend.rawRgba, 1)
+        assertArrayEquals(backend.rawRgba, GZIPInputStream(ByteArrayInputStream(fastGz)).readBytes())
+
         val saveRes = router.executeOneShot("screencap -p /data/local/tmp/shot.png")
         assertEquals(0, saveRes.exitCode)
         assertArrayEquals(backend.pngBytes, router.getVirtualFile("/data/local/tmp/shot.png"))
