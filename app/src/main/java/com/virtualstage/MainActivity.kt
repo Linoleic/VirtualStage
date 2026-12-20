@@ -334,6 +334,7 @@ private fun VirtualStageScreen(vm: MainViewModel = viewModel()) {
                         MainTab.RULES -> RulesTab(
                             isWide = isWide,
                             config = state.config,
+                            adbBridgeStatus = state.daemonStatus.adbBridge,
                             blackoutCountdownSec = state.blackoutCountdownSec,
                             onChange = { vm.updateConfig(it) },
                             onResetDefaults = vm::resetRules,

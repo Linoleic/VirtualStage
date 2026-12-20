@@ -313,4 +313,29 @@
     <string name="update_action_download">Download APK</string>
     <string name="update_action_changelog">Changelog</string>
     <string name="update_action_later">Later</string>
+
+    <string name="rules_section_adb_bridge">Automation Bridge (Virtual ADB)</string>
+    <string name="adb_bridge_enable_title">Enable Virtual ADB Bridge</string>
+    <string name="adb_bridge_enable_desc">Expose an isolated VirtualDisplay to MAA / MaaFramework via allowlisted Virtual ADB (no system shell).</string>
+    <string name="adb_bridge_status_running">Running</string>
+    <string name="adb_bridge_status_stopped">Stopped</string>
+    <string name="adb_bridge_status_error">Error</string>
+    <string name="adb_bridge_endpoint_label">Endpoint</string>
+    <string name="adb_bridge_vd_bound">Bound VD #%1$d · %2$d client(s)</string>
+    <string name="adb_bridge_vd_lazy">Creates VD on demand · %1$d client(s)</string>
+    <string name="adb_bridge_copy_addr">Copy address</string>
+    <string name="adb_bridge_copy_forward">Copy adb forward</string>
+    <string name="adb_bridge_copied">Copied to clipboard</string>
+    <string name="adb_bridge_port_label">Port</string>
+    <string name="adb_bridge_port_apply">Apply</string>
+    <string name="adb_bridge_port_invalid">Valid range: 1024–65535</string>
+    <string name="adb_bridge_allow_lan_title">Allow LAN connections</string>
+    <string name="adb_bridge_allow_lan_desc">Bind 0.0.0.0 for direct PC access on the same Wi-Fi; defaults to 127.0.0.1 only.</string>
+    <string name="adb_bridge_lan_warn_title">Allow LAN Access?</string>
+    <string name="adb_bridge_lan_warn_desc">Devices on the same local network will be able to view and control the bound virtual display without pairing (arbitrary shell commands remain blocked). Continue?</string>
+    <string name="adb_bridge_resolution_title">Bridge Display Resolution</string>
+    <string name="adb_bridge_preset_720p">1280×720 Land</string>
+    <string name="adb_bridge_preset_1080p">1920×1080 Land</string>
+    <string name="adb_bridge_preset_custom">Custom</string>
+    <string name="console_adb_bridge_badge">ADB Bridge · %1$s</string>
 </resources>

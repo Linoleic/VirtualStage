@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -454,6 +455,40 @@ private fun HeroStatusCard(
                 ) {
                     gapPills.forEach { (text, isError) ->
                         StatusPill(text = text, isError = isError)
+                    }
+                }
+            }
+
+            if (daemonStatus.adbBridge.running) {
+                val bridge = daemonStatus.adbBridge
+                val displayHost = if (bridge.allowLan && bridge.lanIp.isNotEmpty()) bridge.lanIp else "127.0.0.1"
+                val endpoint = "$displayHost:${bridge.port}"
+                val detail = if (bridge.boundDisplayId > 0) {
+                    stringResource(R.string.adb_bridge_vd_bound, bridge.boundDisplayId, bridge.activeClients)
+                } else {
+                    stringResource(R.string.adb_bridge_vd_lazy, bridge.activeClients)
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.2f),
+                    contentColor = contentColor
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Terminal,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "${stringResource(R.string.console_adb_bridge_badge, endpoint)} · $detail",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

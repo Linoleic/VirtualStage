@@ -313,4 +313,29 @@
     <string name="update_action_download">下载 APK</string>
     <string name="update_action_changelog">更新日志</string>
     <string name="update_action_later">稍后</string>
+
+    <string name="rules_section_adb_bridge">后台自动化桥接（Virtual ADB）</string>
+    <string name="adb_bridge_enable_title">启用虚拟 ADB 桥接</string>
+    <string name="adb_bridge_enable_desc">为 MAA / MaaFramework 等工具提供隔离虚拟屏的虚拟 ADB 接口（仅白名单协议，不开放系统 Shell）。</string>
+    <string name="adb_bridge_status_running">运行中</string>
+    <string name="adb_bridge_status_stopped">已停用</string>
+    <string name="adb_bridge_status_error">异常</string>
+    <string name="adb_bridge_endpoint_label">监听地址</string>
+    <string name="adb_bridge_vd_bound">绑定虚拟屏 #%1$d · %2$d 个连接</string>
+    <string name="adb_bridge_vd_lazy">按需创建虚拟屏 · %1$d 个连接</string>
+    <string name="adb_bridge_copy_addr">复制地址</string>
+    <string name="adb_bridge_copy_forward">复制 forward 命令</string>
+    <string name="adb_bridge_copied">已复制到剪贴板</string>
+    <string name="adb_bridge_port_label">监听端口</string>
+    <string name="adb_bridge_port_apply">应用</string>
+    <string name="adb_bridge_port_invalid">端口范围：1024–65535</string>
+    <string name="adb_bridge_allow_lan_title">允许局域网连接</string>
+    <string name="adb_bridge_allow_lan_desc">开启后监听 0.0.0.0，同局域网设备可直接连接；默认仅允许本机 127.0.0.1。</string>
+    <string name="adb_bridge_lan_warn_title">开启局域网访问？</string>
+    <string name="adb_bridge_lan_warn_desc">开启后，同一局域网内的设备无需配对即可查看并操控 Bridge 绑定的虚拟屏画面（不开放系统 Shell 执行）。确认继续吗？</string>
+    <string name="adb_bridge_resolution_title">Bridge 虚拟屏分辨率</string>
+    <string name="adb_bridge_preset_720p">1280×720 横屏</string>
+    <string name="adb_bridge_preset_1080p">1920×1080 横屏</string>
+    <string name="adb_bridge_preset_custom">自定义</string>
+    <string name="console_adb_bridge_badge">ADB 桥接 · %1$s</string>
 </resources>
