@@ -312,4 +312,40 @@ class StageModelsTest {
             PreviewPacketCodec.readPacket(DataInputStream(ByteArrayInputStream(badLen)))
         }
     }
+
+    @Test
+    fun adbBridgeConfigAndStatusRoundTrip() {
+        val cfg = StageConfig(
+            adbBridgeEnabled = true,
+            adbBridgePort = 5560,
+            adbBridgeAllowLan = true,
+            adbBridgeWidth = 1920,
+            adbBridgeHeight = 1080,
+            adbBridgeDpi = 360
+        )
+        val parsed = StageConfig.fromJson(cfg.toJson())
+        assertEquals(true, parsed.adbBridgeEnabled)
+        assertEquals(5560, parsed.adbBridgePort)
+        assertEquals(true, parsed.adbBridgeAllowLan)
+        assertEquals(1920, parsed.adbBridgeWidth)
+        assertEquals(1080, parsed.adbBridgeHeight)
+        assertEquals(360, parsed.adbBridgeDpi)
+
+        val clamped = StageConfig.fromJson("""{"adbBridgePort":80,"adbBridgeWidth":101,"adbBridgeHeight":99999,"adbBridgeDpi":50}""")
+        assertEquals(StageConfig.MIN_ADB_BRIDGE_PORT, clamped.adbBridgePort)
+        assertEquals(StageConfig.MIN_VIRTUAL_WIDTH, clamped.adbBridgeWidth)
+        assertEquals(StageConfig.MAX_VIRTUAL_HEIGHT, clamped.adbBridgeHeight)
+        assertEquals(StageConfig.MIN_VIRTUAL_DPI, clamped.adbBridgeDpi)
+
+        val status = DaemonStatus.fromJson(
+            """{"ok":true,"pid":42,"adbBridge":{"running":true,"bindHost":"0.0.0.0","lanIp":"192.168.1.10","port":5560,"allowLan":true,"boundDisplayId":7,"activeClients":2}}"""
+        )
+        assertEquals(true, status.adbBridge.running)
+        assertEquals("0.0.0.0", status.adbBridge.bindHost)
+        assertEquals("192.168.1.10", status.adbBridge.lanIp)
+        assertEquals(5560, status.adbBridge.port)
+        assertEquals(true, status.adbBridge.allowLan)
+        assertEquals(7, status.adbBridge.boundDisplayId)
+        assertEquals(2, status.adbBridge.activeClients)
+    }
 }

@@ -47,6 +47,33 @@ data class StagedTaskInfo(
     val metrics: TaskResourceMetrics = TaskResourceMetrics()
 )
 
+data class AdbBridgeStatus(
+    val running: Boolean = false,
+    val bindHost: String = "127.0.0.1",
+    val lanIp: String = "",
+    val port: Int = StageConfig.DEFAULT_ADB_BRIDGE_PORT,
+    val allowLan: Boolean = false,
+    val boundDisplayId: Int = -1,
+    val activeClients: Int = 0,
+    val error: String = ""
+) {
+    companion object {
+        fun fromJson(obj: JSONObject?): AdbBridgeStatus {
+            if (obj == null) return AdbBridgeStatus()
+            return AdbBridgeStatus(
+                running = obj.optBoolean("running", false),
+                bindHost = obj.optString("bindHost", "127.0.0.1"),
+                lanIp = obj.optString("lanIp", ""),
+                port = obj.optInt("port", StageConfig.DEFAULT_ADB_BRIDGE_PORT),
+                allowLan = obj.optBoolean("allowLan", false),
+                boundDisplayId = obj.optInt("boundDisplayId", -1),
+                activeClients = obj.optInt("activeClients", 0).coerceAtLeast(0),
+                error = obj.optString("error", "")
+            )
+        }
+    }
+}
+
 data class DaemonStatus(
     val connected: Boolean = false,
     val pid: Int = -1,
@@ -63,6 +90,7 @@ data class DaemonStatus(
     val sessionHistoryCount: Int = 0,
     val stagedTasks: List<StagedTaskInfo> = emptyList(),
     val display0Tasks: List<StagedTaskInfo> = emptyList(),
+    val adbBridge: AdbBridgeStatus = AdbBridgeStatus(),
     val error: String = ""
 ) {
     companion object {
@@ -119,6 +147,7 @@ data class DaemonStatus(
                     sessionHistoryCount = obj.optInt("sessionHistoryCount", 0).coerceAtLeast(0),
                     stagedTasks = parseTaskList("stagedTasks"),
                     display0Tasks = parseTaskList("display0Tasks"),
+                    adbBridge = AdbBridgeStatus.fromJson(obj.optJSONObject("adbBridge")),
                     error = obj.optString("error", "")
                 )
             } catch (t: Throwable) {

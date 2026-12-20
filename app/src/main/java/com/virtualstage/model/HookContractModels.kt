@@ -130,6 +130,12 @@ data class StageConfig(
     val virtualWidth: Int = 720,
     val virtualHeight: Int = 1280,
     val virtualDpi: Int = 320,
+    val adbBridgeEnabled: Boolean = false,
+    val adbBridgePort: Int = DEFAULT_ADB_BRIDGE_PORT,
+    val adbBridgeAllowLan: Boolean = false,
+    val adbBridgeWidth: Int = DEFAULT_ADB_BRIDGE_WIDTH,
+    val adbBridgeHeight: Int = DEFAULT_ADB_BRIDGE_HEIGHT,
+    val adbBridgeDpi: Int = DEFAULT_ADB_BRIDGE_DPI,
     val perAppPolicies: Map<String, AppStagePolicy> = emptyMap()
 ) {
     fun resolveConfigForPackage(pkg: String?): StageConfig {
@@ -164,6 +170,12 @@ data class StageConfig(
         put("virtualWidth", virtualWidth)
         put("virtualHeight", virtualHeight)
         put("virtualDpi", virtualDpi)
+        put("adbBridgeEnabled", adbBridgeEnabled)
+        put("adbBridgePort", adbBridgePort)
+        put("adbBridgeAllowLan", adbBridgeAllowLan)
+        put("adbBridgeWidth", adbBridgeWidth)
+        put("adbBridgeHeight", adbBridgeHeight)
+        put("adbBridgeDpi", adbBridgeDpi)
         if (perAppPolicies.isNotEmpty()) {
             val policiesObj = JSONObject()
             perAppPolicies.toSortedMap().forEach { (pkg, policy) ->
@@ -184,6 +196,12 @@ data class StageConfig(
         const val MAX_VIRTUAL_HEIGHT = 4096
         const val MIN_VIRTUAL_DPI = 120
         const val MAX_VIRTUAL_DPI = 640
+        const val DEFAULT_ADB_BRIDGE_PORT = 5556
+        const val MIN_ADB_BRIDGE_PORT = 1024
+        const val MAX_ADB_BRIDGE_PORT = 65535
+        const val DEFAULT_ADB_BRIDGE_WIDTH = 1280
+        const val DEFAULT_ADB_BRIDGE_HEIGHT = 720
+        const val DEFAULT_ADB_BRIDGE_DPI = 320
         const val MIN_BATTERY_TEMP_C = 35
         const val MAX_BATTERY_TEMP_C = 60
 
@@ -237,6 +255,22 @@ data class StageConfig(
                     virtualWidth = sanitizeDimension(obj.optInt("virtualWidth", 720), MIN_VIRTUAL_WIDTH, MAX_VIRTUAL_WIDTH),
                     virtualHeight = sanitizeDimension(obj.optInt("virtualHeight", 1280), MIN_VIRTUAL_HEIGHT, MAX_VIRTUAL_HEIGHT),
                     virtualDpi = obj.optInt("virtualDpi", 320).coerceIn(MIN_VIRTUAL_DPI, MAX_VIRTUAL_DPI),
+                    adbBridgeEnabled = obj.optBoolean("adbBridgeEnabled", false),
+                    adbBridgePort = obj.optInt("adbBridgePort", DEFAULT_ADB_BRIDGE_PORT)
+                        .coerceIn(MIN_ADB_BRIDGE_PORT, MAX_ADB_BRIDGE_PORT),
+                    adbBridgeAllowLan = obj.optBoolean("adbBridgeAllowLan", false),
+                    adbBridgeWidth = sanitizeDimension(
+                        obj.optInt("adbBridgeWidth", DEFAULT_ADB_BRIDGE_WIDTH),
+                        MIN_VIRTUAL_WIDTH,
+                        MAX_VIRTUAL_WIDTH
+                    ),
+                    adbBridgeHeight = sanitizeDimension(
+                        obj.optInt("adbBridgeHeight", DEFAULT_ADB_BRIDGE_HEIGHT),
+                        MIN_VIRTUAL_HEIGHT,
+                        MAX_VIRTUAL_HEIGHT
+                    ),
+                    adbBridgeDpi = obj.optInt("adbBridgeDpi", DEFAULT_ADB_BRIDGE_DPI)
+                        .coerceIn(MIN_VIRTUAL_DPI, MAX_VIRTUAL_DPI),
                     perAppPolicies = policies
                 )
             } catch (_: Throwable) {
