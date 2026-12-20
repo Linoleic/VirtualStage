@@ -84,6 +84,7 @@ public final class StageDaemon {
     private final DaemonSettingsBridge settingsBridge;
     private final StagedAudioMuteManager muteManager;
     private final StageResourceMonitor resourceMonitor;
+    private final VirtualAdbServer virtualAdbServer;
     private final StageSafetyPolicy safetyPolicy = new StageSafetyPolicy();
     private final Map<String, Integer> uidCache = new HashMap<>();
     private final VirtualDisplayPool.TaskQuery taskQuery = this::queryTasksOnDisplay;
@@ -137,8 +138,233 @@ public final class StageDaemon {
                 () -> sendSystemBroadcast(StageConstants.ACTION_CONFIG_UPDATED, "mute_changed")
         );
         this.resourceMonitor = new StageResourceMonitor();
+        this.virtualAdbServer = new VirtualAdbServer(createBridgeBackend(), displayPool::unpinAllBridgeSlots);
         this.muteManager.recoverStaleMutes(Collections.emptySet());
         refreshAppUid();
+        this.virtualAdbServer.reconfigure(readConfig());
+    }
+
+    private VirtualAdbCommandRouter.BridgeBackend createBridgeBackend() {
+        return new VirtualAdbCommandRouter.BridgeBackend() {
+            @Override
+            public int ensureBridgeDisplay() {
+                StageConfig cfg = readConfig();
+                int pref = virtualAdbServer.getBoundDisplayId();
+                int id = displayPool.ensureBridgeVirtualDisplay(
+                        cfg.getAdbBridgeWidth(),
+                        cfg.getAdbBridgeHeight(),
+                        cfg.getAdbBridgeDpi(),
+                        pref,
+                        taskQuery
+                );
+                if (id > 0) {
+                    virtualAdbServer.setBoundDisplayId(id);
+                }
+                return id;
+            }
+
+            @Override
+            public VirtualDisplayPool.DisplayGeometry getBridgeGeometry(int displayId) {
+                VirtualDisplayPool.StageSlot slot = displayPool.findSlotByDisplayId(displayId);
+                if (slot != null) {
+                    return displayPool.queryDisplayGeometry(slot);
+                }
+                StageConfig cfg = readConfig();
+                return new VirtualDisplayPool.DisplayGeometry(cfg.getAdbBridgeWidth(), cfg.getAdbBridgeHeight(), 0);
+            }
+
+            @Override
+            public int getBridgeDpi(int displayId) {
+                VirtualDisplayPool.StageSlot slot = displayPool.findSlotByDisplayId(displayId);
+                return slot != null ? slot.dpi : readConfig().getAdbBridgeDpi();
+            }
+
+            @Override
+            public int getProcessPid() {
+                return Process.myPid();
+            }
+
+            @Override
+            public FrameCaptureService.RawFrame captureRgba(int displayId) {
+                VirtualDisplayPool.StageSlot slot = displayPool.findSlotByDisplayId(displayId);
+                return slot != null ? captureService.captureSlotRgba(slot) : null;
+            }
+
+            @Override
+            public byte[] capturePng(int displayId) {
+                VirtualDisplayPool.StageSlot slot = displayPool.findSlotByDisplayId(displayId);
+                return slot != null ? captureService.captureSlotPng(slot) : null;
+            }
+
+            @Override
+            public byte[] captureJpeg(int displayId, int quality) {
+                VirtualDisplayPool.StageSlot slot = displayPool.findSlotByDisplayId(displayId);
+                return slot != null ? captureService.captureSlotJpegBytes(slot, 0, quality) : null;
+            }
+
+            @Override
+            public boolean injectTap(int displayId, float x, float y) {
+                return inputService.injectTap(displayId, x, y);
+            }
+
+            @Override
+            public boolean injectSwipe(int displayId, float x1, float y1, float x2, float y2, long durationMs) {
+                return inputService.injectSwipe(displayId, x1, y1, x2, y2, durationMs);
+            }
+
+            @Override
+            public boolean injectKey(int displayId, int keyCode) {
+                return inputService.injectKey(displayId, keyCode);
+            }
+
+            @Override
+            public boolean injectKeyAction(int displayId, int keyCode, boolean down) {
+                return inputService.injectKeyAction(displayId, keyCode, down);
+            }
+
+            @Override
+            public boolean injectTouchAction(int displayId, PointerTracker tracker, char action, int pointerId, float x, float y) {
+                return inputService.injectTouchAction(displayId, tracker, action, pointerId, x, y);
+            }
+
+            @Override
+            public void cancelTouchTracker(int displayId, PointerTracker tracker) {
+                inputService.cancelTouchTracker(displayId, tracker);
+            }
+
+            @Override
+            public String launchOnBridgeDisplay(int displayId, List<String> amStartArgs) {
+                String targetPkg = extractPackageFromAmStartArgs(amStartArgs);
+                if (targetPkg != null && !targetPkg.isEmpty()) {
+                    try {
+                        for (TaskSummary t : queryTasksOnDisplay(0)) {
+                            if (targetPkg.equals(t.packageName)) {
+                                moveRootTaskMethod.invoke(atm, t.taskId, displayId);
+                                Log.i(TAG, "Bridge migrated existing task #" + t.taskId + " (" + targetPkg + ") -> D#" + displayId);
+                                break;
+                            }
+                        }
+                    } catch (Throwable t) {
+                        Log.w(TAG, "Bridge pre-migrate check failed for " + targetPkg + ": " + t.getMessage());
+                    }
+                }
+                List<String> cmd = new ArrayList<>();
+                cmd.add("am");
+                cmd.add("start");
+                cmd.add("--display");
+                cmd.add(String.valueOf(displayId));
+                for (String a : amStartArgs) {
+                    if (a != null && !a.isEmpty()) cmd.add(a);
+                }
+                String out = runSafeProcess(cmd);
+                reconcileResourceAndMuteState(readConfig(), readDeviceBatteryInfo(), false, null);
+                syncWakeLock();
+                return out;
+            }
+
+            @Override
+            public boolean forceStopPackage(String pkg) {
+                if (!VirtualAdbProtocolHelper.isValidPackageOrComponent(pkg)) return false;
+                try {
+                    Object am = systemContext.getSystemService(Context.ACTIVITY_SERVICE);
+                    Method m = am.getClass().getMethod("forceStopPackage", String.class);
+                    m.invoke(am, pkg);
+                    return true;
+                } catch (Throwable ignored) {
+                    List<String> cmd = Arrays.asList("am", "force-stop", pkg);
+                    runSafeProcess(cmd);
+                    return true;
+                }
+            }
+
+            @Override
+            public TaskSummary getTopTaskOnDisplay(int displayId) {
+                try {
+                    List<TaskSummary> tasks = queryTasksOnDisplay(displayId);
+                    return tasks.isEmpty() ? null : tasks.get(0);
+                } catch (Throwable ignored) {
+                    return null;
+                }
+            }
+
+            @Override
+            public String listPackages(String filter) {
+                StringBuilder sb = new StringBuilder();
+                try {
+                    List<ApplicationInfo> apps = systemContext.getPackageManager().getInstalledApplications(0);
+                    for (ApplicationInfo ai : apps) {
+                        if (ai.packageName == null) continue;
+                        if (filter != null && !filter.isEmpty() && !ai.packageName.contains(filter)) continue;
+                        sb.append("package:").append(ai.packageName).append('\n');
+                    }
+                } catch (Throwable ignored) {
+                }
+                return sb.toString();
+            }
+
+            @Override
+            public String getPackagePath(String pkg) {
+                try {
+                    ApplicationInfo ai = systemContext.getPackageManager().getApplicationInfo(pkg, 0);
+                    return ai != null && ai.sourceDir != null ? "package:" + ai.sourceDir + "\n" : "";
+                } catch (Throwable ignored) {
+                    return "";
+                }
+            }
+
+            @Override
+            public String getSafeProp(String key) {
+                if (key == null) return "";
+                switch (key) {
+                    case "ro.build.version.sdk":
+                        return String.valueOf(android.os.Build.VERSION.SDK_INT);
+                    case "ro.build.version.release":
+                        return android.os.Build.VERSION.RELEASE != null ? android.os.Build.VERSION.RELEASE : "";
+                    case "ro.product.cpu.abi":
+                        return android.os.Build.SUPPORTED_ABIS.length > 0 ? android.os.Build.SUPPORTED_ABIS[0] : "arm64-v8a";
+                    case "ro.product.cpu.abilist":
+                        return String.join(",", android.os.Build.SUPPORTED_ABIS);
+                    case "ro.product.model":
+                        return android.os.Build.MODEL != null ? android.os.Build.MODEL : "VirtualStage";
+                    case "ro.product.device":
+                        return android.os.Build.DEVICE != null ? android.os.Build.DEVICE : "virtualstage";
+                    default:
+                        return "";
+                }
+            }
+        };
+    }
+
+    private static String extractPackageFromAmStartArgs(List<String> args) {
+        for (int i = 0; i < args.size(); i++) {
+            String a = args.get(i);
+            if ("-n".equals(a) && i + 1 < args.size()) {
+                String comp = args.get(i + 1);
+                int slash = comp.indexOf('/');
+                return slash > 0 ? comp.substring(0, slash) : comp;
+            }
+            if ("-p".equals(a) && i + 1 < args.size()) {
+                return args.get(i + 1);
+            }
+        }
+        return null;
+    }
+
+    private static String runSafeProcess(List<String> cmd) {
+        try {
+            java.lang.Process proc = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    sb.append(line).append('\n');
+                }
+            }
+            proc.waitFor(5, TimeUnit.SECONDS);
+            return sb.toString();
+        } catch (Throwable t) {
+            return "Error: " + t.getMessage() + "\n";
+        }
     }
 
     public static void main(String[] args) throws Exception {
@@ -623,6 +849,7 @@ public final class StageDaemon {
                         cfg = settingsBridge.readConfig(true);
                     }
                     reconcileResourceAndMuteState(cfg, readDeviceBatteryInfo(), false, null);
+                    virtualAdbServer.reconfigure(cfg);
                     return buildStatusJson().toString();
                 }
                 case "BLACKOUT": {
@@ -660,6 +887,8 @@ public final class StageDaemon {
                     }
                     return errorJson("loopback unavailable");
                 case "SHUTDOWN":
+                    virtualAdbServer.shutdown();
+                    displayPool.unpinAllBridgeSlots();
                     unstageAllTasks("shutdown");
                     displayPool.releaseAll();
                     releaseWakeLock();
@@ -1145,7 +1374,8 @@ public final class StageDaemon {
                 .put("inputReady", inputService.isReady())
                 .put("inputBackend", inputService.getBackendName())
                 .put("stagedTasks", toJsonArray(staged, true))
-                .put("display0Tasks", toJsonArray(d0, false));
+                .put("display0Tasks", toJsonArray(d0, false))
+                .put("adbBridge", virtualAdbServer.buildStatusJson());
         if (Float.isFinite(bat.tempC)) {
             root.put("batteryTempC", bat.tempC);
         }
