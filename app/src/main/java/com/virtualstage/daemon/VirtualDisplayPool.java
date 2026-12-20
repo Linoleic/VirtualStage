@@ -239,10 +239,78 @@ final class VirtualDisplayPool {
         reapDeadSlots(query);
     }
 
+    int findFirstActiveDisplayId() {
+        synchronized (vdLock) {
+            for (StageSlot slot : slots.values()) {
+                if (!slot.frameHolder.released) {
+                    return slot.displayId;
+                }
+            }
+        }
+        return -1;
+    }
+
+    int ensureBridgeVirtualDisplay(int w, int h, int dpi, int preferredDisplayId, TaskQuery query) {
+        int safeW = StageConfig.Companion.sanitizeDimension(w, StageConfig.MIN_VIRTUAL_WIDTH, StageConfig.MAX_VIRTUAL_WIDTH);
+        int safeH = StageConfig.Companion.sanitizeDimension(h, StageConfig.MIN_VIRTUAL_HEIGHT, StageConfig.MAX_VIRTUAL_HEIGHT);
+        int safeDpi = Math.max(StageConfig.MIN_VIRTUAL_DPI, Math.min(StageConfig.MAX_VIRTUAL_DPI, dpi));
+        StageSlot newlyCreated = null;
+        int allocatedDisplayId;
+        synchronized (vdLock) {
+            if (preferredDisplayId > 0) {
+                StageSlot pref = slots.get(preferredDisplayId);
+                if (pref != null && !pref.frameHolder.released) {
+                    pref.pinnedByBridge = true;
+                    pref.emptySinceMs = 0L;
+                    return pref.displayId;
+                }
+            }
+            for (StageSlot slot : slots.values()) {
+                if (!slot.frameHolder.released && slot.width == safeW && slot.height == safeH && slot.dpi == safeDpi) {
+                    slot.pinnedByBridge = true;
+                    slot.emptySinceMs = 0L;
+                    return slot.displayId;
+                }
+            }
+            for (StageSlot slot : slots.values()) {
+                if (!slot.frameHolder.released && slot.ownerTaskId > 0) {
+                    slot.pinnedByBridge = true;
+                    slot.emptySinceMs = 0L;
+                    return slot.displayId;
+                }
+            }
+            StageSlot created = createSlotLocked(safeW, safeH, safeDpi);
+            created.ownerTaskId = 0;
+            created.pinnedByBridge = true;
+            created.stagingDeadlineMs = 0L;
+            created.emptySinceMs = 0L;
+            newlyCreated = created;
+            allocatedDisplayId = created.displayId;
+        }
+        if (newlyCreated != null) {
+            awaitNewlyCreatedDisplaySettled(newlyCreated);
+        }
+        return allocatedDisplayId;
+    }
+
+    void unpinAllBridgeSlots() {
+        long now = System.currentTimeMillis();
+        synchronized (vdLock) {
+            for (StageSlot slot : slots.values()) {
+                if (slot.pinnedByBridge) {
+                    slot.pinnedByBridge = false;
+                    if (slot.ownerTaskId <= 0 && slot.emptySinceMs == 0L) {
+                        slot.emptySinceMs = now;
+                    }
+                }
+            }
+        }
+    }
+
     void reapDeadSlots(TaskQuery query) {
         long now = System.currentTimeMillis();
         for (StageSlot slot : snapshotSlots()) {
-            if (slot.ownerTaskId <= 0 || now < slot.stagingDeadlineMs) continue;
+            if (slot.pinnedByBridge || slot.ownerTaskId <= 0 || now < slot.stagingDeadlineMs) continue;
             try {
                 if (query.queryTasksOnDisplay(slot.displayId).isEmpty()) {
                     if (slot.emptySinceMs == 0L) {
@@ -579,6 +647,7 @@ final class VirtualDisplayPool {
         final AtomicLong frameCount;
         final AtomicLong lastFrameMs;
         volatile int ownerTaskId = -1;
+        volatile boolean pinnedByBridge = false;
         volatile long stagingDeadlineMs = 0L;
         volatile long emptySinceMs = 0L;
         Surface activePreviewSurface = null;

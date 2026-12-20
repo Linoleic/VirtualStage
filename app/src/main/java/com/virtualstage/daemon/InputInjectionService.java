@@ -150,6 +150,69 @@ final class InputInjectionService {
         return up != null && injectTouchFrame(slot, up);
     }
 
+    boolean injectSwipe(int displayId, float x1, float y1, float x2, float y2, long durationMs) {
+        VirtualDisplayPool.StageSlot slot = activeSlot(displayId);
+        if (slot == null || !isReady()) return false;
+        long clampedMs = Math.max(16L, Math.min(10_000L, durationMs <= 0L ? 300L : durationMs));
+        int steps = Math.max(1, (int) (clampedMs / 16L));
+        PointerTracker tracker = new PointerTracker();
+        long startAt = SystemClock.uptimeMillis();
+        PointerTracker.TouchFrame down = tracker.apply('D', 0, x1, y1, startAt);
+        if (down == null || !injectTouchFrame(slot, down)) return false;
+        for (int i = 1; i <= steps; i++) {
+            float t = (float) i / (float) steps;
+            float cx = x1 + (x2 - x1) * t;
+            float cy = y1 + (y2 - y1) * t;
+            long targetTime = startAt + Math.round(clampedMs * t);
+            long now = SystemClock.uptimeMillis();
+            if (targetTime > now) {
+                try {
+                    Thread.sleep(targetTime - now);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            PointerTracker.TouchFrame move = tracker.apply('M', 0, cx, cy, SystemClock.uptimeMillis());
+            if (move != null) {
+                injectTouchFrame(slot, move);
+            }
+        }
+        long endAt = SystemClock.uptimeMillis();
+        if (endAt <= startAt) endAt = startAt + 16L;
+        PointerTracker.TouchFrame up = tracker.apply('U', 0, x2, y2, endAt);
+        return up != null && injectTouchFrame(slot, up);
+    }
+
+    boolean injectKeyAction(int displayId, int keyCode, boolean down) {
+        VirtualDisplayPool.StageSlot slot = activeSlot(displayId);
+        if (slot == null || !isReady() || keyCode <= 0) return false;
+        long now = SystemClock.uptimeMillis();
+        KeyEvent ev = new KeyEvent(
+                now, now,
+                down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP,
+                keyCode, 0, 0,
+                KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD
+        );
+        return injectEventOnDisplay(ev, displayId);
+    }
+
+    boolean injectTouchAction(int displayId, PointerTracker tracker, char actionChar, int pointerId, float x, float y) {
+        VirtualDisplayPool.StageSlot slot = activeSlot(displayId);
+        if (slot == null || !isReady() || tracker == null) return false;
+        PointerTracker.TouchFrame frame = tracker.apply(actionChar, pointerId, x, y, SystemClock.uptimeMillis());
+        return frame != null && injectTouchFrame(slot, frame);
+    }
+
+    void cancelTouchTracker(int displayId, PointerTracker tracker) {
+        if (tracker == null) return;
+        VirtualDisplayPool.StageSlot slot = pool.findSlotByDisplayId(displayId);
+        PointerTracker.TouchFrame cancel = tracker.cancelAll(SystemClock.uptimeMillis());
+        if (cancel != null && slot != null && !slot.frameHolder.released) {
+            injectTouchFrame(slot, cancel);
+        }
+    }
+
     boolean injectKey(int displayId, int keyCode) {
         VirtualDisplayPool.StageSlot slot = activeSlot(displayId);
         if (slot == null || !isReady() || keyCode <= 0) return false;

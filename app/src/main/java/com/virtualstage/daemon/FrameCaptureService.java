@@ -114,6 +114,166 @@ final class FrameCaptureService {
         }
     }
 
+    static final class RawFrame {
+        final int width;
+        final int height;
+        final byte[] rgba;
+
+        RawFrame(int width, int height, byte[] rgba) {
+            this.width = width;
+            this.height = height;
+            this.rgba = rgba;
+        }
+    }
+
+    RawFrame captureSlotRgba(VirtualDisplayPool.StageSlot slot) {
+        Bitmap bmp = captureUprightBitmap(slot);
+        if (bmp == null) {
+            return null;
+        }
+        try {
+            int w = bmp.getWidth();
+            int h = bmp.getHeight();
+            ByteBuffer buf = ByteBuffer.allocate(w * h * 4);
+            bmp.copyPixelsToBuffer(buf);
+            return new RawFrame(w, h, buf.array());
+        } catch (Throwable t) {
+            Log.w(TAG, "captureSlotRgba failed on D#" + slot.displayId + ": " + t.getMessage());
+            return null;
+        } finally {
+            if (!bmp.isRecycled()) bmp.recycle();
+        }
+    }
+
+    byte[] captureSlotPng(VirtualDisplayPool.StageSlot slot) {
+        Bitmap bmp = captureUprightBitmap(slot);
+        if (bmp == null) {
+            return null;
+        }
+        try {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream(64 * 1024);
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, baos);
+            return baos.toByteArray();
+        } catch (Throwable t) {
+            Log.w(TAG, "captureSlotPng failed on D#" + slot.displayId + ": " + t.getMessage());
+            return null;
+        } finally {
+            if (!bmp.isRecycled()) bmp.recycle();
+        }
+    }
+
+    byte[] captureSlotJpegBytes(VirtualDisplayPool.StageSlot slot, int maxEdge, int quality) {
+        Bitmap bmp = captureUprightBitmap(slot);
+        if (bmp == null) {
+            return null;
+        }
+        Bitmap scaled = null;
+        try {
+            Bitmap active = bmp;
+            int longest = Math.max(active.getWidth(), active.getHeight());
+            if (maxEdge > 0 && longest > maxEdge) {
+                float scale = (float) maxEdge / (float) longest;
+                int tw = Math.max(1, Math.round(active.getWidth() * scale));
+                int th = Math.max(1, Math.round(active.getHeight() * scale));
+                scaled = Bitmap.createScaledBitmap(active, tw, th, true);
+                active = scaled;
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream(32 * 1024);
+            active.compress(Bitmap.CompressFormat.JPEG, quality, baos);
+            return baos.toByteArray();
+        } catch (Throwable t) {
+            Log.w(TAG, "captureSlotJpegBytes failed on D#" + slot.displayId + ": " + t.getMessage());
+            return null;
+        } finally {
+            if (scaled != null && !scaled.isRecycled()) scaled.recycle();
+            if (!bmp.isRecycled()) bmp.recycle();
+        }
+    }
+
+    private Bitmap captureUprightBitmap(VirtualDisplayPool.StageSlot slot) {
+        Bitmap copiedBmp;
+        int imgW;
+        int imgH;
+        synchronized (slot.frameHolder.lock) {
+            if (slot.frameHolder.released) {
+                return null;
+            }
+            if (slot.frameHolder.heldImage == null) {
+                VirtualDisplayPool.DisplayGeometry geo = pool.queryDisplayGeometry(slot);
+                int w = Math.max(1, geo.logicalWidth);
+                int h = Math.max(1, geo.logicalHeight);
+                return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            }
+            Image img = slot.frameHolder.heldImage;
+            Image.Plane[] planes = img.getPlanes();
+            if (planes == null || planes.length == 0) {
+                return null;
+            }
+            imgW = img.getWidth();
+            imgH = img.getHeight();
+            Image.Plane plane = planes[0];
+            ByteBuffer buf = plane.getBuffer();
+            int pixelStride = plane.getPixelStride();
+            int rowStride = plane.getRowStride();
+            buf.rewind();
+            if (pixelStride == 4 && rowStride >= imgW * 4 && rowStride % 4 == 0) {
+                int stridePixels = rowStride / 4;
+                copiedBmp = Bitmap.createBitmap(stridePixels, imgH, Bitmap.Config.ARGB_8888);
+                copiedBmp.copyPixelsFromBuffer(buf);
+            } else {
+                byte[] tight = new byte[imgW * imgH * 4];
+                byte[] rowBuf = new byte[rowStride];
+                int dstOff = 0;
+                for (int y = 0; y < imgH; y++) {
+                    int remaining = Math.min(rowStride, buf.remaining());
+                    buf.get(rowBuf, 0, remaining);
+                    if (pixelStride == 4) {
+                        System.arraycopy(rowBuf, 0, tight, dstOff, imgW * 4);
+                        dstOff += imgW * 4;
+                    } else {
+                        for (int x = 0; x < imgW; x++) {
+                            int srcOff = x * pixelStride;
+                            tight[dstOff++] = rowBuf[srcOff];
+                            tight[dstOff++] = rowBuf[srcOff + 1];
+                            tight[dstOff++] = rowBuf[srcOff + 2];
+                            tight[dstOff++] = rowBuf[srcOff + 3];
+                        }
+                    }
+                }
+                copiedBmp = Bitmap.createBitmap(imgW, imgH, Bitmap.Config.ARGB_8888);
+                copiedBmp.copyPixelsFromBuffer(ByteBuffer.wrap(tight));
+            }
+        }
+
+        VirtualDisplayPool.DisplayGeometry geo = pool.queryDisplayGeometry(slot);
+        Bitmap cropped = null;
+        Bitmap active = copiedBmp;
+        try {
+            if (active.getWidth() != imgW || active.getHeight() != imgH) {
+                cropped = Bitmap.createBitmap(active, 0, 0, imgW, imgH);
+                active = cropped;
+            }
+            if (geo.rotation != 0) {
+                Matrix matrix = new Matrix();
+                matrix.postRotate(H264StreamCodec.uprightRotationDegrees(geo.rotation));
+                Bitmap rotated = Bitmap.createBitmap(active, 0, 0, active.getWidth(), active.getHeight(), matrix, true);
+                if (cropped != null && !cropped.isRecycled()) cropped.recycle();
+                if (!copiedBmp.isRecycled()) copiedBmp.recycle();
+                return rotated;
+            }
+            if (cropped != null) {
+                if (!copiedBmp.isRecycled()) copiedBmp.recycle();
+                return cropped;
+            }
+            return copiedBmp;
+        } catch (Throwable t) {
+            if (cropped != null && !cropped.isRecycled()) cropped.recycle();
+            if (!copiedBmp.isRecycled()) copiedBmp.recycle();
+            Log.w(TAG, "captureUprightBitmap failed on D#" + slot.displayId + ": " + t.getMessage());
+            return null;
+        }
+    }
+
     CaptureResult captureSlotJpeg(VirtualDisplayPool.StageSlot slot, int maxEdge, int quality, long knownSeq) {
         Bitmap copiedBmp;
         int imgW;
