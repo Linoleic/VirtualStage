@@ -10,44 +10,57 @@
 [![Android](https://img.shields.io/badge/Android-11%2B%20%28verified%20on%2016%20%2F%2017%29-green.svg)](https://developer.android.com)
 [![LibXposed API](https://img.shields.io/badge/LibXposed-min%20101%20%C2%B7%20target%20102-orange.svg)](https://github.com/libxposed)
 
-**VirtualStage**（`io.github.linoleic.virtualstage`）是一款基于 **Root + LSPosed（Modern Xposed API / LibXposed）** 的 Android 后台虚拟屏挂机工具。无需 Hook 目标应用，只需将模块作用于**系统框架（`system`）**，即可将运行中的任务转移到隔离虚拟屏继续渲染与运行，同时支持主屏正常锁屏、仅熄灭物理屏、60fps 实时预览以及远程触控与返回键注入。
+**VirtualStage**（`io.github.linoleic.virtualstage`）是一款支持 **Root + LSPosed 完整模式**与 **Shizuku 免 Root 轻量模式**的 Android 后台虚拟屏工具。它可将运行中的任务转移到隔离虚拟屏继续渲染与运行，支持 60fps 实时预览、远程触控与返回键注入、AppOps 静音以及 **Virtual ADB 自动化桥接（如后台运行 MAA）**；在完整模式下，还可注入**系统框架（`system`）**实现真实锁屏保活、物理屏熄屏、防重启护栏与静默后台归还。
 
-> **前置条件**：需要 **Root 权限**（`KernelSU` / `Magisk` / `APatch`）与 **LSPosed**（LibXposed API 101–102），模块作用域仅需勾选 **系统框架（`system`）**，不提供 Shizuku 降级方案。
+> **模式说明**：默认 **自动（`AUTO`）** 优先使用 Root + LSPosed（完整模式），无 Root 时自动切换为 **Shizuku 免 Root 轻量模式**（`uid 2000`）。无需 Hook 任何目标应用。
 
 ---
 
 ## 核心功能
 
-- **真实锁屏持续挂机（主模式）**：主屏正常熄屏上锁时，后台隔离虚拟屏仍保持独立唤醒与持续渲染，并自动豁免系统休眠（Doze）与后台断网限制；支持「白名单应用在前台时按电源键自动转入虚拟屏并锁屏」以及「切换离开白名单应用时自动挂起」。
-- **防切屏重建与原画质保持**：在任务迁入虚拟屏或归还主屏时抑制不必要的 Activity 重建，避免游戏类应用跨屏切换崩溃或重启；虚拟屏尺寸默认**跟随主屏原生分辨率与 DPI**（避免挂起后渲染分辨率退化），同时提供 3 组常用预设与自定义宽高/DPI（含一键填充主屏 50% 尺寸）。
-- **60fps 实时预览与远程触控**：卡片缩略图实时刷新，点开预览弹窗可查看最高 60fps 硬件 H.264 画面（编码器不可用时自动降级为 JPEG 流）；高分辨率虚拟屏自动启用 GPU 等比缩放，完整保留画面无裁切；支持横竖屏动态同步、多点触控与虚拟返回键注入。
-- **无感归还与快捷入口**：从系统**最近任务**或**桌面图标**重新打开已挂起应用时，自动将任务迁回主屏并回收空闲虚拟屏；内置「一键挂机」与「物理熄屏」系统快捷设置磁贴，支持开机自启。
-- **仅熄灭物理屏（兼容模式）**：不触发系统深度休眠，仅关闭主物理屏显示面板供电，提供单次超时自动恢复、低电量自动亮屏与 5 秒安全测试。
-- **HyperOS 专项防冻结与诊断导出**：自动豁免 HyperOS / MIUI 后台冻结与查杀机制（AOSP 设备上自动跳过）；内置一键收集、复制、导出与分享完整运行诊断报告。
+- **双运行模式（完整 / 免 Root 轻量）**：
+  - **Shizuku 轻量模式（免 Root）**：通过 Shizuku `UserService` 与 `SocketPair` 复用二进制流协议（零文件落盘、零额外 TCP 端口），完整支持虚拟屏挂起/归还、H.264/JPEG 预览、远程触控、悬浮小窗、AppOps 静音、资源监控与 **Virtual ADB Bridge**；遇不支持 `ADD_TRUSTED_DISPLAY` 的 ROM 自动逐级降级 `VIRTUAL_DISPLAY_FLAG_*`。
+  - **Root + LSPosed 完整模式**：在以上能力基础上额外提供真实锁屏持续挂机、仅熄灭物理屏、静默退回主屏底层、防切屏重建护栏、系统/OEM 防冻结、音频焦点隔离、电源键联动与开机自启。
+- **后台自动化桥接（Virtual ADB Bridge）**：在守护进程内提供严格白名单制的虚拟 ADB 监听（默认仅 `127.0.0.1:5556`，可选局域网），将隔离虚拟屏暴露给 MAA / MaaFramework 等工具（支持 `shell_v2`、`screencap | gzip -1` `RawWithGzip` 快速截帧、内存 `sync:`、触控与按键），拦截任意系统 Shell 执行（`su` 返回退出码 `126`）。
+- **真实锁屏持续挂机（完整模式）**：主屏正常熄屏上锁时，后台隔离虚拟屏仍保持独立唤醒与持续渲染，并自动豁免系统休眠（Doze）与后台断网限制；支持「白名单应用在前台时按电源键自动转入虚拟屏并锁屏」以及「切换离开白名单应用时自动挂起」。
+- **防切屏重建与原画质保持**：完整模式下抑制任务迁入/归还时的 Activity 重建；虚拟屏尺寸默认**跟随主屏原生分辨率与 DPI**（避免挂起后渲染分辨率退化），同时提供 3 组常用预设与自定义宽高/DPI。
+- **60fps 实时预览与远程触控**：卡片缩略图实时刷新，点开预览弹窗可查看最高 60fps 硬件 H.264 画面（编码器不可用时自动降级为 JPEG 流）；高分辨率虚拟屏自动启用 GPU 等比缩放，支持横竖屏动态同步、多点触控与虚拟返回键注入。
+- **快捷入口与诊断导出**：内置「一键挂机」与「物理熄屏」系统快捷设置磁贴、悬浮小窗预览（可选默认直通触摸），以及一键收集/复制/导出/分享完整运行诊断报告。
 
 ---
 
 ## 环境要求与兼容性
 
-| 项目 | 说明 |
-| :--- | :--- |
-| **Root 权限** | KernelSU / Magisk / APatch（用于拉起后台守护进程及全局配置写入兜底） |
-| **Xposed 框架** | LSPosed 或其他实现 LibXposed API 101+ 的框架 |
-| **模块作用域** | 仅 **系统框架**（`system` / `system_server`），无需勾选目标应用 |
-| **Android 版本** | Android **11**（`minSdk 30`）及以上 |
-| **免 Root / Shizuku** | ❌ 不支持 |
+| 能力 / 要求 | Root + LSPosed 完整模式 | Shizuku 免 Root 轻量模式 |
+| :--- | :--- | :--- |
+| **前置依赖** | Root（KernelSU / Magisk / APatch）+ LSPosed（LibXposed API 101+，仅勾选 `system`） | Shizuku（无线调试 / ADB 启动，`uid 2000`） |
+| **Android 版本** | Android **11**（`minSdk 30`）及以上 | Android **11**（`minSdk 30`）及以上 |
+| **虚拟屏挂起 / 归还** | ✅（含静默退回 D#0 后台） | ✅（归还时按系统能力切回前台） |
+| **60fps H.264 / JPEG 预览与触控** | ✅ | ✅（HyperOS 需开启「USB 调试（安全设置）」） |
+| **Virtual ADB Bridge（后台跑 MAA）** | ✅ | ✅ |
+| **应用静音** | ✅（AppOps + 音频焦点隔离） | ⚠️ 仅 AppOps（无音频焦点隔离） |
+| **资源监控** | ✅（CPU / PSS 内存 / FPS / 温控） | ✅（`smaps_rollup` 受限时自动回退 `VmRSS`） |
+| **锁屏保活 / 防冻结 / 防重启 / 物理熄屏** | ✅ | ❌（设置页自动置灰并提示） |
+| **开机自启** | ✅ | ❌（重启后需重新启动 Shizuku） |
 
 | 已验证环境 | 状态 |
 | :--- | :--- |
-| **Android 17 / Pixel（AOSP）** | 已验证真实锁屏保活、`AppCompatRecreateOnConfigChangePolicy` 防重建、60fps H.264 预览、多点触控与返回键注入、最近任务归还 |
-| **Android 16 / HyperOS 3（平板）** | 已验证 HyperOS 防冻结、`ActivityRecord` 防重建、原生分辨率虚拟屏、GPU 缩放 H.264 预览与触控、最近任务归还 |
-| **Android 11–15 / 其他 OEM ROM** | ⚠️ 未经完整验证（部分定制系统的私有省电或窗口管理策略可能存在差异） |
+| **Android 17 / Pixel 7 Pro（AOSP）** | 已验证 Root+LSPosed 完整模式（锁屏保活、`AppCompatRecreateOnConfigChangePolicy` 防重建、60fps H.264 预览、触控/返回键注入、最近任务归还）与 Shizuku 免 Root 轻量模式（`flags=0x15cc9` 虚拟屏、H.264 预览、远程触控、AppOps 静音、Virtual ADB Bridge） |
+| **Android 16 / HyperOS 3（小米平板）** | 已验证 Root+LSPosed 完整模式、Shizuku 轻量模式、Virtual ADB Bridge（实测 MAA `v6.23.5` 日常流程）与 GPU 缩放 H.264 预览 |
+| **Android 11–15 / 其他 OEM ROM** | ⚠️ 未经完整验证（部分定制系统的私有省电、权限或窗口管理策略可能存在差异） |
 | **Android 7–10** | ❌ 不支持（`minSdk 30`） |
 
 ---
 
 ## 安装与快速开始
 
+### 方式 A：Shizuku 免 Root 轻量模式
+1. 安装并启动 **Shizuku**（通过无线调试或电脑 ADB 启动）。
+2. 从 [Releases](https://github.com/Linoleic/VirtualStage/releases) 下载并安装 `VirtualStage-<VersionCode>-<VersionName>.apk`。
+3. 打开 VirtualStage，在控制台或 **设置 → 运行模式** 点击 **授权 Shizuku** 并允许。
+4. 确认控制台显示 **Shizuku 轻量模式 · 已就绪** 即可使用（HyperOS 等机型如需触控注入，请同时开启开发者选项中的「USB 调试（安全设置）」）。
+
+### 方式 B：Root + LSPosed 完整模式
 1. **安装 APK**：从 [Releases](https://github.com/Linoleic/VirtualStage/releases) 下载 `VirtualStage-<VersionCode>-<VersionName>.apk` 并安装。
 2. **在 LSPosed 中启用**：打开 **LSPosed 管理器 → 模块 → VirtualStage**，启用模块并勾选 **系统框架（`system`）** 作用域（支持自动读取安装包内置 `scope.list`）。
 3. **重启设备**：重启手机或平板，使 `system_server` 模块加载生效。
@@ -89,10 +102,12 @@ VirtualStage 提供三个主页面（**控制台**、**白名单**、**设置**�
 - 勾选进入白名单的应用将在「按电源键自动挂起并锁屏」、「切换应用时自动挂起」及 HyperOS 防冻结保护中自动生效。
 
 ### 3. 设置
-- **锁屏与后台保活**：控制锁屏持续渲染、按电源键自动挂起并锁屏、切换应用时自动挂起。
-- **仅熄灭屏幕（兼容模式）**：在未开启「按电源键自动挂起并锁屏」时生效，支持单次熄屏超时保护与低电量自动亮屏。
-- **虚拟屏画质与尺寸**：默认 **跟随主屏原生**，可选 3 组常用预设或自定义宽高与 DPI（内置一键填充主屏 50% 等比省电尺寸）。
-- **外观与语言 & 关于**：支持跟随系统 / 浅色 / 深色主题、Material You 动态取色、简体中文 / English 切换、恢复默认规则与查看版本/开源协议。
+- **运行模式**：在 **自动 / Root+Xposed / Shizuku** 之间切换，查看 Shizuku 授权与服务状态；切换模式时会自动清理空闲的旧后端进程。
+- **锁屏与后台保活**：控制锁屏持续渲染、按电源键自动挂起并锁屏、切换应用时自动挂起、挂起后自动静音与常驻通知（轻量模式下仅完整模式可用项会自动置灰并说明）。
+- **仅熄灭屏幕（兼容模式）**：在未开启「按电源键自动挂起并锁屏」时生效，支持单次熄屏超时保护、低电量自动亮屏与 5 秒安全测试。
+- **虚拟屏画质与尺寸**：默认 **跟随主屏原生**，可选 3 组常用预设或自定义宽高与 DPI，并支持悬浮小窗默认直通触摸。
+- **后台自动化桥接（Virtual ADB）**：开启后监听 `127.0.0.1:5556`（可选局域网）并提供隔离虚拟屏分辨率设置、地址与 `adb forward` 一键复制。
+- **安全保护、外观与关于**：低电量/过热自动归还、主题与动态取色、中英文切换、配置导入导出、检查更新与版本/协议信息。
 
 ---
 

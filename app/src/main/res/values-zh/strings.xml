@@ -182,7 +182,7 @@
     <string name="appearance_lang_en">English</string>
 
     <string name="about_title">关于 VirtualStage</string>
-    <string name="about_desc">基于 Root 与 LSPosed 的后台虚拟屏保活工具，支持锁屏运行、60fps 实时预览与远程触控。</string>
+    <string name="about_desc">支持 Root + LSPosed 完整模式与 Shizuku 免 Root 轻量模式的后台虚拟屏工具，提供 60fps 实时预览、远程触控与 Virtual ADB 自动化桥接。</string>
     <string name="about_version_label">版本</string>
     <string name="about_license_label">开源协议</string>
     <string name="about_github_title">GitHub 开源仓库</string>
