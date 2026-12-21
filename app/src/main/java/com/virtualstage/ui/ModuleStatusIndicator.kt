@@ -64,6 +64,19 @@ internal enum class ModuleIndicator {
     ERROR
 }
 
+internal fun shouldShowBuildMismatch(
+    lsposedActive: Boolean,
+    rootAvailable: Boolean?,
+    activeRuntimeMode: RuntimeMode,
+    beacon: StageBeacon?,
+    expectedBuildId: String = BuildConfig.HOOK_BUILD_ID,
+    expectedHookHash: String = BuildConfig.HOOK_CONTENT_HASH
+): Boolean {
+    if (beacon == null || activeRuntimeMode == RuntimeMode.SHIZUKU) return false
+    if (!lsposedActive && rootAvailable != true) return false
+    return beacon.isBuildMismatched(expectedBuildId, expectedHookHash)
+}
+
 internal fun resolveModuleIndicator(
     lsposedActive: Boolean,
     rootAvailable: Boolean?,
@@ -214,14 +227,21 @@ internal fun ModuleDiagnosticsOverlay(
                     }
                 }
                 item {
-                    if (state.lsposedActive && beacon != null && beacon.isBuildMismatched(BuildConfig.HOOK_BUILD_ID, BuildConfig.HOOK_CONTENT_HASH)) {
+                    if (shouldShowBuildMismatch(
+                            lsposedActive = state.lsposedActive,
+                            rootAvailable = state.rootAvailable,
+                            activeRuntimeMode = state.activeRuntimeMode,
+                            beacon = beacon
+                        )
+                    ) {
+                        val b = beacon!!
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.errorContainer,
                             contentColor = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            val loadedLabel = "${beacon.buildId}${if (beacon.hookHash.isNotEmpty()) " (${beacon.hookHash})" else ""}"
+                            val loadedLabel = "${b.buildId}${if (b.hookHash.isNotEmpty()) " (${b.hookHash})" else ""}"
                             val currentLabel = "${BuildConfig.HOOK_BUILD_ID} (${BuildConfig.HOOK_CONTENT_HASH})"
                             Text(
                                 text = stringResource(R.string.status_build_mismatch, loadedLabel, currentLabel),

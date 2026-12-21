@@ -3,9 +3,11 @@ package com.virtualstage.daemon
 import com.virtualstage.model.BackendMode
 import com.virtualstage.model.RuntimeCapabilities
 import com.virtualstage.model.RuntimeMode
+import com.virtualstage.model.StageBeacon
 import com.virtualstage.model.StageConfig
 import com.virtualstage.ui.ModuleIndicator
 import com.virtualstage.ui.resolveModuleIndicator
+import com.virtualstage.ui.shouldShowBuildMismatch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -89,6 +91,61 @@ class ShizukuModeTest {
                 beacon = null,
                 daemonConnected = false,
                 activeRuntimeMode = RuntimeMode.NONE
+            )
+        )
+    }
+
+    @Test
+    fun buildMismatchVisibilityFollowsLsposedAndRootRules() {
+        val mismatched = StageBeacon(buildId = "old-build", hookHash = "000000000000")
+        assertFalse(
+            shouldShowBuildMismatch(
+                lsposedActive = false,
+                rootAvailable = false,
+                activeRuntimeMode = RuntimeMode.NONE,
+                beacon = mismatched,
+                expectedBuildId = "new-build",
+                expectedHookHash = "111111111111"
+            )
+        )
+        assertFalse(
+            shouldShowBuildMismatch(
+                lsposedActive = true,
+                rootAvailable = true,
+                activeRuntimeMode = RuntimeMode.SHIZUKU,
+                beacon = mismatched,
+                expectedBuildId = "new-build",
+                expectedHookHash = "111111111111"
+            )
+        )
+        assertTrue(
+            shouldShowBuildMismatch(
+                lsposedActive = false,
+                rootAvailable = true,
+                activeRuntimeMode = RuntimeMode.ROOT_ONLY,
+                beacon = mismatched,
+                expectedBuildId = "new-build",
+                expectedHookHash = "111111111111"
+            )
+        )
+        assertTrue(
+            shouldShowBuildMismatch(
+                lsposedActive = true,
+                rootAvailable = true,
+                activeRuntimeMode = RuntimeMode.ROOT_LSPOSED,
+                beacon = mismatched,
+                expectedBuildId = "new-build",
+                expectedHookHash = "111111111111"
+            )
+        )
+        assertFalse(
+            shouldShowBuildMismatch(
+                lsposedActive = true,
+                rootAvailable = true,
+                activeRuntimeMode = RuntimeMode.ROOT_LSPOSED,
+                beacon = mismatched,
+                expectedBuildId = "old-build",
+                expectedHookHash = "000000000000"
             )
         )
     }

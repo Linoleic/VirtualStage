@@ -347,6 +347,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateConfig(newCfg: StageConfig, @StringRes feedbackRes: Int = R.string.msg_config_saved) {
+        val prevMode = _uiState.value.config.backendMode
+        val rootOk = _uiState.value.rootAvailable == true
         _uiState.update { it.copy(config = newCfg) }
         val app = getApplication<Application>()
         if (!newCfg.persistentStageNotification) {
@@ -354,7 +356,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) {
-                DaemonClient.saveConfig(app, newCfg)
+                val saved = DaemonClient.saveConfig(app, newCfg)
+                if (prevMode != newCfg.backendMode) {
+                    DaemonClient.cleanupUnusedBackend(newCfg.backendMode, rootOk)
+                }
+                saved
             }
             emitToast(if (ok) feedbackRes else R.string.msg_config_failed)
             refreshAll()

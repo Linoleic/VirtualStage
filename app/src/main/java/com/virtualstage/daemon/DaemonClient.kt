@@ -104,6 +104,38 @@ internal object DaemonClient {
         preferredBackendMode = mode
     }
 
+    fun cleanupUnusedBackend(newMode: BackendMode, rootAvailable: Boolean) {
+        when (newMode) {
+            BackendMode.SHIZUKU -> {
+                val rootStatusRaw = sendRootCommand("STATUS")
+                if (rootStatusRaw != null) {
+                    val status = DaemonStatus.fromJson(rootStatusRaw)
+                    if (status.connected && status.stagedTasks.isEmpty()) {
+                        sendRootCommand("SHUTDOWN")
+                    }
+                }
+            }
+            BackendMode.ROOT_LSPOSED -> {
+                if (ShizukuBridge.isBound()) {
+                    val szRaw = ShizukuBridge.executeCommand("STATUS")
+                    val szIdle = szRaw == null || DaemonStatus.fromJson(szRaw).stagedTasks.isEmpty()
+                    if (szIdle) {
+                        ShizukuBridge.unbind(destroy = true)
+                    }
+                }
+            }
+            BackendMode.AUTO -> {
+                if (rootAvailable && ShizukuBridge.isBound()) {
+                    val szRaw = ShizukuBridge.executeCommand("STATUS")
+                    val szIdle = szRaw == null || DaemonStatus.fromJson(szRaw).stagedTasks.isEmpty()
+                    if (szIdle) {
+                        ShizukuBridge.unbind(destroy = true)
+                    }
+                }
+            }
+        }
+    }
+
     fun activeTransportName(): String = lastTransport
 
     private fun shouldUseShizuku(): Boolean {
