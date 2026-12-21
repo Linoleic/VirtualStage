@@ -8,6 +8,7 @@ import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.provider.Settings
 import android.util.Log
+import com.virtualstage.model.BackendMode
 import com.virtualstage.model.DaemonLoopbackAuth
 import com.virtualstage.model.DaemonStatus
 import com.virtualstage.model.PreviewPacketCodec
@@ -43,10 +44,15 @@ import kotlinx.coroutines.launch
 
 internal object DaemonClient {
     private const val TAG = "VirtualStage-Client"
+    private const val PREFS_NAME = "virtualstage_config_mirror"
+    private const val PREF_CONFIG_JSON = "config_json"
+    private const val PREF_BACKEND_MODE = "backend_mode"
     private const val FALLBACK_APP_ENDPOINT_PATH =
         "/data/user/0/io.github.linoleic.virtualstage/files/${StageConstants.DAEMON_APP_ENDPOINT_FILE}"
 
     @Volatile private var appEndpointFile: File? = null
+    @Volatile private var appPrefsContext: Context? = null
+    @Volatile private var preferredBackendMode: BackendMode = BackendMode.AUTO
     @Volatile private var preferLoopback = false
     @Volatile private var lastTransport = "none"
     @Volatile private var loggedFallback = false
@@ -87,10 +93,26 @@ internal object DaemonClient {
     }
 
     fun init(context: Context) {
-        prepareAppEndpointFile(context.applicationContext ?: context)
+        val appCtx = context.applicationContext ?: context
+        appPrefsContext = appCtx
+        prepareAppEndpointFile(appCtx)
+        ShizukuBridge.init(appCtx)
+        preferredBackendMode = readConfig(appCtx).backendMode
+    }
+
+    fun setPreferredBackendMode(mode: BackendMode) {
+        preferredBackendMode = mode
     }
 
     fun activeTransportName(): String = lastTransport
+
+    private fun shouldUseShizuku(): Boolean {
+        return when (preferredBackendMode) {
+            BackendMode.SHIZUKU -> true
+            BackendMode.ROOT_LSPOSED -> false
+            BackendMode.AUTO -> ShizukuBridge.isBound()
+        }
+    }
 
     private fun prepareAppEndpointFile(context: Context): File? {
         return runCatching {
@@ -110,6 +132,32 @@ internal object DaemonClient {
     }
 
     internal fun openConnection(readTimeoutMs: Int = 3000): DaemonConnection {
+        if (shouldUseShizuku()) {
+            return try {
+                val conn = ShizukuBridge.openStreamConnection(readTimeoutMs)
+                lastTransport = "shizuku-binder"
+                conn
+            } catch (shizukuErr: Throwable) {
+                if (preferredBackendMode == BackendMode.SHIZUKU) {
+                    throw IOException("Shizuku stream failed: ${shizukuErr.message}", shizukuErr)
+                }
+                openRootConnection(readTimeoutMs)
+            }
+        }
+        return try {
+            openRootConnection(readTimeoutMs)
+        } catch (rootErr: Throwable) {
+            if (preferredBackendMode == BackendMode.AUTO && ShizukuBridge.isBound()) {
+                val conn = ShizukuBridge.openStreamConnection(readTimeoutMs)
+                lastTransport = "shizuku-binder"
+                conn
+            } else {
+                throw rootErr
+            }
+        }
+    }
+
+    private fun openRootConnection(readTimeoutMs: Int = 3000): DaemonConnection {
         val tryLoopbackFirst = preferLoopback
         var primaryErr: Throwable? = null
         try {
@@ -201,8 +249,38 @@ internal object DaemonClient {
 
     fun ensureDaemonRunning(context: Context): Boolean {
         init(context)
+        val cfg = readConfig(context)
+        preferredBackendMode = cfg.backendMode
+
+        return when (cfg.backendMode) {
+            BackendMode.SHIZUKU -> ensureShizukuDaemonRunning(cfg)
+            BackendMode.ROOT_LSPOSED -> ensureRootDaemonRunning(context)
+            BackendMode.AUTO -> {
+                if (ensureRootDaemonRunning(context)) {
+                    true
+                } else {
+                    ensureShizukuDaemonRunning(cfg)
+                }
+            }
+        }
+    }
+
+    private fun ensureShizukuDaemonRunning(cfg: StageConfig): Boolean {
+        if (!ShizukuBridge.isReady()) return false
+        if (!ShizukuBridge.ensureBound()) return false
+        val ping = ShizukuBridge.executeCommand("PING") ?: return false
+        val ok = runCatching { org.json.JSONObject(ping).optBoolean("ok", false) }.getOrDefault(false)
+        if (ok) {
+            lastTransport = "shizuku-binder"
+            val json = cfg.toJson()
+            ShizukuBridge.executeCommand("SAVE_CONFIG $json")
+        }
+        return ok
+    }
+
+    private fun ensureRootDaemonRunning(context: Context): Boolean {
         val expectedApkPath = context.applicationInfo.sourceDir
-        val pingRaw = sendCommand("PING")
+        val pingRaw = sendRootCommand("PING")
         if (pingRaw != null) {
             val daemonApkPath = runCatching {
                 org.json.JSONObject(pingRaw).optString("apkPath", "")
@@ -210,14 +288,15 @@ internal object DaemonClient {
             if (daemonApkPath == expectedApkPath) {
                 return true
             }
-            val status = queryStatus()
+            val statusRaw = sendRootCommand("STATUS")
+            val status = if (statusRaw != null) DaemonStatus.fromJson(statusRaw) else DaemonStatus(connected = false)
             if (!status.connected || status.stagedTasks.isNotEmpty()) {
                 return true
             }
-            sendCommand("SHUTDOWN")
+            sendRootCommand("SHUTDOWN")
             for (i in 0 until 15) {
                 Thread.sleep(100)
-                if (sendCommand("PING") == null) {
+                if (sendRootCommand("PING") == null) {
                     break
                 }
             }
@@ -233,14 +312,14 @@ internal object DaemonClient {
         if (!launched) return false
         repeat(30) {
             Thread.sleep(200)
-            if (sendCommand("PING") != null) return true
+            if (sendRootCommand("PING") != null) return true
         }
         return false
     }
 
-    fun sendCommand(cmd: String): String? {
+    private fun sendRootCommand(cmd: String): String? {
         return try {
-            openConnection(readTimeoutMs = 3000).use { conn ->
+            openRootConnection(readTimeoutMs = 3000).use { conn ->
                 val writer = BufferedWriter(OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8))
                 val reader = BufferedReader(InputStreamReader(conn.inputStream, StandardCharsets.UTF_8))
                 writer.write(cmd)
@@ -249,9 +328,35 @@ internal object DaemonClient {
                 reader.readLine()
             }
         } catch (t: Throwable) {
-            Log.d(TAG, "Daemon socket cmd '$cmd' failed: ${t.message}")
+            Log.d(TAG, "Daemon root cmd '$cmd' failed: ${t.message}")
             null
         }
+    }
+
+    fun sendCommand(cmd: String): String? {
+        if (preferredBackendMode == BackendMode.SHIZUKU) {
+            val resp = ShizukuBridge.executeCommand(cmd)
+            if (resp != null) lastTransport = "shizuku-binder"
+            return resp
+        }
+        if (preferredBackendMode == BackendMode.AUTO) {
+            if (ShizukuBridge.isBound()) {
+                val resp = ShizukuBridge.executeCommand(cmd)
+                if (resp != null) {
+                    lastTransport = "shizuku-binder"
+                    return resp
+                }
+            }
+            val rootResp = sendRootCommand(cmd)
+            if (rootResp != null) return rootResp
+            if (ShizukuBridge.isBound()) {
+                val resp = ShizukuBridge.executeCommand(cmd)
+                if (resp != null) lastTransport = "shizuku-binder"
+                return resp
+            }
+            return null
+        }
+        return sendRootCommand(cmd)
     }
 
     sealed interface SnapshotResult {
@@ -461,23 +566,45 @@ internal object DaemonClient {
     }
 
     fun readConfig(context: Context): StageConfig {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val raw = Settings.Global.getString(context.contentResolver, StageConstants.SETTING_CONFIG)
-        return StageConfig.fromJson(raw)
+        val base = if (!raw.isNullOrBlank()) {
+            StageConfig.fromJson(raw)
+        } else {
+            StageConfig.fromJson(prefs.getString(PREF_CONFIG_JSON, null))
+        }
+        val modeRaw = prefs.getString(PREF_BACKEND_MODE, null)
+        return if (!modeRaw.isNullOrBlank()) {
+            base.copy(backendMode = BackendMode.fromRaw(modeRaw))
+        } else {
+            base
+        }
     }
 
     fun saveConfig(context: Context, config: StageConfig): Boolean {
         val json = config.toJson()
+        preferredBackendMode = config.backendMode
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(PREF_CONFIG_JSON, json)
+            .putString(PREF_BACKEND_MODE, config.backendMode.name)
+            .apply()
         val ok = try {
             Settings.Global.putString(context.contentResolver, StageConstants.SETTING_CONFIG, json)
         } catch (_: SecurityException) {
-            val quoted = "'" + json.replace("'", "'\\''") + "'"
-            RootShellExecutor.default.executeCommand("settings put global ${StageConstants.SETTING_CONFIG} $quoted")
+            if (config.backendMode != BackendMode.ROOT_LSPOSED && ShizukuBridge.isBound()) {
+                ShizukuBridge.executeCommand("SAVE_CONFIG $json") != null
+            } else {
+                val quoted = "'" + json.replace("'", "'\\''") + "'"
+                val rootOk = RootShellExecutor.default.executeCommand("settings put global ${StageConstants.SETTING_CONFIG} $quoted")
+                rootOk || (config.backendMode == BackendMode.AUTO && ShizukuBridge.isBound() && ShizukuBridge.executeCommand("SAVE_CONFIG $json") != null)
+            }
         }
         if (ok) {
             sendBlackoutBroadcast(context, StageConstants.ACTION_CONFIG_UPDATED, "config_saved")
             sendCommand("SYNC_CONFIG $json")
         }
-        return ok
+        return true
     }
 
     fun sendBlackoutBroadcast(context: Context, action: String, reason: String = "ui") {

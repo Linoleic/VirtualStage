@@ -128,6 +128,7 @@ final class StageResourceMonitor {
         }
     }
 
+    private final String historyPath;
     private final Map<Integer, ActiveSession> activeSessions = new HashMap<>();
     private final LinkedList<StageSessionRecord> history = new LinkedList<>();
     private long lastSampleMs = 0L;
@@ -135,6 +136,11 @@ final class StageResourceMonitor {
     private final Map<Integer, Long> prevUidCpuTicks = new HashMap<>();
 
     StageResourceMonitor() {
+        this(HISTORY_PATH);
+    }
+
+    StageResourceMonitor(String historyPath) {
+        this.historyPath = (historyPath != null && !historyPath.isEmpty()) ? historyPath : HISTORY_PATH;
         loadHistoryLocked();
     }
 
@@ -389,7 +395,7 @@ final class StageResourceMonitor {
 
     private void loadHistoryLocked() {
         try {
-            File file = new File(HISTORY_PATH);
+            File file = new File(historyPath);
             if (!file.isFile()) return;
             String raw = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
             List<StageSessionRecord> loaded = StageSessionRecord.Companion.listFromJson(raw);
@@ -404,7 +410,7 @@ final class StageResourceMonitor {
 
     private void saveHistoryLocked() {
         try {
-            File target = new File(HISTORY_PATH);
+            File target = new File(historyPath);
             File parent = target.getParentFile();
             if (parent != null && !parent.exists()) {
                 parent.mkdirs();
@@ -413,7 +419,7 @@ final class StageResourceMonitor {
             for (StageSessionRecord rec : history) {
                 arr.put(rec.toJson());
             }
-            File tmp = new File(HISTORY_PATH + ".tmp");
+            File tmp = new File(historyPath + ".tmp");
             try (FileOutputStream fos = new FileOutputStream(tmp)) {
                 fos.write(arr.toString().getBytes(StandardCharsets.UTF_8));
                 fos.getFD().sync();

@@ -69,6 +69,7 @@ public final class StageDaemon {
     private static final int MAX_CLIENT_THREADS = 16;
 
     private final Context systemContext;
+    private final boolean shizukuMode;
     private final PowerManager powerManager;
     private final Object atm;
     private final Method moveRootTaskMethod;
@@ -104,8 +105,9 @@ public final class StageDaemon {
         return cp != null ? cp.trim() : "";
     }
 
-    private StageDaemon(Context ctx) throws Exception {
+    StageDaemon(Context ctx, boolean shizukuMode) throws Exception {
         this.systemContext = ctx;
+        this.shizukuMode = shizukuMode;
         DisplayManager displayManager = ctx.getSystemService(DisplayManager.class);
         this.powerManager = ctx.getSystemService(PowerManager.class);
 
@@ -127,17 +129,23 @@ public final class StageDaemon {
         }
         this.startActivityFromRecentsMethod = recentsMethod;
 
+        String suffix = shizukuMode ? "_shizuku" : "";
         this.displayPool = new VirtualDisplayPool(displayManager, powerManager);
         this.captureService = new FrameCaptureService(displayPool, running);
         this.h264Service = new H264PreviewService(displayPool, running);
         this.inputService = new InputInjectionService(displayPool, running);
-        this.settingsBridge = new DaemonSettingsBridge(ctx);
+        this.settingsBridge = new DaemonSettingsBridge(
+                ctx,
+                new File("/data/local/tmp/virtualstage_config" + suffix + ".json"),
+                shizukuMode
+        );
         this.muteManager = new StagedAudioMuteManager(
                 ctx,
                 settingsBridge,
-                () -> sendSystemBroadcast(StageConstants.ACTION_CONFIG_UPDATED, "mute_changed")
+                () -> sendSystemBroadcast(StageConstants.ACTION_CONFIG_UPDATED, "mute_changed"),
+                "/data/local/tmp/virtualstage_muted" + suffix + ".json"
         );
-        this.resourceMonitor = new StageResourceMonitor();
+        this.resourceMonitor = new StageResourceMonitor("/data/local/tmp/virtualstage_sessions" + suffix + ".json");
         this.virtualAdbServer = new VirtualAdbServer(createBridgeBackend(), displayPool::unpinAllBridgeSlots);
         this.muteManager.recoverStaleMutes(Collections.emptySet());
         refreshAppUid();
@@ -380,7 +388,7 @@ public final class StageDaemon {
         Object at = atClass.getMethod("systemMain").invoke(null);
         Context ctx = (Context) atClass.getMethod("getSystemContext").invoke(at);
 
-        StageDaemon daemon = new StageDaemon(ctx);
+        StageDaemon daemon = new StageDaemon(ctx, false);
         daemon.startWatchdog();
         daemon.serveLoop();
     }
@@ -419,7 +427,7 @@ public final class StageDaemon {
         }
     }
 
-    private void startWatchdog() {
+    void startWatchdog() {
         Thread t = new Thread(() -> {
             while (running.get()) {
                 try {
@@ -738,8 +746,7 @@ public final class StageDaemon {
         }
     }
 
-    private void handleClientStream(InputStream rawIn, OutputStream rawOut) throws IOException {
-        String line = DaemonCommandParser.readAsciiLine(rawIn, 65536);
+    void dispatchStreamCommand(String line, InputStream rawIn, OutputStream rawOut) throws IOException {
         String trimmed = line == null ? "" : line.trim();
         String upper = trimmed.toUpperCase();
         if (upper.startsWith("SNAPSHOT_BIN")) {
@@ -764,7 +771,28 @@ public final class StageDaemon {
         rawOut.flush();
     }
 
-    private String handleCommand(String cmdLine) {
+    void shutdownForService() {
+        virtualAdbServer.shutdown();
+        displayPool.unpinAllBridgeSlots();
+        unstageAllTasks("shutdown");
+        displayPool.releaseAll();
+        releaseWakeLock();
+        if (lastNotifiedStagedCount > 0) {
+            sendStagedStatusToApp("{\"ok\":true,\"stagedTasks\":[]}");
+            lastNotifiedStagedCount = 0;
+            lastNotifiedStagedSig = "";
+            lastNotifiedStagedAtMs = 0L;
+        }
+        running.set(false);
+        displayPool.shutdown();
+    }
+
+    void handleClientStream(InputStream rawIn, OutputStream rawOut) throws IOException {
+        String line = DaemonCommandParser.readAsciiLine(rawIn, 65536);
+        dispatchStreamCommand(line, rawIn, rawOut);
+    }
+
+    String handleCommand(String cmdLine) {
         try {
             if (cmdLine.isEmpty()) return errorJson("empty command");
             String[] parts = cmdLine.split("\\s+", 3);
@@ -774,6 +802,8 @@ public final class StageDaemon {
                     return new JSONObject()
                             .put("ok", true)
                             .put("pid", Process.myPid())
+                            .put("uid", Process.myUid())
+                            .put("mode", shizukuMode ? "shizuku" : "root")
                             .put("apkPath", DAEMON_APK_PATH)
                             .toString();
                 case "STATUS":
@@ -839,6 +869,23 @@ public final class StageDaemon {
                 case "CLEAR_HISTORY":
                     resourceMonitor.clearHistory();
                     return new JSONObject().put("ok", true).toString();
+                case "SAVE_CONFIG": {
+                    String payload = cmdLine.length() > 11 ? cmdLine.substring(11).trim() : "";
+                    if (!payload.startsWith("{")) return errorJson("invalid config json");
+                    StageConfig cfg = StageConfig.Companion.fromJson(payload);
+                    settingsBridge.updateConfigCache(cfg, payload);
+                    try {
+                        java.lang.Process p = new ProcessBuilder("settings", "put", "global", StageConstants.SETTING_CONFIG, payload)
+                                .redirectErrorStream(true)
+                                .start();
+                        p.waitFor(2, TimeUnit.SECONDS);
+                    } catch (Throwable t) {
+                        Log.w(TAG, "SAVE_CONFIG settings put failed: " + t.getMessage());
+                    }
+                    reconcileResourceAndMuteState(cfg, readDeviceBatteryInfo(), false, null);
+                    virtualAdbServer.reconfigure(cfg);
+                    return buildStatusJson().toString();
+                }
                 case "SYNC_CONFIG": {
                     String payload = cmdLine.length() > 11 ? cmdLine.substring(11).trim() : "";
                     StageConfig cfg;
@@ -1010,11 +1057,13 @@ public final class StageDaemon {
     }
 
     private void moveTaskToDisplay0Bottom(int taskId) throws Exception {
-        try {
-            moveRootTaskMethod.invoke(atm, taskId, StageConstants.DISPLAY_ID_RETURN_D0_BOTTOM);
-            return;
-        } catch (Throwable t) {
-            Log.w(TAG, "silent background return sentinel failed for #" + taskId + ", falling back: " + t.getMessage());
+        if (!shizukuMode) {
+            try {
+                moveRootTaskMethod.invoke(atm, taskId, StageConstants.DISPLAY_ID_RETURN_D0_BOTTOM);
+                return;
+            } catch (Throwable t) {
+                Log.w(TAG, "silent background return sentinel failed for #" + taskId + ", falling back: " + t.getMessage());
+            }
         }
         if (moveRootTaskToBottomMethod != null) {
             try {
@@ -1362,6 +1411,8 @@ public final class StageDaemon {
         JSONObject root = new JSONObject()
                 .put("ok", true)
                 .put("pid", Process.myPid())
+                .put("uid", Process.myUid())
+                .put("mode", shizukuMode ? "shizuku" : "root")
                 .put("vdId", primaryVd)
                 .put("vdIds", vdIdsArr)
                 .put("vdCount", activeSlots.size())

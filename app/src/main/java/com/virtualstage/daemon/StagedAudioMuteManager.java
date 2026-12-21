@@ -47,6 +47,7 @@ final class StagedAudioMuteManager {
     private final Context systemContext;
     private final DaemonSettingsBridge settingsBridge;
     private final Runnable onMuteStateChanged;
+    private final String mutedBackupPath;
     private final Object appOpsService;
     private final Method serviceSetModeMethod;
     private final Method serviceCheckOperationMethod;
@@ -66,9 +67,19 @@ final class StagedAudioMuteManager {
             DaemonSettingsBridge settingsBridge,
             Runnable onMuteStateChanged
     ) {
+        this(systemContext, settingsBridge, onMuteStateChanged, MUTED_BACKUP_PATH);
+    }
+
+    StagedAudioMuteManager(
+            Context systemContext,
+            DaemonSettingsBridge settingsBridge,
+            Runnable onMuteStateChanged,
+            String mutedBackupPath
+    ) {
         this.systemContext = systemContext;
         this.settingsBridge = settingsBridge;
         this.onMuteStateChanged = onMuteStateChanged;
+        this.mutedBackupPath = (mutedBackupPath != null && !mutedBackupPath.isEmpty()) ? mutedBackupPath : MUTED_BACKUP_PATH;
 
         Object svc = null;
         Method svcSet = null;
@@ -304,9 +315,9 @@ final class StagedAudioMuteManager {
         }
     }
 
-    private static String readBackupFile() {
+    private String readBackupFile() {
         try {
-            java.io.File f = new java.io.File(MUTED_BACKUP_PATH);
+            java.io.File f = new java.io.File(mutedBackupPath);
             if (!f.isFile()) return null;
             return new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8);
         } catch (Throwable ignored) {
@@ -314,9 +325,9 @@ final class StagedAudioMuteManager {
         }
     }
 
-    private static void writeBackupFile(String value) {
+    private void writeBackupFile(String value) {
         try {
-            java.io.File f = new java.io.File(MUTED_BACKUP_PATH);
+            java.io.File f = new java.io.File(mutedBackupPath);
             if (value == null || value.isEmpty()) {
                 if (f.exists()) f.delete();
                 return;

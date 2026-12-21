@@ -398,20 +398,26 @@ final class VirtualDisplayPool {
     }
 
     static int buildVirtualDisplayFlags(int sdkInt) {
-        int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
-                | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
-                | (1 << 6)   // SUPPORTS_TOUCH
-                | (1 << 7)   // ROTATES_WITH_CONTENT
-                | (1 << 10); // TRUSTED
-        if (sdkInt >= 31) {
-            flags |= (1 << 11) // OWN_DISPLAY_GROUP
-                    | (1 << 12); // ALWAYS_UNLOCKED
-        }
+        return buildVirtualDisplayFlagCandidates(sdkInt)[0];
+    }
+
+    static int[] buildVirtualDisplayFlagCandidates(int sdkInt) {
+        int base = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
+                | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY;
+        int touchRot = base | (1 << 6) | (1 << 7); // SUPPORTS_TOUCH | ROTATES_WITH_CONTENT
+        int trusted = touchRot | (1 << 10); // TRUSTED
         if (sdkInt >= 33) {
-            flags |= (1 << 14) // OWN_FOCUS
-                    | (1 << 16); // STEAL_TOP_FOCUS_DISABLED
+            int full = trusted | (1 << 11) | (1 << 12) | (1 << 14) | (1 << 16);
+            int noFocusFlags = trusted | (1 << 11) | (1 << 12);
+            int noAlwaysUnlocked = trusted | (1 << 11);
+            return new int[] { full, noFocusFlags, noAlwaysUnlocked, trusted, touchRot, base };
         }
-        return flags;
+        if (sdkInt >= 31) {
+            int full = trusted | (1 << 11) | (1 << 12);
+            int noAlwaysUnlocked = trusted | (1 << 11);
+            return new int[] { full, noAlwaysUnlocked, trusted, touchRot, base };
+        }
+        return new int[] { trusted, touchRot, base };
     }
 
     static final class DisplayGeometry {
@@ -526,42 +532,58 @@ final class VirtualDisplayPool {
             }
         }, frameHandler);
 
-        int flags = buildVirtualDisplayFlags(Build.VERSION.SDK_INT);
+        int[] flagCandidates = buildVirtualDisplayFlagCandidates(Build.VERSION.SDK_INT);
         VirtualDisplay.Callback callback = new VirtualDisplay.Callback() {
             @Override public void onPaused() { Log.i(TAG, "VirtualDisplay #" + seq + " paused"); }
             @Override public void onResumed() { Log.i(TAG, "VirtualDisplay #" + seq + " resumed"); }
             @Override public void onStopped() { Log.i(TAG, "VirtualDisplay #" + seq + " stopped"); }
         };
 
-        VirtualDisplay vd;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            VirtualDisplayConfig.Builder builder = new VirtualDisplayConfig.Builder("VirtualStage-" + seq, w, h, dpi)
-                    .setFlags(flags)
-                    .setSurface(reader.getSurface());
+        VirtualDisplay vd = null;
+        int chosenFlags = flagCandidates[0];
+        SecurityException lastSecurityErr = null;
+        for (int candidate : flagCandidates) {
             try {
-                VirtualDisplayConfig.Builder.class
-                        .getMethod("setIgnoreActivitySizeRestrictions", boolean.class)
-                        .invoke(builder, true);
-            } catch (Throwable ignored) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    VirtualDisplayConfig.Builder builder = new VirtualDisplayConfig.Builder("VirtualStage-" + seq, w, h, dpi)
+                            .setFlags(candidate)
+                            .setSurface(reader.getSurface());
+                    try {
+                        VirtualDisplayConfig.Builder.class
+                                .getMethod("setIgnoreActivitySizeRestrictions", boolean.class)
+                                .invoke(builder, true);
+                    } catch (Throwable ignored) {
+                    }
+                    vd = displayManager.createVirtualDisplay(builder.build(), frameHandler, callback);
+                } else {
+                    vd = displayManager.createVirtualDisplay(
+                            "VirtualStage-" + seq,
+                            w,
+                            h,
+                            dpi,
+                            reader.getSurface(),
+                            candidate,
+                            callback,
+                            frameHandler
+                    );
+                }
+                chosenFlags = candidate;
+                break;
+            } catch (SecurityException se) {
+                lastSecurityErr = se;
+                Log.w(TAG, "createVirtualDisplay flags=0x" + Integer.toHexString(candidate) + " rejected: " + se.getMessage());
             }
-            vd = displayManager.createVirtualDisplay(builder.build(), frameHandler, callback);
-        } else {
-            vd = displayManager.createVirtualDisplay(
-                    "VirtualStage-" + seq,
-                    w,
-                    h,
-                    dpi,
-                    reader.getSurface(),
-                    flags,
-                    callback,
-                    frameHandler
-            );
+        }
+        if (vd == null) {
+            try { reader.close(); } catch (Throwable ignored) {}
+            if (lastSecurityErr != null) throw lastSecurityErr;
+            throw new IllegalStateException("createVirtualDisplay returned null");
         }
         int id = vd.getDisplay().getDisplayId();
         PowerManager.WakeLock displayWakeLock = acquireDisplayWakeLockIfIsolated(vd.getDisplay());
         StageSlot slot = new StageSlot(id, vd, reader, frameHolder, displayWakeLock, w, h, dpi, slotFrames, slotLastMs);
         slots.put(id, slot);
-        Log.i(TAG, "Created VirtualDisplay slot #" + seq + " id=" + id + " (" + w + "x" + h + "@" + dpi + ") dispWL=" + (displayWakeLock != null));
+        Log.i(TAG, "Created VirtualDisplay slot #" + seq + " id=" + id + " (" + w + "x" + h + "@" + dpi + ") flags=0x" + Integer.toHexString(chosenFlags) + " dispWL=" + (displayWakeLock != null));
         return slot;
     }
 

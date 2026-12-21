@@ -52,12 +52,24 @@ final class DaemonSettingsBridge {
     private long cachedBeaconAtMs = 0L;
 
     DaemonSettingsBridge(Context systemContext) {
+        this(systemContext, new File(DEFAULT_CONFIG_BACKUP_PATH));
+    }
+
+    DaemonSettingsBridge(Context systemContext, File configBackupFile) {
+        this(systemContext, configBackupFile, false);
+    }
+
+    DaemonSettingsBridge(Context systemContext, File configBackupFile, boolean skipDirectContentResolver) {
         this(
                 key -> Settings.Global.getString(systemContext.getContentResolver(), key),
                 DaemonSettingsBridge::readViaSettingsCli,
                 System::currentTimeMillis,
-                new File(DEFAULT_CONFIG_BACKUP_PATH)
+                configBackupFile
         );
+        if (skipDirectContentResolver) {
+            this.directBlocked = true;
+            this.loggedFallback = true;
+        }
     }
 
     DaemonSettingsBridge(DirectReader directReader, CmdReader cmdReader, Clock clock, File configBackupFile) {
