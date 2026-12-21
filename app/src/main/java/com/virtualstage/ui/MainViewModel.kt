@@ -6,7 +6,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.virtualstage.R
 import com.virtualstage.daemon.DaemonClient
+import com.virtualstage.daemon.ShizukuBridge
+import com.virtualstage.model.BackendMode
 import com.virtualstage.model.DaemonStatus
+import com.virtualstage.model.RuntimeMode
 import com.virtualstage.model.StageBeacon
 import com.virtualstage.model.StageConfig
 import com.virtualstage.model.StageConstants
@@ -29,6 +32,11 @@ import kotlinx.coroutines.withContext
 data class MainUiState(
     val lsposedActive: Boolean = false,
     val rootAvailable: Boolean? = null,
+    val shizukuAvailable: Boolean = false,
+    val shizukuPermissionGranted: Boolean = false,
+    val shizukuBound: Boolean = false,
+    val shizukuVersion: Int = -1,
+    val activeRuntimeMode: RuntimeMode = RuntimeMode.NONE,
     val beacon: StageBeacon? = null,
     val daemonStatus: DaemonStatus = DaemonStatus(),
     val sessionHistory: List<StageSessionRecord> = emptyList(),
@@ -56,6 +64,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var lastHistoryCount = -1
 
     init {
+        viewModelScope.launch {
+            ShizukuBridge.status.collect { snap ->
+                _uiState.update {
+                    it.copy(
+                        shizukuAvailable = snap.binderAlive,
+                        shizukuPermissionGranted = snap.permissionGranted,
+                        shizukuBound = snap.serviceBound,
+                        shizukuVersion = snap.shizukuVersion
+                    )
+                }
+            }
+        }
         viewModelScope.launch {
             val app = getApplication<Application>()
             val (homes, apps) = withContext(Dispatchers.IO) {
@@ -99,34 +119,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun refreshAll() {
         val app = getApplication<Application>()
         val needRootCheck = _uiState.value.rootAvailable == null
-        val (lsposed, root, beacon, status, history) = withContext(Dispatchers.IO) {
+        val currentModePref = _uiState.value.config.backendMode
+        val snapshot = withContext(Dispatchers.IO) {
             val ls = SuHelper.isModuleActiveInLSPosed()
-            val rt = if (needRootCheck) SuHelper.isRootAvailable() else null
+            val rt = if (needRootCheck) SuHelper.isRootAvailable() else _uiState.value.rootAvailable
+            val sz = ShizukuBridge.refreshStatus()
+            val effectiveRoot = rt == true
+            val shouldBindShizuku = (currentModePref == BackendMode.SHIZUKU || (currentModePref == BackendMode.AUTO && !effectiveRoot)) &&
+                sz.binderAlive && sz.permissionGranted && !sz.serviceBound
+            if (shouldBindShizuku) {
+                ShizukuBridge.ensureBound(timeoutMs = 3500L)
+            }
             val bc = DaemonClient.readBeacon(app)
             val st = DaemonClient.queryStatus()
+            val runtimeMode = when {
+                st.connected && st.mode.equals("shizuku", ignoreCase = true) -> RuntimeMode.SHIZUKU
+                currentModePref == BackendMode.SHIZUKU && ShizukuBridge.isBound() -> RuntimeMode.SHIZUKU
+                effectiveRoot && (ls || bc != null) -> RuntimeMode.ROOT_LSPOSED
+                effectiveRoot -> RuntimeMode.ROOT_ONLY
+                ShizukuBridge.isBound() -> RuntimeMode.SHIZUKU
+                else -> RuntimeMode.NONE
+            }
             val hist = if (st.connected && (lastHistoryCount != st.sessionHistoryCount || lastHistoryCount < 0)) {
                 lastHistoryCount = st.sessionHistoryCount
                 DaemonClient.fetchSessionHistory()
             } else {
                 null
             }
-            RefreshSnapshot(ls, rt, bc, st, hist)
+            RefreshSnapshot(ls, rt, ShizukuBridge.refreshStatus(), runtimeMode, bc, st, hist)
         }
         _uiState.update { prev ->
             prev.copy(
-                lsposedActive = lsposed,
-                rootAvailable = prev.rootAvailable ?: root,
-                beacon = beacon,
-                daemonStatus = status,
-                sessionHistory = history ?: prev.sessionHistory
+                lsposedActive = snapshot.lsposedActive,
+                rootAvailable = snapshot.rootAvailable ?: prev.rootAvailable,
+                shizukuAvailable = snapshot.shizuku.binderAlive,
+                shizukuPermissionGranted = snapshot.shizuku.permissionGranted,
+                shizukuBound = snapshot.shizuku.serviceBound,
+                shizukuVersion = snapshot.shizuku.shizukuVersion,
+                activeRuntimeMode = snapshot.runtimeMode,
+                beacon = snapshot.beacon,
+                daemonStatus = snapshot.status,
+                sessionHistory = snapshot.history ?: prev.sessionHistory
             )
         }
-        if (status.connected) {
+        if (snapshot.status.connected) {
             if (_uiState.value.config.persistentStageNotification) {
-                com.virtualstage.receiver.StageNotificationHelper.syncStagedNotifications(app, status)
+                com.virtualstage.receiver.StageNotificationHelper.syncStagedNotifications(app, snapshot.status)
             } else {
                 com.virtualstage.receiver.StageNotificationHelper.cancelAllStagedNotifications(app)
             }
+        }
+    }
+
+    fun requestShizukuPermission() {
+        val ok = ShizukuBridge.requestPermission()
+        if (!ok) {
+            emitToast(R.string.shizuku_not_running)
         }
     }
 
@@ -331,6 +379,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private data class RefreshSnapshot(
         val lsposedActive: Boolean,
         val rootAvailable: Boolean?,
+        val shizuku: com.virtualstage.daemon.ShizukuStatusSnapshot,
+        val runtimeMode: RuntimeMode,
         val beacon: StageBeacon?,
         val status: DaemonStatus,
         val history: List<StageSessionRecord>?

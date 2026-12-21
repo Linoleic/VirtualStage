@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import com.virtualstage.BuildConfig
 import com.virtualstage.daemon.DaemonClient
+import com.virtualstage.daemon.ShizukuBridge
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -17,6 +18,7 @@ internal object DiagnosticReportCollector {
         val config = DaemonClient.readConfig(context)
         val rootOk = SuHelper.isRootAvailable()
         val lsposedSelf = SuHelper.isModuleActiveInLSPosed()
+        val shizuku = ShizukuBridge.refreshStatus()
 
         return buildString {
             appendLine("=== VirtualStage Diagnostic Report ===")
@@ -24,7 +26,8 @@ internal object DiagnosticReportCollector {
             appendLine("App: ${BuildConfig.APPLICATION_ID} v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
             appendLine("Build: ${BuildConfig.HOOK_BUILD_ID} | HookHash: ${BuildConfig.HOOK_CONTENT_HASH}")
             appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
-            appendLine("Root: $rootOk | LSPosedSelfHook: $lsposedSelf")
+            appendLine("BackendPref: ${config.backendMode.name} | Root: $rootOk | LSPosedSelfHook: $lsposedSelf")
+            appendLine("Shizuku: alive=${shizuku.binderAlive} auth=${shizuku.permissionGranted} bound=${shizuku.serviceBound} uid=${shizuku.shizukuUid} ver=${shizuku.shizukuVersion}")
             appendLine()
 
             appendLine("--- SystemServer Beacon ---")
@@ -37,7 +40,7 @@ internal object DiagnosticReportCollector {
 
             appendLine("--- StageDaemon Status ---")
             appendLine(
-                "connected=${status.connected} transport=${DaemonClient.activeTransportName()} pid=${status.pid} vdCount=${status.vdCount} vdIds=${status.vdIds} " +
+                "connected=${status.connected} mode=${status.mode.ifEmpty { "-" }} uid=${status.uid} transport=${DaemonClient.activeTransportName()} pid=${status.pid} vdCount=${status.vdCount} vdIds=${status.vdIds} " +
                     "frames=${status.frameCount} wakeLock=${status.wakeLockHeld} bat=${status.batteryPercent}% " +
                     "temp=${if (status.batteryTempC.isFinite()) "${status.batteryTempC}C" else "-"} " +
                     "power=${if (status.powerWatts.isFinite()) "${status.powerWatts}W" else "-"} " +

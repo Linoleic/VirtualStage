@@ -111,7 +111,9 @@ import androidx.compose.ui.unit.sp
 import com.virtualstage.BuildConfig
 import com.virtualstage.R
 import com.virtualstage.model.AdbBridgeStatus
+import com.virtualstage.model.BackendMode
 import com.virtualstage.model.ConfigBackupCodec
+import com.virtualstage.model.RuntimeMode
 import com.virtualstage.model.StageConfig
 import com.virtualstage.receiver.StageNotificationHelper
 import com.virtualstage.service.FloatingPreviewPreferences
@@ -153,11 +155,16 @@ fun RulesTab(
     isWide: Boolean,
     config: StageConfig,
     adbBridgeStatus: AdbBridgeStatus = AdbBridgeStatus(),
+    activeRuntimeMode: RuntimeMode = RuntimeMode.NONE,
+    shizukuAvailable: Boolean = false,
+    shizukuPermissionGranted: Boolean = false,
+    shizukuBound: Boolean = false,
     blackoutCountdownSec: Int = 0,
     onChange: (StageConfig) -> Unit,
     onResetDefaults: () -> Unit,
     onTestBlackout5s: () -> Unit = {},
     onToggleBlackout: () -> Unit = {},
+    onRequestShizukuPermission: () -> Unit = {},
     onNotificationPermissionGranted: () -> Unit = {}
 ) {
     var showResetDialog by remember { mutableStateOf(false) }
@@ -198,8 +205,20 @@ fun RulesTab(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {
+                    BackendModeCard(
+                        config = config,
+                        activeRuntimeMode = activeRuntimeMode,
+                        shizukuAvailable = shizukuAvailable,
+                        shizukuPermissionGranted = shizukuPermissionGranted,
+                        shizukuBound = shizukuBound,
+                        onChange = onChange,
+                        onRequestShizukuPermission = onRequestShizukuPermission
+                    )
+                }
+                item {
                     PowerAndLockCard(
                         config = config,
+                        activeRuntimeMode = activeRuntimeMode,
                         blackoutCountdownSec = blackoutCountdownSec,
                         onChange = onChange,
                         onTestBlackout5s = onTestBlackout5s,
@@ -242,8 +261,20 @@ fun RulesTab(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
+                BackendModeCard(
+                    config = config,
+                    activeRuntimeMode = activeRuntimeMode,
+                    shizukuAvailable = shizukuAvailable,
+                    shizukuPermissionGranted = shizukuPermissionGranted,
+                    shizukuBound = shizukuBound,
+                    onChange = onChange,
+                    onRequestShizukuPermission = onRequestShizukuPermission
+                )
+            }
+            item {
                 PowerAndLockCard(
                     config = config,
+                    activeRuntimeMode = activeRuntimeMode,
                     blackoutCountdownSec = blackoutCountdownSec,
                     onChange = onChange,
                     onTestBlackout5s = onTestBlackout5s,
@@ -275,8 +306,83 @@ fun RulesTab(
 }
 
 @Composable
+private fun BackendModeCard(
+    config: StageConfig,
+    activeRuntimeMode: RuntimeMode,
+    shizukuAvailable: Boolean,
+    shizukuPermissionGranted: Boolean,
+    shizukuBound: Boolean,
+    onChange: (StageConfig) -> Unit,
+    onRequestShizukuPermission: () -> Unit
+) {
+    SettingsCard {
+        SettingsSectionHeader(
+            icon = Icons.Rounded.PhonelinkSetup,
+            title = stringResource(R.string.rules_section_backend),
+            subtitle = stringResource(R.string.backend_mode_desc),
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            iconTint = MaterialTheme.colorScheme.onSecondaryContainer
+        )
+        val modes = BackendMode.entries
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            modes.forEachIndexed { index, mode ->
+                val label = when (mode) {
+                    BackendMode.AUTO -> stringResource(R.string.backend_mode_auto)
+                    BackendMode.ROOT_LSPOSED -> stringResource(R.string.backend_mode_root)
+                    BackendMode.SHIZUKU -> stringResource(R.string.backend_mode_shizuku)
+                }
+                SegmentedButton(
+                    selected = config.backendMode == mode,
+                    onClick = { onChange(config.copy(backendMode = mode)) },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
+                    icon = {}
+                ) {
+                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        val statusText = when {
+            shizukuBound -> stringResource(R.string.shizuku_status_connected)
+            shizukuAvailable && shizukuPermissionGranted -> stringResource(R.string.shizuku_status_ready)
+            shizukuAvailable -> stringResource(R.string.shizuku_status_need_auth)
+            else -> stringResource(R.string.shizuku_status_not_running)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ValueBadge(
+                text = statusText,
+                active = shizukuBound || (shizukuAvailable && shizukuPermissionGranted)
+            )
+            Spacer(Modifier.weight(1f))
+            if (shizukuAvailable && !shizukuPermissionGranted) {
+                FilledTonalButton(onClick = onRequestShizukuPermission) {
+                    Text(stringResource(R.string.shizuku_action_authorize), maxLines = 1)
+                }
+            }
+        }
+        if (activeRuntimeMode == RuntimeMode.SHIZUKU) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+            ) {
+                Text(
+                    text = stringResource(R.string.shizuku_lite_notice),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun PowerAndLockCard(
     config: StageConfig,
+    activeRuntimeMode: RuntimeMode = RuntimeMode.NONE,
     blackoutCountdownSec: Int = 0,
     onChange: (StageConfig) -> Unit,
     onTestBlackout5s: () -> Unit = {},
@@ -332,8 +438,9 @@ private fun PowerAndLockCard(
         }
     }
 
-    val planAOverridesPowerKey = config.lockScreenKeepAlive && config.powerKeyStageAndLock
-    var blackoutExpanded by remember(planAOverridesPowerKey) { mutableStateOf(!planAOverridesPowerKey) }
+    val hasHookCaps = activeRuntimeMode != RuntimeMode.SHIZUKU && config.backendMode != BackendMode.SHIZUKU
+    val planAOverridesPowerKey = hasHookCaps && config.lockScreenKeepAlive && config.powerKeyStageAndLock
+    var blackoutExpanded by remember(planAOverridesPowerKey, hasHookCaps) { mutableStateOf(hasHookCaps && !planAOverridesPowerKey) }
 
     SettingsCard {
         SettingsSectionHeader(
@@ -345,23 +452,37 @@ private fun PowerAndLockCard(
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             RuleToggleItem(
                 title = stringResource(R.string.rule_lock_keep_alive_title),
-                description = stringResource(R.string.rule_lock_keep_alive_desc),
+                description = if (hasHookCaps) {
+                    stringResource(R.string.rule_lock_keep_alive_desc)
+                } else {
+                    stringResource(R.string.rule_requires_full_mode_hint)
+                },
                 checked = config.lockScreenKeepAlive,
+                enabled = hasHookCaps,
                 onCheckedChange = { onChange(config.copy(lockScreenKeepAlive = it)) }
             )
             SettingsDivider()
             RuleToggleItem(
                 title = stringResource(R.string.rule_power_stage_lock_title),
-                description = stringResource(R.string.rule_power_stage_lock_desc),
+                description = if (hasHookCaps) {
+                    stringResource(R.string.rule_power_stage_lock_desc)
+                } else {
+                    stringResource(R.string.rule_requires_full_mode_hint)
+                },
                 checked = config.powerKeyStageAndLock,
-                enabled = config.lockScreenKeepAlive,
+                enabled = hasHookCaps && config.lockScreenKeepAlive,
                 onCheckedChange = { onChange(config.copy(powerKeyStageAndLock = it)) }
             )
             SettingsDivider()
             RuleToggleItem(
                 title = stringResource(R.string.rule_auto_leave_title),
-                description = stringResource(R.string.rule_auto_leave_desc),
+                description = if (hasHookCaps) {
+                    stringResource(R.string.rule_auto_leave_desc)
+                } else {
+                    stringResource(R.string.rule_requires_full_mode_hint)
+                },
                 checked = config.autoStageOnLeave,
+                enabled = hasHookCaps,
                 onCheckedChange = { onChange(config.copy(autoStageOnLeave = it)) }
             )
             SettingsDivider()
@@ -456,7 +577,13 @@ private fun PowerAndLockCard(
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold
                         )
-                        if (planAOverridesPowerKey) {
+                        if (!hasHookCaps) {
+                            Text(
+                                text = stringResource(R.string.rule_requires_full_mode_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (planAOverridesPowerKey) {
                             Text(
                                 text = stringResource(R.string.rules_blackout_overridden_hint),
                                 style = MaterialTheme.typography.bodySmall,
@@ -476,7 +603,7 @@ private fun PowerAndLockCard(
                             title = stringResource(R.string.rule_blackout_staged_title),
                             description = stringResource(R.string.rule_blackout_staged_desc),
                             checked = config.powerKeyBlackoutOnStaged,
-                            enabled = !planAOverridesPowerKey,
+                            enabled = hasHookCaps && !planAOverridesPowerKey,
                             onCheckedChange = { onChange(config.copy(powerKeyBlackoutOnStaged = it)) }
                         )
                         SettingsDivider()
@@ -484,7 +611,7 @@ private fun PowerAndLockCard(
                             title = stringResource(R.string.rule_blackout_front_title),
                             description = stringResource(R.string.rule_blackout_front_desc),
                             checked = config.powerKeyBlackoutOnWhitelistFront,
-                            enabled = !planAOverridesPowerKey,
+                            enabled = hasHookCaps && !planAOverridesPowerKey,
                             onCheckedChange = { onChange(config.copy(powerKeyBlackoutOnWhitelistFront = it)) }
                         )
                         SettingsDivider()
@@ -508,7 +635,7 @@ private fun PowerAndLockCard(
                                 ) {
                                     FilledTonalButton(
                                         onClick = onTestBlackout5s,
-                                        enabled = blackoutCountdownSec == 0,
+                                        enabled = hasHookCaps && blackoutCountdownSec == 0,
                                         contentPadding = btnPadding,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
@@ -518,6 +645,7 @@ private fun PowerAndLockCard(
                                     }
                                     OutlinedButton(
                                         onClick = onToggleBlackout,
+                                        enabled = hasHookCaps,
                                         contentPadding = btnPadding,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
@@ -533,7 +661,7 @@ private fun PowerAndLockCard(
                                 ) {
                                     FilledTonalButton(
                                         onClick = onTestBlackout5s,
-                                        enabled = blackoutCountdownSec == 0,
+                                        enabled = hasHookCaps && blackoutCountdownSec == 0,
                                         contentPadding = btnPadding,
                                         modifier = Modifier.weight(1f)
                                     ) {
@@ -543,6 +671,7 @@ private fun PowerAndLockCard(
                                     }
                                     OutlinedButton(
                                         onClick = onToggleBlackout,
+                                        enabled = hasHookCaps,
                                         contentPadding = btnPadding,
                                         modifier = Modifier.weight(1f)
                                     ) {

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -52,6 +53,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.virtualstage.BuildConfig
 import com.virtualstage.R
 import com.virtualstage.model.DaemonStatus
+import com.virtualstage.model.RuntimeMode
 import com.virtualstage.model.StageBeacon
 
 internal enum class ModuleIndicator {
@@ -68,8 +70,11 @@ internal fun resolveModuleIndicator(
     beacon: StageBeacon?,
     daemonConnected: Boolean,
     expectedBuildId: String = BuildConfig.HOOK_BUILD_ID,
-    expectedHookHash: String = BuildConfig.HOOK_CONTENT_HASH
+    expectedHookHash: String = BuildConfig.HOOK_CONTENT_HASH,
+    activeRuntimeMode: RuntimeMode = RuntimeMode.NONE
 ): ModuleIndicator = when {
+    activeRuntimeMode == RuntimeMode.SHIZUKU && daemonConnected -> ModuleIndicator.READY
+    activeRuntimeMode == RuntimeMode.SHIZUKU -> ModuleIndicator.DAEMON_OFFLINE
     rootAvailable == false -> ModuleIndicator.ERROR
     beacon == null && !lsposedActive -> ModuleIndicator.ERROR
     beacon == null -> ModuleIndicator.RESTART_REQUIRED
@@ -131,7 +136,8 @@ internal fun ModuleStatusButton(
         lsposedActive = state.lsposedActive,
         rootAvailable = state.rootAvailable,
         beacon = state.beacon,
-        daemonConnected = state.daemonStatus.connected
+        daemonConnected = state.daemonStatus.connected,
+        activeRuntimeMode = state.activeRuntimeMode
     )
     val desc = stringResource(R.string.module_status_accessibility, moduleStatusDescription(indicator))
     TooltipBox(
@@ -164,7 +170,8 @@ internal fun ModuleDiagnosticsOverlay(
         lsposedActive = state.lsposedActive,
         rootAvailable = state.rootAvailable,
         beacon = state.beacon,
-        daemonConnected = state.daemonStatus.connected
+        daemonConnected = state.daemonStatus.connected,
+        activeRuntimeMode = state.activeRuntimeMode
     )
     val beacon = state.beacon
     val daemonStatus: DaemonStatus = state.daemonStatus
@@ -207,6 +214,24 @@ internal fun ModuleDiagnosticsOverlay(
                     }
                 }
                 item {
+                    if (state.lsposedActive && beacon != null && beacon.isBuildMismatched(BuildConfig.HOOK_BUILD_ID, BuildConfig.HOOK_CONTENT_HASH)) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            val loadedLabel = "${beacon.buildId}${if (beacon.hookHash.isNotEmpty()) " (${beacon.hookHash})" else ""}"
+                            val currentLabel = "${BuildConfig.HOOK_BUILD_ID} (${BuildConfig.HOOK_CONTENT_HASH})"
+                            Text(
+                                text = stringResource(R.string.status_build_mismatch, loadedLabel, currentLabel),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                }
+                item {
                     if (beacon == null) {
                         Text(
                             text = stringResource(R.string.diag_sys_waiting),
@@ -226,8 +251,10 @@ internal fun ModuleDiagnosticsOverlay(
                 }
                 item {
                     val vdLabel = if (daemonStatus.vdIds.isEmpty()) "-" else daemonStatus.vdIds.joinToString(",")
+                    val modeLabel = daemonStatus.mode.ifEmpty { state.activeRuntimeMode.name.lowercase() }
                     Text(
-                        text = "Daemon: ${if (daemonStatus.connected) "UP (pid=${daemonStatus.pid})" else "DOWN"} | VDs=${daemonStatus.vdCount} [$vdLabel]\n" +
+                        text = "Mode: $modeLabel | Shizuku=${if (state.shizukuAvailable) "alive(auth=${state.shizukuPermissionGranted},bound=${state.shizukuBound})" else "off"}\n" +
+                            "Daemon: ${if (daemonStatus.connected) "UP (pid=${daemonStatus.pid}, uid=${daemonStatus.uid})" else "DOWN"} | VDs=${daemonStatus.vdCount} [$vdLabel]\n" +
                             "Frames=${daemonStatus.frameCount} | WakeLock=${daemonStatus.wakeLockHeld} | Bat=${daemonStatus.batteryPercent}%",
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,

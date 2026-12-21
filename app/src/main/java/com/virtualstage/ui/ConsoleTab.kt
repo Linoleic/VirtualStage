@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import com.virtualstage.BuildConfig
 import com.virtualstage.R
 import com.virtualstage.model.DaemonStatus
+import com.virtualstage.model.RuntimeMode
 import com.virtualstage.model.StageBeacon
 import com.virtualstage.model.StageConfig
 import com.virtualstage.model.StageSessionRecord
@@ -96,6 +97,9 @@ fun ConsoleTab(
     homePackages: Set<String>,
     lsposedActive: Boolean,
     rootAvailable: Boolean?,
+    activeRuntimeMode: RuntimeMode = RuntimeMode.NONE,
+    shizukuAvailable: Boolean = false,
+    shizukuPermissionGranted: Boolean = false,
     beacon: StageBeacon?,
     daemonStatus: DaemonStatus,
     sessionHistory: List<StageSessionRecord>,
@@ -105,6 +109,7 @@ fun ConsoleTab(
     onEnsureVd: () -> Unit,
     onReleaseVd: () -> Unit,
     onExitBlackout: () -> Unit,
+    onRequestShizukuPermission: () -> Unit = {},
     onStageTask: (Int) -> Unit,
     onUnstageTask: (Int, Boolean) -> Unit,
     onUnstageAll: () -> Unit,
@@ -204,12 +209,16 @@ fun ConsoleTab(
                     HeroStatusCard(
                         lsposedActive = lsposedActive,
                         rootAvailable = rootAvailable,
+                        activeRuntimeMode = activeRuntimeMode,
+                        shizukuAvailable = shizukuAvailable,
+                        shizukuPermissionGranted = shizukuPermissionGranted,
                         beacon = beacon,
                         daemonStatus = daemonStatus,
                         config = config,
                         isStartingDaemon = isStartingDaemon,
                         onStartDaemon = onStartDaemon,
-                        onExitBlackout = onExitBlackout
+                        onExitBlackout = onExitBlackout,
+                        onRequestShizukuPermission = onRequestShizukuPermission
                     )
                 }
                 item {
@@ -266,12 +275,16 @@ fun ConsoleTab(
                 HeroStatusCard(
                     lsposedActive = lsposedActive,
                     rootAvailable = rootAvailable,
+                    activeRuntimeMode = activeRuntimeMode,
+                    shizukuAvailable = shizukuAvailable,
+                    shizukuPermissionGranted = shizukuPermissionGranted,
                     beacon = beacon,
                     daemonStatus = daemonStatus,
                     config = config,
                     isStartingDaemon = isStartingDaemon,
                     onStartDaemon = onStartDaemon,
-                    onExitBlackout = onExitBlackout
+                    onExitBlackout = onExitBlackout,
+                    onRequestShizukuPermission = onRequestShizukuPermission
                 )
             }
             item {
@@ -318,22 +331,45 @@ fun ConsoleTab(
 private fun HeroStatusCard(
     lsposedActive: Boolean,
     rootAvailable: Boolean?,
+    activeRuntimeMode: RuntimeMode = RuntimeMode.NONE,
+    shizukuAvailable: Boolean = false,
+    shizukuPermissionGranted: Boolean = false,
     beacon: StageBeacon?,
     daemonStatus: DaemonStatus,
     config: StageConfig,
     isStartingDaemon: Boolean,
     onStartDaemon: () -> Unit,
-    onExitBlackout: () -> Unit
+    onExitBlackout: () -> Unit,
+    onRequestShizukuPermission: () -> Unit = {}
 ) {
     val statusPalette = LocalStatusPalette.current
-    val buildMismatch = beacon != null && beacon.isBuildMismatched(BuildConfig.HOOK_BUILD_ID, BuildConfig.HOOK_CONTENT_HASH)
+    val isShizukuMode = activeRuntimeMode == RuntimeMode.SHIZUKU
+    val needsShizukuAuth = rootAvailable == false && shizukuAvailable && !shizukuPermissionGranted
 
     val (headline, containerColor, contentColor, icon) = when {
-        beacon?.blackoutActive == true -> Quad(
+        lsposedActive && beacon?.blackoutActive == true -> Quad(
             stringResource(R.string.status_blackout_active),
             statusPalette.activeContainer,
             statusPalette.onActiveContainer,
             Icons.Rounded.Bedtime
+        )
+        isShizukuMode && daemonStatus.connected -> Quad(
+            stringResource(R.string.status_shizuku_ready),
+            statusPalette.okContainer,
+            statusPalette.onOkContainer,
+            Icons.Rounded.CheckCircle
+        )
+        isShizukuMode -> Quad(
+            stringResource(R.string.status_shizuku_daemon_down),
+            statusPalette.warnContainer,
+            statusPalette.onWarnContainer,
+            Icons.Rounded.Bolt
+        )
+        needsShizukuAuth -> Quad(
+            stringResource(R.string.shizuku_status_need_auth),
+            statusPalette.warnContainer,
+            statusPalette.onWarnContainer,
+            Icons.Rounded.Bolt
         )
         rootAvailable == false -> Quad(
             stringResource(R.string.status_no_root),
@@ -410,36 +446,26 @@ private fun HeroStatusCard(
                 }
             }
 
-            if (buildMismatch) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer
-                ) {
-                    val loadedLabel = "${beacon.buildId}${if (beacon.hookHash.isNotEmpty()) " (${beacon.hookHash})" else ""}"
-                    val currentLabel = "${BuildConfig.HOOK_BUILD_ID} (${BuildConfig.HOOK_CONTENT_HASH})"
-                    Text(
-                        text = stringResource(R.string.status_build_mismatch, loadedLabel, currentLabel),
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
-            }
-
             val gapPills = buildList {
-                when (rootAvailable) {
-                    false -> add(stringResource(R.string.pill_root_no) to true)
-                    null -> add(stringResource(R.string.pill_root_checking) to false)
-                    true -> Unit
+                if (isShizukuMode) {
+                    add(stringResource(R.string.pill_shizuku_lite) to false)
+                } else if (needsShizukuAuth) {
+                    add(stringResource(R.string.pill_shizuku_lite) to false)
+                } else {
+                    when (rootAvailable) {
+                        false -> add(stringResource(R.string.pill_root_no) to true)
+                        null -> add(stringResource(R.string.pill_root_checking) to false)
+                        true -> Unit
+                    }
+                    if (beacon == null) {
+                        add(stringResource(R.string.pill_sys_inactive) to true)
+                    }
+                    if (config.lockScreenKeepAlive && beacon != null && beacon.lockScreenHooksCount == 0) {
+                        add(stringResource(R.string.pill_lock_hooks_missing) to true)
+                    }
                 }
-                if (beacon == null) {
-                    add(stringResource(R.string.pill_sys_inactive) to true)
-                }
-                if (!daemonStatus.connected) {
+                if (!daemonStatus.connected && !needsShizukuAuth) {
                     add(stringResource(R.string.pill_daemon_down) to true)
-                }
-                if (config.lockScreenKeepAlive && beacon != null && beacon.lockScreenHooksCount == 0) {
-                    add(stringResource(R.string.pill_lock_hooks_missing) to true)
                 }
                 if (config.minBatteryPercent > 0 && daemonStatus.batteryPercent in 0..config.minBatteryPercent) {
                     add(stringResource(R.string.pill_battery_low, daemonStatus.batteryPercent) to true)
@@ -493,12 +519,19 @@ private fun HeroStatusCard(
                 }
             }
 
-            if (beacon?.blackoutActive == true) {
+            if (lsposedActive && beacon?.blackoutActive == true) {
                 Button(
                     onClick = onExitBlackout,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(stringResource(R.string.action_exit_blackout))
+                }
+            } else if (needsShizukuAuth) {
+                Button(
+                    onClick = onRequestShizukuPermission,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(stringResource(R.string.shizuku_action_authorize))
                 }
             } else if (!daemonStatus.connected && rootAvailable != false) {
                 Button(
