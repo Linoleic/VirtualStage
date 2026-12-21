@@ -45,6 +45,67 @@ object StageConstants {
     const val EXTRA_PAYLOAD = "payload"
 }
 
+enum class BackendMode {
+    AUTO,
+    ROOT_LSPOSED,
+    SHIZUKU;
+
+    companion object {
+        fun fromRaw(raw: String?): BackendMode =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: AUTO
+    }
+}
+
+enum class RuntimeMode {
+    NONE,
+    ROOT_LSPOSED,
+    ROOT_ONLY,
+    SHIZUKU
+}
+
+data class RuntimeCapabilities(
+    val blackout: Boolean = false,
+    val silentBgReturn: Boolean = false,
+    val relaunchGuard: Boolean = false,
+    val keepAliveHooks: Boolean = false,
+    val audioFocusBlock: Boolean = false,
+    val virtualAdbBridge: Boolean = false,
+    val autoStageOnLeave: Boolean = false
+) {
+    companion object {
+        fun forMode(mode: RuntimeMode): RuntimeCapabilities = when (mode) {
+            RuntimeMode.ROOT_LSPOSED -> RuntimeCapabilities(
+                blackout = true,
+                silentBgReturn = true,
+                relaunchGuard = true,
+                keepAliveHooks = true,
+                audioFocusBlock = true,
+                virtualAdbBridge = true,
+                autoStageOnLeave = true
+            )
+            RuntimeMode.ROOT_ONLY -> RuntimeCapabilities(
+                blackout = false,
+                silentBgReturn = false,
+                relaunchGuard = false,
+                keepAliveHooks = false,
+                audioFocusBlock = false,
+                virtualAdbBridge = true,
+                autoStageOnLeave = false
+            )
+            RuntimeMode.SHIZUKU -> RuntimeCapabilities(
+                blackout = false,
+                silentBgReturn = false,
+                relaunchGuard = false,
+                keepAliveHooks = false,
+                audioFocusBlock = false,
+                virtualAdbBridge = true,
+                autoStageOnLeave = false
+            )
+            RuntimeMode.NONE -> RuntimeCapabilities()
+        }
+    }
+}
+
 data class AppStagePolicy(
     val muteOverride: Boolean? = null,
     val autoStageOnLeaveOverride: Boolean? = null,
@@ -136,6 +197,7 @@ data class StageConfig(
     val adbBridgeWidth: Int = DEFAULT_ADB_BRIDGE_WIDTH,
     val adbBridgeHeight: Int = DEFAULT_ADB_BRIDGE_HEIGHT,
     val adbBridgeDpi: Int = DEFAULT_ADB_BRIDGE_DPI,
+    val backendMode: BackendMode = BackendMode.AUTO,
     val perAppPolicies: Map<String, AppStagePolicy> = emptyMap()
 ) {
     fun resolveConfigForPackage(pkg: String?): StageConfig {
@@ -176,6 +238,7 @@ data class StageConfig(
         put("adbBridgeWidth", adbBridgeWidth)
         put("adbBridgeHeight", adbBridgeHeight)
         put("adbBridgeDpi", adbBridgeDpi)
+        put("backendMode", backendMode.name)
         if (perAppPolicies.isNotEmpty()) {
             val policiesObj = JSONObject()
             perAppPolicies.toSortedMap().forEach { (pkg, policy) ->
@@ -271,6 +334,7 @@ data class StageConfig(
                     ),
                     adbBridgeDpi = obj.optInt("adbBridgeDpi", DEFAULT_ADB_BRIDGE_DPI)
                         .coerceIn(MIN_VIRTUAL_DPI, MAX_VIRTUAL_DPI),
+                    backendMode = BackendMode.fromRaw(obj.optString("backendMode", BackendMode.AUTO.name)),
                     perAppPolicies = policies
                 )
             } catch (_: Throwable) {

@@ -77,6 +77,8 @@ data class AdbBridgeStatus(
 data class DaemonStatus(
     val connected: Boolean = false,
     val pid: Int = -1,
+    val uid: Int = -1,
+    val mode: String = "",
     val virtualDisplayId: Int = -1,
     val vdIds: List<Int> = emptyList(),
     val vdCount: Int = 0,
@@ -134,6 +136,8 @@ data class DaemonStatus(
                 DaemonStatus(
                     connected = obj.optBoolean("ok", true),
                     pid = obj.optInt("pid", -1),
+                    uid = obj.optInt("uid", -1),
+                    mode = obj.optString("mode", ""),
                     virtualDisplayId = primaryVdId,
                     vdIds = vdIds,
                     vdCount = vdCount,
