@@ -140,12 +140,12 @@ final class InputInjectionService {
         PointerTracker.TouchFrame down = tracker.apply('D', 0, x, y, downAt);
         if (down == null || !injectTouchFrame(slot, down)) return false;
         try {
-            Thread.sleep(15L);
+            Thread.sleep(40L);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
         long upAt = SystemClock.uptimeMillis();
-        if (upAt <= downAt) upAt = downAt + 15L;
+        if (upAt <= downAt) upAt = downAt + 40L;
         PointerTracker.TouchFrame up = tracker.apply('U', 0, x, y, upAt);
         return up != null && injectTouchFrame(slot, up);
     }

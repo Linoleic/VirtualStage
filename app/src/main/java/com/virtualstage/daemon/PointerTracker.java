@@ -93,8 +93,10 @@ final class PointerTracker {
         }
         int idx = count++;
         activeIds[idx] = clientId;
-        activeXs[idx] = x;
-        activeYs[idx] = y;
+        if (Float.isFinite(x) && Float.isFinite(y)) {
+            activeXs[idx] = x;
+            activeYs[idx] = y;
+        }
         if (count == 1) {
             downTimeMs = nowMs;
             return snapshot(ACTION_DOWN, nowMs, false);
@@ -108,8 +110,10 @@ final class PointerTracker {
         if (idx < 0) {
             return null;
         }
-        activeXs[idx] = x;
-        activeYs[idx] = y;
+        if (Float.isFinite(x) && Float.isFinite(y)) {
+            activeXs[idx] = x;
+            activeYs[idx] = y;
+        }
         return snapshot(ACTION_MOVE, nowMs, false);
     }
 
@@ -118,8 +122,10 @@ final class PointerTracker {
         if (idx < 0) {
             return null;
         }
-        activeXs[idx] = x;
-        activeYs[idx] = y;
+        if (Float.isFinite(x) && Float.isFinite(y)) {
+            activeXs[idx] = x;
+            activeYs[idx] = y;
+        }
         int androidAction = (count == 1)
                 ? ACTION_UP
                 : (ACTION_POINTER_UP | (idx << ACTION_POINTER_INDEX_SHIFT));

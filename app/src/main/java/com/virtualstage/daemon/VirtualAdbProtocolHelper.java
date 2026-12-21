@@ -249,8 +249,8 @@ final class VirtualAdbProtocolHelper {
                     return new TouchCommand(
                             TouchCommand.Type.UP,
                             Integer.parseInt(parts[1]),
-                            0f,
-                            0f,
+                            Float.NaN,
+                            Float.NaN,
                             0
                     );
                 case "c":

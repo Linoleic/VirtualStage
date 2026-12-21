@@ -144,6 +144,16 @@ class VirtualAdbBridgeTest {
         val keyUp = VirtualAdbProtocolHelper.parseTouchCommand("k BACK u")!!
         assertEquals(VirtualAdbProtocolHelper.TouchCommand.Type.KEY_UP, keyUp.type)
         assertEquals(4, keyUp.value)
+
+        val tracker = PointerTracker()
+        val downFrame = tracker.apply('D', 0, 306f, 406f, 100L)!!
+        assertEquals(306f, downFrame.xs[0], 0.01f)
+        assertEquals(406f, downFrame.ys[0], 0.01f)
+        val upCmd = VirtualAdbProtocolHelper.parseTouchCommand("u 0")!!
+        val upFrame = tracker.apply('U', upCmd.contact, upCmd.x, upCmd.y, 140L)!!
+        assertEquals(PointerTracker.ACTION_UP, upFrame.androidAction)
+        assertEquals(306f, upFrame.xs[0], 0.01f)
+        assertEquals(406f, upFrame.ys[0], 0.01f)
     }
 
     @Test
