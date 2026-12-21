@@ -5,6 +5,44 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first, grouped under ### 新增 / ### 变更 / ### 修复 and ### Added / ### Changed / ### Fixed.
 -->
 
+## v0.3.0 - 2026-12-21
+
+**中文**
+
+### 新增
+
+- **Shizuku 免 Root 轻量模式**：支持通过 Shizuku `UserService`（`uid 2000`）免 Root 运行虚拟屏挂起/归还、H.264/JPEG 实时预览、远程触控、悬浮小窗、AppOps 静音、资源监控与 Virtual ADB 自动化桥接。通过 `ParcelFileDescriptor.createSocketPair()` 直接复用现有二进制流协议（零文件落盘、零额外端口），遇不支持 `ADD_TRUSTED_DISPLAY` 的 ROM 自动逐级降级 `VIRTUAL_DISPLAY_FLAG_*`。
+- **双模式切换与能力分级**：新增「自动 / Root+Xposed / Shizuku」运行模式选择（默认「自动」），自动清理空闲旧后端；Shizuku 模式下自动置灰仅完整模式可用的系统级开关，控制台支持直达「授权 Shizuku」。
+- **后台自动化桥接（Virtual ADB Bridge）**：为 MAA / MaaFramework 等工具提供白名单虚拟 ADB 监听（默认 `127.0.0.1:5556`，可选局域网），支持隔离虚拟屏绑定、`shell_v2`、`screencap | gzip -1`（`RawWithGzip`）、内存 `sync:` 与触控/按键注入，拦截任意系统 Shell 执行（`su` 返回退出码 `126`）。
+
+### 变更
+
+- **优化版本不一致提示范围**：移除控制台主卡片的红框提示，仅在 LSPosed/Root 模式下于右上角诊断面板展示系统侧模块版本对比。
+- **更新关于页文案与双语 README**：补充 Shizuku 免 Root 模式、能力对照表与 Virtual ADB Bridge 说明。
+
+### 修复
+
+- **修复 `RawWithGzip` 截帧与 `MaaTouch` 点击偏移**：修复占位帧 Alpha 校验导致 `RawWithGzip` 被拒的问题并启用零 Bitmap 拷贝与 `gzip -1` 提速；修复 `MaaTouch` 抬起命令（`u <contact>`）错误归零坐标及短按时长不足的问题。
+- **修复桌面拉起闪回与自动挂起手势卡顿（#7）**：合并 `0.2.8-beta.1` 修复，优化转场期间的静默预迁移与后台可见性二次校验。
+
+**English**
+
+### Added
+
+- **Rootless Shizuku Lite Mode**: Host the daemon in a Shizuku `UserService` (`uid 2000`) for VirtualDisplay staging/return, H.264/JPEG preview, remote touch, floating overlay, AppOps muting, telemetry, and Virtual ADB Bridge without Root. Reuses the existing binary stream protocol over `ParcelFileDescriptor.createSocketPair()` (no endpoint files, no extra ports) with automatic `VIRTUAL_DISPLAY_FLAG_*` fallback when `ADD_TRUSTED_DISPLAY` is unavailable.
+- **Backend Mode Selector & Capability Gating**: Added *Auto / Root+Xposed / Shizuku* switching (default *Auto*) with automatic idle-backend cleanup. Disables full-mode-only toggles in lite mode and exposes a direct *Authorize Shizuku* button on the Console.
+- **Virtual ADB Bridge**: Expose an isolated VirtualDisplay to MAA / MaaFramework via an allowlisted Virtual ADB listener (defaults to `127.0.0.1:5556`, optional LAN bind) supporting `shell_v2`, fast `screencap | gzip -1` (`RawWithGzip`), in-memory `sync:`, and touch/key injection while blocking arbitrary shell execution (`su` exits `126`).
+
+### Changed
+
+- **Scoped module mismatch warning**: Removed the red mismatch box from the Console hero card; version diffs are now shown only inside the top-right diagnostics sheet in LSPosed/Root mode.
+- **Updated About copy and bilingual READMEs**: Documented dual-mode support, capability matrix, and Virtual ADB Bridge setup.
+
+### Fixed
+
+- **Fix `RawWithGzip` capture and `MaaTouch` tap handling**: Fixed opaque alpha validation, added zero-Bitmap RGBA fast path with `gzip -1`, preserved pointer coordinates on `MaaTouch` up (`u <contact>`), and extended tap hold duration for Unity games.
+- **Fix launcher flash-and-bounce and gesture freeze during auto-staging (#7)**: Includes the `0.2.8-beta.1` silent pre-reparent and foreground visibility guard fixes.
+
 ## v0.2.8-beta.1 - 2026-12-19
 
 **中文**
