@@ -5,6 +5,38 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first, grouped under ### 新增 / ### 变更 / ### 修复 and ### Added / ### Changed / ### Fixed.
 -->
 
+## v0.3.1 - 2026-12-25
+
+**中文**
+
+### 新增
+
+- **应用内沉浸式全屏预览（#8）**：支持在预览弹窗顶栏一键进入全屏浏览与触控操作，全屏期间自动隐藏系统状态栏/导航栏并匹配虚拟屏横竖屏方向，切换全屏/弹窗保持流连接零重连；新增可拖动、左右吸附且闲置半透明的贴边控制胶囊，展开面板支持返回、旋转、暂停、悬浮小窗、退出全屏、默认全屏打开与归还主屏；全屏下系统返回手势优先收起面板或直接转发给虚拟屏应用。
+- **虚拟屏退后台识别与一键重新唤起**：新增守护进程 `RESUME_TASK` 指令及预览退后台遮罩，当虚拟屏内应用因返回键退到后台时不再误报防截屏黑屏，支持直接「重新唤起」或静默「结束挂起」，控制台卡片同步标记「已退至后台」。
+
+### 变更
+
+- **精简预览顶栏与二级选项**：将「默认全屏打开」「旋转画面」「全局悬浮小窗」收纳至预览弹窗顶栏 `⋮` 更多菜单（全屏展开面板内亦支持切换「默认全屏打开」），不再占用全局设置页。
+
+### 修复
+
+- **自动回收已退出的空虚拟屏槽位**：当虚拟屏内的应用彻底退出（`!isRunning && !visible`）超过宽限期后自动释放虚拟屏并结算挂机记录，避免残留无效挂机卡片与空白预览。
+
+**English**
+
+### Added
+
+- **Immersive Fullscreen In-App Preview (#8)**: Enter edge-to-edge fullscreen browsing and touch control from the preview dialog top bar without reconnecting the H.264 stream. Automatically hides system bars and matches host orientation to the virtual display, restoring both on exit. Includes a draggable, edge-snapped auto-dimming pill handle with an expandable action panel (Back, Rotate, Pause, Floating PiP, Exit Fullscreen, Default Fullscreen toggle, Return to Main), and forwards system Back gestures directly to the virtual display when controls are collapsed.
+- **Backgrounded Task Detection & One-Tap Relaunch**: Added daemon `RESUME_TASK` command and a dedicated backgrounded-task overlay so apps sent off-screen by Back on a virtual display show *Relaunch* and *End staging* actions instead of a misleading `FLAG_SECURE` warning, with a *Backgrounded* badge on the Console card.
+
+### Changed
+
+- **Streamlined Preview Top Bar & Secondary Options**: Consolidated *Open fullscreen by default*, *Rotate*, and *Floating PiP* into the preview dialog overflow (`⋮`) menu (and exposed *Open fullscreen by default* inside the fullscreen control panel) instead of adding another global Settings toggle.
+
+### Fixed
+
+- **Auto-Reap Exited Virtual Display Slots**: Automatically release virtual displays and finalize sessions after a short grace window when staged tasks exit completely (`!isRunning && !visible`), preventing stale cards and blank previews.
+
 ## v0.3.0 - 2026-12-21
 
 **中文**
