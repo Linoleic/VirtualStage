@@ -56,10 +56,20 @@
     <string name="preview_rotate">Rotate</string>
     <string name="preview_touch_hint">Interactive · Tap or drag preview</string>
     <string name="preview_close">Close</string>
+    <string name="preview_fullscreen">Fullscreen</string>
+    <string name="preview_exit_fullscreen">Exit fullscreen</string>
+    <string name="preview_more_options">More options</string>
+    <string name="preview_default_fullscreen">Open fullscreen by default</string>
+    <string name="preview_task_backgrounded_title">App moved to background</string>
+    <string name="preview_task_backgrounded_desc">Back sent the app off-screen on this virtual display.</string>
+    <string name="preview_relaunch_task">Relaunch</string>
+    <string name="preview_end_staging">End staging</string>
+    <string name="preview_edge_handle_cd">Fullscreen preview controls</string>
     <string name="empty_staged_title">No apps staged yet</string>
     <string name="empty_staged_desc">Stage an active app from the list below, or add apps to the Managed List and enable auto-stage rules in Settings.</string>
     <string name="badge_display_frames">Virtual Display #%1$d · %2$d frames</string>
     <string name="badge_running">Active</string>
+    <string name="badge_backgrounded">Backgrounded</string>
     <string name="badge_user_profile">Profile U%1$d</string>
 
     <string name="section_display0_tasks">Active Apps on Main Screen</string>

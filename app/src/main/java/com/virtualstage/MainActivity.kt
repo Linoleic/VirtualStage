@@ -314,6 +314,7 @@ private fun VirtualStageScreen(vm: MainViewModel = viewModel()) {
                             onStageTask = vm::stageTask,
                             onUnstageTask = { tid, bringToFront -> vm.unstageTask(tid, bringToFront) },
                             onUnstageAll = vm::unstageAll,
+                            onResumeTask = vm::resumeStagedTask,
                             onToggleTaskMute = vm::toggleTaskMute,
                             onClearSessionHistory = vm::clearSessionHistory,
                             onOpenDiagnostics = { showDiagnostics = true }

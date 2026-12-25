@@ -278,6 +278,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun resumeStagedTask(taskId: Int, displayId: Int) {
+        viewModelScope.launch {
+            val status = withContext(Dispatchers.IO) {
+                val resp = DaemonClient.sendCommand("RESUME_TASK $taskId $displayId")
+                DaemonStatus.fromJson(resp)
+            }
+            if (status.connected) {
+                _uiState.update { it.copy(daemonStatus = status) }
+            }
+            refreshAll()
+        }
+    }
+
     fun unstageAll() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {

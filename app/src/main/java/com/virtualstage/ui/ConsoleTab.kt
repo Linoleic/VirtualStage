@@ -113,6 +113,7 @@ fun ConsoleTab(
     onStageTask: (Int) -> Unit,
     onUnstageTask: (Int, Boolean) -> Unit,
     onUnstageAll: () -> Unit,
+    onResumeTask: (Int, Int) -> Unit = { _, _ -> },
     onToggleTaskMute: (Int, Boolean) -> Unit,
     onClearSessionHistory: () -> Unit,
     onOpenDiagnostics: () -> Unit
@@ -157,7 +158,9 @@ fun ConsoleTab(
             onPopOutFloating = {
                 previewTask = null
                 launchFloatingForTask(activePreviewTask, activeLabel)
-            }
+            },
+            onResumeTask = onResumeTask,
+            onEndStagingTask = { tid -> onUnstageTask(tid, false) }
         )
     }
 
@@ -760,13 +763,17 @@ private fun StagedTaskRow(
                 )
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = okContainer
+                    color = if (task.visible) okContainer else MaterialTheme.colorScheme.surfaceVariant
                 ) {
+                    val stateLabel = when {
+                        !task.visible -> " · ${stringResource(R.string.badge_backgrounded)}"
+                        task.isRunning -> " · ${stringResource(R.string.badge_running)}"
+                        else -> ""
+                    }
                     Text(
-                        text = stringResource(R.string.badge_display_frames, task.displayId, task.slotFrames) +
-                            if (task.isRunning) " · ${stringResource(R.string.badge_running)}" else "",
+                        text = stringResource(R.string.badge_display_frames, task.displayId, task.slotFrames) + stateLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = onOkContainer,
+                        color = if (task.visible) onOkContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                     )
                 }

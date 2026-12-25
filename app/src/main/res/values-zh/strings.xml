@@ -56,10 +56,20 @@
     <string name="preview_rotate">旋转画面</string>
     <string name="preview_touch_hint">支持触控 · 可直接点击或滑动画面</string>
     <string name="preview_close">关闭</string>
+    <string name="preview_fullscreen">全屏预览</string>
+    <string name="preview_exit_fullscreen">退出全屏</string>
+    <string name="preview_more_options">更多选项</string>
+    <string name="preview_default_fullscreen">默认全屏打开</string>
+    <string name="preview_task_backgrounded_title">应用已退到虚拟屏后台</string>
+    <string name="preview_task_backgrounded_desc">返回操作已使应用离开前台，可重新唤起或结束挂起。</string>
+    <string name="preview_relaunch_task">重新唤起</string>
+    <string name="preview_end_staging">结束挂起</string>
+    <string name="preview_edge_handle_cd">全屏预览控制手柄</string>
     <string name="empty_staged_title">暂无挂机中的应用</string>
     <string name="empty_staged_desc">可从下方列表手动将应用转入后台虚拟屏，或在「应用」加入托管名单并开启「设置」中的自动挂起规则。</string>
     <string name="badge_display_frames">虚拟屏 #%1$d · %2$d 帧</string>
     <string name="badge_running">运行中</string>
+    <string name="badge_backgrounded">已退至后台</string>
     <string name="badge_user_profile">分身 U%1$d</string>
 
     <string name="section_display0_tasks">主屏正在运行</string>
