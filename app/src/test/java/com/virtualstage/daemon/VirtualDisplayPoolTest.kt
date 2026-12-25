@@ -77,4 +77,59 @@ class VirtualDisplayPoolTest {
         )
         assertTrue(VirtualDisplayPool.shouldReapEmptySlot(now, 0L, 1L))
     }
+
+    @Test
+    fun isTaskListEmptyOrDead_preservesBackgroundedRunningTasks() {
+        fun task(visible: Boolean, isRunning: Boolean) = StageDaemon.TaskSummary(
+            1, "com.example.app", "Main", 2, 0, visible, isRunning, false, false
+        )
+
+        assertTrue(VirtualDisplayPool.isTaskListEmptyOrDead(null))
+        assertTrue(VirtualDisplayPool.isTaskListEmptyOrDead(emptyList()))
+        assertTrue(VirtualDisplayPool.isTaskListEmptyOrDead(listOf(task(visible = false, isRunning = false))))
+        assertFalse(VirtualDisplayPool.isTaskListEmptyOrDead(listOf(task(visible = false, isRunning = true))))
+        assertFalse(VirtualDisplayPool.isTaskListEmptyOrDead(listOf(task(visible = true, isRunning = false))))
+        assertFalse(
+            VirtualDisplayPool.isTaskListEmptyOrDead(
+                listOf(task(visible = false, isRunning = false), task(visible = false, isRunning = true))
+            )
+        )
+    }
+
+    @Test
+    fun shouldReapSlotForTasks_usesLongerGraceForDeadTasks() {
+        val now = 20_000L
+        assertFalse(
+            VirtualDisplayPool.shouldReapSlotForTasks(
+                now,
+                0L,
+                now - VirtualDisplayPool.EMPTY_REAP_GRACE_MS,
+                true
+            )
+        )
+        assertFalse(
+            VirtualDisplayPool.shouldReapSlotForTasks(
+                now,
+                0L,
+                now - (VirtualDisplayPool.DEAD_TASK_REAP_GRACE_MS - 1L),
+                true
+            )
+        )
+        assertTrue(
+            VirtualDisplayPool.shouldReapSlotForTasks(
+                now,
+                0L,
+                now - VirtualDisplayPool.DEAD_TASK_REAP_GRACE_MS,
+                true
+            )
+        )
+        assertTrue(
+            VirtualDisplayPool.shouldReapSlotForTasks(
+                now,
+                0L,
+                now - VirtualDisplayPool.EMPTY_REAP_GRACE_MS,
+                false
+            )
+        )
+    }
 }

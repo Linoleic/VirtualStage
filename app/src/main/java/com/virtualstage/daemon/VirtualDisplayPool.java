@@ -37,6 +37,7 @@ final class VirtualDisplayPool {
     private static final String TAG = StageConstants.DAEMON_TAG;
     private static final long STAGING_GRACE_MS = 3000L;
     static final long EMPTY_REAP_GRACE_MS = 1000L;
+    static final long DEAD_TASK_REAP_GRACE_MS = 3000L;
     private static final long NEW_DISPLAY_STATE_ON_TIMEOUT_MS = 150L;
     private static final long NEW_DISPLAY_WAKE_SETTLE_MS = 60L;
 
@@ -219,10 +220,32 @@ final class VirtualDisplayPool {
         }
     }
 
-    static boolean shouldReapEmptySlot(long nowMs, long stagingDeadlineMs, long emptySinceMs) {
+    static boolean isTaskListEmptyOrDead(List<StageDaemon.TaskSummary> tasks) {
+        if (tasks == null || tasks.isEmpty()) {
+            return true;
+        }
+        for (StageDaemon.TaskSummary task : tasks) {
+            if (task != null && (task.isRunning || task.visible)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static boolean shouldReapSlotForTasks(
+            long nowMs,
+            long stagingDeadlineMs,
+            long emptySinceMs,
+            boolean hasOnlyDeadTasks
+    ) {
+        long graceMs = hasOnlyDeadTasks ? DEAD_TASK_REAP_GRACE_MS : EMPTY_REAP_GRACE_MS;
         return nowMs >= stagingDeadlineMs
                 && emptySinceMs > 0L
-                && (nowMs - emptySinceMs) >= EMPTY_REAP_GRACE_MS;
+                && (nowMs - emptySinceMs) >= graceMs;
+    }
+
+    static boolean shouldReapEmptySlot(long nowMs, long stagingDeadlineMs, long emptySinceMs) {
+        return shouldReapSlotForTasks(nowMs, stagingDeadlineMs, emptySinceMs, false);
     }
 
     void reapReturnedTaskSlot(int taskId, TaskQuery query) {
@@ -312,14 +335,22 @@ final class VirtualDisplayPool {
         for (StageSlot slot : snapshotSlots()) {
             if (slot.pinnedByBridge || slot.ownerTaskId <= 0 || now < slot.stagingDeadlineMs) continue;
             try {
-                if (query.queryTasksOnDisplay(slot.displayId).isEmpty()) {
+                List<StageDaemon.TaskSummary> tasks = query.queryTasksOnDisplay(slot.displayId);
+                boolean empty = tasks == null || tasks.isEmpty();
+                boolean deadOnly = !empty && isTaskListEmptyOrDead(tasks);
+                if (empty || deadOnly) {
                     if (slot.emptySinceMs == 0L) {
                         slot.emptySinceMs = now;
                         continue;
                     }
                     synchronized (vdLock) {
                         if (slots.containsKey(slot.displayId)
-                                && shouldReapEmptySlot(System.currentTimeMillis(), slot.stagingDeadlineMs, slot.emptySinceMs)) {
+                                && shouldReapSlotForTasks(
+                                System.currentTimeMillis(),
+                                slot.stagingDeadlineMs,
+                                slot.emptySinceMs,
+                                deadOnly
+                        )) {
                             releaseSlotLocked(slot);
                         }
                     }

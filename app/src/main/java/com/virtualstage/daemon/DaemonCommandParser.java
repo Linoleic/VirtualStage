@@ -84,6 +84,16 @@ final class DaemonCommandParser {
         }
     }
 
+    static final class ResumeTaskRequest {
+        final int taskId;
+        final int displayId;
+
+        ResumeTaskRequest(int taskId, int displayId) {
+            this.taskId = taskId;
+            this.displayId = displayId;
+        }
+    }
+
     static final class InputStreamEvent {
         enum Type { TOUCH, KEY, RESET }
 
@@ -162,6 +172,15 @@ final class DaemonCommandParser {
             return null;
         }
         return new MuteTaskRequest(taskId, muted);
+    }
+
+    static ResumeTaskRequest parseResumeTask(String cmdLine) {
+        String[] parts = splitTokens(cmdLine);
+        if (parts.length < 2) return null;
+        int taskId = parseIntOrDefault(parts, 1, -1);
+        if (taskId <= 0) return null;
+        int displayId = parseIntOrDefault(parts, 2, -1);
+        return new ResumeTaskRequest(taskId, displayId);
     }
 
     static InputStreamEvent parseInputStreamLine(String line) {

@@ -846,6 +846,12 @@ public final class StageDaemon {
                     unstageTask(tid, false);
                     return buildStatusJson().toString();
                 }
+                case "RESUME_TASK": {
+                    DaemonCommandParser.ResumeTaskRequest req = DaemonCommandParser.parseResumeTask(cmdLine);
+                    if (req == null) return errorJson("invalid RESUME_TASK args");
+                    boolean resumed = resumeStagedTask(req.taskId, req.displayId);
+                    return buildStatusJson().put("resumed", resumed).toString();
+                }
                 case "UNSTAGE_ALL":
                     unstageAllTasks("unstaged");
                     return buildStatusJson().toString();
@@ -1037,6 +1043,155 @@ public final class StageDaemon {
             for (TaskSummary t : queryTasksOnDisplay(0)) {
                 if (t.taskId == taskId) {
                     return t.visible;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private boolean resumeStagedTask(int taskId, int requestedDisplayId) throws Exception {
+        VirtualDisplayPool.StageSlot slot = null;
+        TaskSummary matchedTask = null;
+        if (requestedDisplayId > 0) {
+            slot = displayPool.findSlotByDisplayId(requestedDisplayId);
+            if (slot != null) {
+                try {
+                    for (TaskSummary t : queryTasksOnDisplay(slot.displayId)) {
+                        if (t.taskId == taskId) {
+                            matchedTask = t;
+                            break;
+                        }
+                    }
+                    if (matchedTask == null) {
+                        List<TaskSummary> tasks = queryTasksOnDisplay(slot.displayId);
+                        if (!tasks.isEmpty()) matchedTask = tasks.get(0);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (slot == null) {
+            for (VirtualDisplayPool.StageSlot candidate : displayPool.snapshotSlots()) {
+                try {
+                    for (TaskSummary t : queryTasksOnDisplay(candidate.displayId)) {
+                        if (t.taskId == taskId) {
+                            slot = candidate;
+                            matchedTask = t;
+                            break;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                if (slot != null) break;
+                if (candidate.ownerTaskId == taskId) {
+                    slot = candidate;
+                    break;
+                }
+            }
+        }
+        if (slot == null) {
+            return false;
+        }
+        int targetDisplayId = slot.displayId;
+        String pkg = matchedTask != null ? matchedTask.packageName : null;
+        int userId = matchedTask != null ? matchedTask.userId : 0;
+        slot.emptySinceMs = 0L;
+        slot.stagingDeadlineMs = System.currentTimeMillis() + 3000L;
+
+        // Attempt 1: startActivityFromRecents targeting the virtual display
+        if (startActivityFromRecentsMethod != null && (matchedTask == null || matchedTask.isRunning)) {
+            try {
+                Bundle opts = android.app.ActivityOptions.makeBasic()
+                        .setLaunchDisplayId(targetDisplayId)
+                        .toBundle();
+                startActivityFromRecentsMethod.invoke(atm, taskId, opts);
+                Thread.sleep(150L);
+                if (isTaskOnDisplay(taskId, 0)) {
+                    moveRootTaskMethod.invoke(atm, taskId, targetDisplayId);
+                    Thread.sleep(100L);
+                }
+                if (isTaskVisibleOnDisplay(taskId, pkg, targetDisplayId)) {
+                    reconcileResourceAndMuteState(readConfig(), readDeviceBatteryInfo(), false, null);
+                    syncWakeLock();
+                    Log.i(TAG, "Resumed task #" + taskId + " on D#" + targetDisplayId + " via recents");
+                    return true;
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "resumeStagedTask recents attempt failed for #" + taskId + ": " + t.getMessage());
+            }
+        }
+
+        // Attempt 2: focus root task & ensure it stays on the virtual display
+        try {
+            try {
+                Method focusMethod = atm.getClass().getMethod("setFocusedRootTask", int.class);
+                focusMethod.invoke(atm, taskId);
+            } catch (Throwable ignored) {
+            }
+            moveRootTaskMethod.invoke(atm, taskId, targetDisplayId);
+            Thread.sleep(120L);
+            if (isTaskVisibleOnDisplay(taskId, pkg, targetDisplayId)) {
+                reconcileResourceAndMuteState(readConfig(), readDeviceBatteryInfo(), false, null);
+                syncWakeLock();
+                Log.i(TAG, "Resumed task #" + taskId + " on D#" + targetDisplayId + " via move/focus");
+                return true;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "resumeStagedTask move/focus attempt failed for #" + taskId + ": " + t.getMessage());
+        }
+
+        // Attempt 3: relaunch launcher activity on targetDisplayId
+        if (pkg != null && !pkg.isEmpty()) {
+            try {
+                Intent launchIntent = systemContext.getPackageManager().getLaunchIntentForPackage(pkg);
+                List<String> cmd = new ArrayList<>();
+                cmd.add("am");
+                cmd.add("start");
+                cmd.add("--display");
+                cmd.add(String.valueOf(targetDisplayId));
+                if (userId > 0) {
+                    cmd.add("--user");
+                    cmd.add(String.valueOf(userId));
+                }
+                if (launchIntent != null && launchIntent.getComponent() != null) {
+                    cmd.add("-n");
+                    cmd.add(launchIntent.getComponent().flattenToShortString());
+                } else {
+                    cmd.add("-a");
+                    cmd.add("android.intent.action.MAIN");
+                    cmd.add("-c");
+                    cmd.add("android.intent.category.LAUNCHER");
+                    cmd.add("-p");
+                    cmd.add(pkg);
+                }
+                String out = runSafeProcess(cmd);
+                Log.i(TAG, "resumeStagedTask relaunch pkg=" + pkg + " D#" + targetDisplayId + " out=" + out.trim());
+                Thread.sleep(250L);
+                for (TaskSummary t : queryTasksOnDisplay(0)) {
+                    if (pkg.equals(t.packageName)) {
+                        moveRootTaskMethod.invoke(atm, t.taskId, targetDisplayId);
+                        Thread.sleep(100L);
+                        break;
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "resumeStagedTask relaunch failed for " + pkg + ": " + t.getMessage());
+            }
+        }
+
+        reconcileResourceAndMuteState(readConfig(), readDeviceBatteryInfo(), false, null);
+        syncWakeLock();
+        return isTaskVisibleOnDisplay(taskId, pkg, targetDisplayId);
+    }
+
+    private boolean isTaskVisibleOnDisplay(int taskId, String pkg, int displayId) {
+        try {
+            for (TaskSummary t : queryTasksOnDisplay(displayId)) {
+                boolean match = (taskId > 0 && t.taskId == taskId)
+                        || (pkg != null && !pkg.isEmpty() && pkg.equals(t.packageName));
+                if (match && t.visible) {
+                    return true;
                 }
             }
         } catch (Throwable ignored) {

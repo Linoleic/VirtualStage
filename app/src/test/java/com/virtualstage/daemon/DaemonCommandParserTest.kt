@@ -151,4 +151,19 @@ class DaemonCommandParserTest {
         assertNull(DaemonCommandParser.parseMuteTask("MUTE_TASK 42 maybe"))
         assertNull(DaemonCommandParser.parseMuteTask("MUTE_TASK 42"))
     }
+
+    @Test
+    fun parseResumeTask_validAndInvalid() {
+        val r1 = DaemonCommandParser.parseResumeTask("RESUME_TASK 42 7")!!
+        assertEquals(42, r1.taskId)
+        assertEquals(7, r1.displayId)
+
+        val r2 = DaemonCommandParser.parseResumeTask("RESUME_TASK 42")!!
+        assertEquals(42, r2.taskId)
+        assertEquals(-1, r2.displayId)
+
+        assertNull(DaemonCommandParser.parseResumeTask("RESUME_TASK"))
+        assertNull(DaemonCommandParser.parseResumeTask("RESUME_TASK 0 7"))
+        assertNull(DaemonCommandParser.parseResumeTask("RESUME_TASK abc 7"))
+    }
 }
