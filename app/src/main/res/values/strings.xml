@@ -91,7 +91,7 @@
     <string name="diag_sys_waiting">Waiting for System Framework status. Enable VirtualStage in LSPosed, select System Framework, and reboot.</string>
 
     <string name="apps_title_count">Managed Apps (%1$d enabled)</string>
-    <string name="apps_subtitle_hint">Toggle the right switch to add an app to the Managed List (used by leave, lock-screen, and front-screen rules in Settings). Tap a row for per-app policy (manual staging always works).</string>
+    <string name="apps_subtitle_hint">Tap Play to launch directly on a virtual display, toggle the switch to add to the Managed List, or tap a row for per-app policies (manual staging always works).</string>
     <string name="apps_search_hint">Search by app name or package</string>
     <string name="apps_clear_search">Clear search</string>
     <string name="apps_filter_all">All (%1$d)</string>
@@ -154,9 +154,9 @@
     <string name="dialog_cancel">Cancel</string>
 
     <string name="msg_config_saved">Settings saved</string>
-    <string name="msg_config_failed">Failed to save settings (check Root access)</string>
+    <string name="msg_config_failed">Failed to save settings (check Root or Shizuku permission)</string>
     <string name="msg_daemon_started">Background service started</string>
-    <string name="msg_daemon_failed">Could not start service (check Root permission)</string>
+    <string name="msg_daemon_failed">Could not start service (check Root or Shizuku permission)</string>
     <string name="msg_vd_created">Virtual display ready</string>
     <string name="msg_vd_released">Cleared idle virtual displays</string>
     <string name="msg_task_staged">Moved app to background virtual display</string>
@@ -202,7 +202,7 @@
     <string name="appearance_lang_en">English</string>
 
     <string name="about_title">About VirtualStage</string>
-    <string name="about_desc">Background virtual-display tool supporting Root + LSPosed full mode and rootless Shizuku lite mode, with 60fps preview, remote touch, and Virtual ADB bridge.</string>
+    <string name="about_desc">Background virtual-display tool supporting Root + LSPosed full mode and rootless Shizuku lite mode, with native lossless live preview, remote touch &amp; input, and Virtual ADB bridge.</string>
     <string name="about_version_label">Version</string>
     <string name="about_license_label">License</string>
     <string name="about_github_title">GitHub Repository</string>
