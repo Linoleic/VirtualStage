@@ -5,6 +5,46 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first, grouped under ### 新增 / ### 变更 / ### 修复 and ### Added / ### Changed / ### Fixed.
 -->
 
+## v0.4.0 - 2026-12-27
+
+**中文**
+
+### 新增
+
+- **跨进程 Binder 直传 `Surface`（原生无损零编解码预览）**：Shizuku（AIDL 直传）与 Root（`ExternalProviderCaller` → 单次 128-bit `nonce` `DirectSurfaceProvider`）双端均优先以虚拟屏原生分辨率零编解码直出至 `TextureView`，自动按 `Direct -> H.264 -> JPEG` 无感降级；服务端通过 `DirectSurfaceLeaseManager` 与 `IBinder.DeathRecipient` 防止旧预览误关新租约并在断连时自动归还 `ImageReader`，客户端在 `onSurfaceTextureAvailable` / `onSurfaceTextureSizeChanged` 持续保持 `SurfaceTexture.setDefaultBufferSize(slotW, slotH)` 避免裁剪与旋转异常。
+- **「应用」页一键虚拟屏冷启动**：新增守护进程 `LAUNCH_PKG` 指令与应用列表播放按钮，可直接将未运行的应用冷启动至新虚拟屏；同步在轻量模式下分级置灰仅完整模式可用的单应用自动挂起项。
+- **预览远程文字输入与音量控制**：支持 ASCII 直注（`INPUT_TEXT`）、Unicode 剪贴板粘贴、回车/退格与音量 ±，预览弹窗更多菜单与全屏控制面板均可一键调用。
+- **悬浮小窗拉满进全屏与顶栏全屏按钮**：底角拖拽超过上限并松手直接切换至全屏预览（带触觉反馈、绿框与「松手进入全屏预览」胶囊，保留原始小窗尺寸），并在悬浮小窗顶栏新增全屏按钮。
+
+### 变更
+
+- **完善文案与双语文档**：精简轻量模式置灰提示文案，更新关于页、应用页引导及权限错误提示，并同步更新双语 `README` 与 `ARCHITECTURE` 文档（补齐双端 Binder 直传、Shizuku `SocketPair`、悬浮小窗与运行模式热切换说明）。
+
+### 修复
+
+- **运行模式热切换保护**：切换「自动 / Root+Xposed / Shizuku」时如仍有挂机应用先弹窗确认「全部归还并切换」，关停旧 Root 守护进程后立即 `System.exit(0)` 防双后端并存，并自动拉起目标后端，无需手动重启。
+- **Shizuku 轻量模式体验完善**：修复快捷磁贴实时状态与轻量模式不可用态、免 Root 引导卡入口（直达打开 Shizuku / 启动服务）、通知栏隐藏物理熄屏按钮及事件重绑。
+- **Virtual ADB 端口恢复与 `FLAG_SECURE` 误报修复**：`VirtualAdbServer` 在 `bind(...)` 前正确启用 `SO_REUSEADDR` 并由 5s 看门狗自动重试；暗屏检测增加透明像素过滤（`alpha >= 128`）、600ms 延迟与连续 2 次采样防抖。
+
+**English**
+
+### Added
+
+- **Cross-Process Binder Direct Surface Preview (Native Lossless, Zero Encode/Decode)**: Both Shizuku (direct AIDL handoff) and Root (`ExternalProviderCaller` → single-use 128-bit `nonce` `DirectSurfaceProvider`) modes now render the VirtualDisplay's native resolution straight onto `TextureView` with automatic `Direct -> H.264 -> JPEG` fallback. Server-side `DirectSurfaceLeaseManager` and `IBinder.DeathRecipient` guard active leases and restore `ImageReader` on crash/disconnect, while the client preserves `SurfaceTexture.setDefaultBufferSize(slotW, slotH)` across layout and rotation changes.
+- **One-Tap Cold Launch from Apps Tab**: Added daemon `LAUNCH_PKG` command and Play button on each app row to cold-launch apps directly onto a new virtual display, alongside lite-mode gating for full-mode-only per-app auto-stage policies.
+- **Remote Text Input & Volume Controls**: Added ASCII direct injection (`INPUT_TEXT`), Unicode clipboard paste, Paste/Enter/Backspace shortcuts, and Volume ± controls in both the preview overflow menu and fullscreen action panel.
+- **Floating PiP Over-Drag-to-Fullscreen & Top-Bar Button**: Dragging a bottom resize corner past the maximum threshold and releasing smoothly expands into fullscreen preview (with haptic feedback, green border, and release pill while preserving the pre-drag window size), plus a dedicated fullscreen button on the floating top bar.
+
+### Changed
+
+- **Refined Copy & Bilingual Documentation**: Simplified lite-mode disabled-control hints, updated About/Apps/permission error strings, and synced bilingual `README` and `ARCHITECTURE` docs with Binder Direct Surface, Shizuku `SocketPair`, Floating PiP, and runtime mode-switching flows.
+
+### Fixed
+
+- **Safe Runtime Backend Mode Switching**: Prompts *Return all & switch* before changing away from a backend with active staged tasks, exits the old Root `StageDaemon` promptly via `System.exit(0)` on `SHUTDOWN` to avoid dual-daemon overlap, and automatically starts the newly selected backend.
+- **Shizuku Lite Mode Polish**: Fixed Quick Settings tile live status and unavailable state, rootless onboarding card actions, notification blackout-action filtering, and receiver rebinding.
+- **Virtual ADB Bind Recovery & `FLAG_SECURE` False Positives**: Enabled `SO_REUSEADDR` before `ServerSocket.bind(...)` with 5s watchdog retry in `VirtualAdbServer`, and fixed dark-frame detection with an alpha filter (`alpha >= 128`), 600ms delay, and 2-sample debounce.
+
 ## v0.3.1 - 2026-12-25
 
 **中文**
