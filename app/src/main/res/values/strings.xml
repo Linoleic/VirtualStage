@@ -365,6 +365,9 @@
     <string name="backend_mode_root">Root+Xposed</string>
     <string name="backend_mode_shizuku">Shizuku</string>
     <string name="backend_mode_desc">Auto prefers Root+LSPosed; without Root, Shizuku rootless lite mode supports VirtualDisplay staging, preview, touch, and Virtual ADB.</string>
+    <string name="backend_switch_staged_title">Switch runtime mode?</string>
+    <string name="backend_switch_staged_message">%1$d app(s) are currently running on virtual displays. Switching modes will return them to the main display first so they don\'t become unmanaged.</string>
+    <string name="backend_switch_staged_confirm">Return all &amp; switch</string>
     <string name="shizuku_status_not_running">Shizuku not running</string>
     <string name="shizuku_status_need_auth">Shizuku running · Needs auth</string>
     <string name="shizuku_status_ready">Shizuku authorized · Idle</string>

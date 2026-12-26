@@ -562,6 +562,7 @@ public final class StageDaemon {
         StageDaemon daemon = new StageDaemon(ctx, false);
         daemon.startWatchdog();
         daemon.serveLoop();
+        System.exit(0);
     }
 
     private void refreshAppUid() {
@@ -1228,6 +1229,17 @@ public final class StageDaemon {
                     closeServerQuietly(serverSocket);
                     closeTcpServerQuietly(tcpServerSocket);
                     clearLoopbackEndpoints();
+                    if (!shizukuMode) {
+                        Thread exitThread = new Thread(() -> {
+                            try {
+                                Thread.sleep(120L);
+                            } catch (InterruptedException ignored) {
+                            }
+                            System.exit(0);
+                        }, "VirtualStage-ShutdownExit");
+                        exitThread.setDaemon(true);
+                        exitThread.start();
+                    }
                     return new JSONObject().put("ok", true).toString();
                 default:
                     return errorJson("unknown command: " + op);

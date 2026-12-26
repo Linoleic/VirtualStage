@@ -107,15 +107,19 @@ internal object DaemonClient {
         preferredBackendMode = mode
     }
 
-    fun cleanupUnusedBackend(newMode: BackendMode, rootAvailable: Boolean) {
-        when (newMode) {
+    fun cleanupUnusedBackend(newMode: BackendMode, rootAvailable: Boolean): Boolean {
+        return when (newMode) {
             BackendMode.SHIZUKU -> {
                 val rootStatusRaw = sendRootCommand("STATUS")
                 if (rootStatusRaw != null) {
                     val status = DaemonStatus.fromJson(rootStatusRaw)
                     if (status.connected && status.stagedTasks.isEmpty()) {
-                        sendRootCommand("SHUTDOWN")
+                        sendRootCommand("SHUTDOWN") != null
+                    } else {
+                        false
                     }
+                } else {
+                    false
                 }
             }
             BackendMode.ROOT_LSPOSED -> {
@@ -124,7 +128,12 @@ internal object DaemonClient {
                     val szIdle = szRaw == null || DaemonStatus.fromJson(szRaw).stagedTasks.isEmpty()
                     if (szIdle) {
                         ShizukuBridge.unbind(destroy = true)
+                        true
+                    } else {
+                        false
                     }
+                } else {
+                    false
                 }
             }
             BackendMode.AUTO -> {
@@ -133,7 +142,12 @@ internal object DaemonClient {
                     val szIdle = szRaw == null || DaemonStatus.fromJson(szRaw).stagedTasks.isEmpty()
                     if (szIdle) {
                         ShizukuBridge.unbind(destroy = true)
+                        true
+                    } else {
+                        false
                     }
+                } else {
+                    false
                 }
             }
         }

@@ -159,8 +159,12 @@ fun RulesTab(
     shizukuAvailable: Boolean = false,
     shizukuPermissionGranted: Boolean = false,
     shizukuBound: Boolean = false,
+    stagedTaskCount: Int = 0,
+    rootAvailable: Boolean = false,
+    isSwitchingBackend: Boolean = false,
     blackoutCountdownSec: Int = 0,
     onChange: (StageConfig) -> Unit,
+    onSwitchBackendMode: (BackendMode, Boolean) -> Unit = { mode, _ -> onChange(config.copy(backendMode = mode)) },
     onResetDefaults: () -> Unit,
     onTestBlackout5s: () -> Unit = {},
     onToggleBlackout: () -> Unit = {},
@@ -211,7 +215,10 @@ fun RulesTab(
                         shizukuAvailable = shizukuAvailable,
                         shizukuPermissionGranted = shizukuPermissionGranted,
                         shizukuBound = shizukuBound,
-                        onChange = onChange,
+                        stagedTaskCount = stagedTaskCount,
+                        rootAvailable = rootAvailable,
+                        isSwitchingBackend = isSwitchingBackend,
+                        onSwitchBackendMode = onSwitchBackendMode,
                         onRequestShizukuPermission = onRequestShizukuPermission
                     )
                 }
@@ -267,7 +274,10 @@ fun RulesTab(
                     shizukuAvailable = shizukuAvailable,
                     shizukuPermissionGranted = shizukuPermissionGranted,
                     shizukuBound = shizukuBound,
-                    onChange = onChange,
+                    stagedTaskCount = stagedTaskCount,
+                    rootAvailable = rootAvailable,
+                    isSwitchingBackend = isSwitchingBackend,
+                    onSwitchBackendMode = onSwitchBackendMode,
                     onRequestShizukuPermission = onRequestShizukuPermission
                 )
             }
@@ -312,9 +322,37 @@ private fun BackendModeCard(
     shizukuAvailable: Boolean,
     shizukuPermissionGranted: Boolean,
     shizukuBound: Boolean,
-    onChange: (StageConfig) -> Unit,
+    stagedTaskCount: Int,
+    rootAvailable: Boolean,
+    isSwitchingBackend: Boolean,
+    onSwitchBackendMode: (BackendMode, Boolean) -> Unit,
     onRequestShizukuPermission: () -> Unit
 ) {
+    var pendingSwitchMode by remember { mutableStateOf<BackendMode?>(null) }
+
+    pendingSwitchMode?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingSwitchMode = null },
+            title = { Text(stringResource(R.string.backend_switch_staged_title)) },
+            text = { Text(stringResource(R.string.backend_switch_staged_message, stagedTaskCount)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingSwitchMode = null
+                        onSwitchBackendMode(target, true)
+                    }
+                ) {
+                    Text(stringResource(R.string.backend_switch_staged_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingSwitchMode = null }) {
+                    Text(stringResource(R.string.dialog_cancel))
+                }
+            }
+        )
+    }
+
     SettingsCard {
         SettingsSectionHeader(
             icon = Icons.Rounded.PhonelinkSetup,
@@ -333,7 +371,20 @@ private fun BackendModeCard(
                 }
                 SegmentedButton(
                     selected = config.backendMode == mode,
-                    onClick = { onChange(config.copy(backendMode = mode)) },
+                    enabled = !isSwitchingBackend,
+                    onClick = {
+                        if (mode == config.backendMode) return@SegmentedButton
+                        if (stagedTaskCount > 0 && BackendModeSwitchPolicy.wouldChangeActiveBackend(
+                                activeRuntimeMode = activeRuntimeMode,
+                                targetMode = mode,
+                                rootAvailable = rootAvailable
+                            )
+                        ) {
+                            pendingSwitchMode = mode
+                        } else {
+                            onSwitchBackendMode(mode, false)
+                        }
+                    },
                     shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
                     icon = {}
                 ) {

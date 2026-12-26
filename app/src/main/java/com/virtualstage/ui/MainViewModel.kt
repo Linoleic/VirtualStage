@@ -378,6 +378,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateConfig(current.copy(whitelistPackages = nextWhitelist, perAppPolicies = nextPolicies))
     }
 
+    fun switchBackendMode(targetMode: BackendMode, unstageFirst: Boolean = false) {
+        val current = _uiState.value.config
+        if (current.backendMode == targetMode) return
+        val rootOk = _uiState.value.rootAvailable == true
+        val newCfg = current.copy(backendMode = targetMode)
+        _uiState.update { it.copy(config = newCfg, isStartingDaemon = true) }
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                if (unstageFirst) {
+                    DaemonClient.sendCommand("UNSTAGE_ALL")
+                    Thread.sleep(250L)
+                }
+                val saved = DaemonClient.saveConfig(app, newCfg)
+                val stoppedOld = DaemonClient.cleanupUnusedBackend(targetMode, rootOk)
+                if (stoppedOld) {
+                    Thread.sleep(250L)
+                }
+                DaemonClient.ensureDaemonRunning(app)
+                saved
+            }
+            _uiState.update { it.copy(isStartingDaemon = false) }
+            emitToast(if (ok) R.string.msg_config_saved else R.string.msg_config_failed)
+            refreshAll()
+        }
+    }
+
     fun updateConfig(newCfg: StageConfig, @StringRes feedbackRes: Int = R.string.msg_config_saved) {
         val prevMode = _uiState.value.config.backendMode
         val rootOk = _uiState.value.rootAvailable == true
@@ -390,7 +417,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val ok = withContext(Dispatchers.IO) {
                 val saved = DaemonClient.saveConfig(app, newCfg)
                 if (prevMode != newCfg.backendMode) {
-                    DaemonClient.cleanupUnusedBackend(newCfg.backendMode, rootOk)
+                    val stoppedOld = DaemonClient.cleanupUnusedBackend(newCfg.backendMode, rootOk)
+                    if (stoppedOld) {
+                        Thread.sleep(250L)
+                    }
+                    DaemonClient.ensureDaemonRunning(app)
                 }
                 saved
             }
