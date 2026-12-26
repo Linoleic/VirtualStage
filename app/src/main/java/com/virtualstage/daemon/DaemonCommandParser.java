@@ -94,6 +94,26 @@ final class DaemonCommandParser {
         }
     }
 
+    static final class LaunchPkgRequest {
+        final String packageName;
+        final int userId;
+
+        LaunchPkgRequest(String packageName, int userId) {
+            this.packageName = packageName;
+            this.userId = userId;
+        }
+    }
+
+    static final class InputTextRequest {
+        final int displayId;
+        final String text;
+
+        InputTextRequest(int displayId, String text) {
+            this.displayId = displayId;
+            this.text = text;
+        }
+    }
+
     static final class InputStreamEvent {
         enum Type { TOUCH, KEY, RESET }
 
@@ -181,6 +201,44 @@ final class DaemonCommandParser {
         if (taskId <= 0) return null;
         int displayId = parseIntOrDefault(parts, 2, -1);
         return new ResumeTaskRequest(taskId, displayId);
+    }
+
+    static LaunchPkgRequest parseLaunchPkg(String cmdLine) {
+        String[] parts = splitTokens(cmdLine);
+        if (parts.length < 2) return null;
+        String pkg = parts[1].trim();
+        if (!VirtualAdbProtocolHelper.isValidPackageOrComponent(pkg)
+                || !pkg.contains(".")
+                || pkg.contains("/")) {
+            return null;
+        }
+        int userId = 0;
+        if (parts.length >= 3) {
+            try {
+                userId = Integer.parseInt(parts[2]);
+            } catch (Throwable ignored) {
+                return null;
+            }
+            if (userId < 0) return null;
+        }
+        return new LaunchPkgRequest(pkg, userId);
+    }
+
+    static InputTextRequest parseInputText(String cmdLine) {
+        String[] parts = splitTokens(cmdLine);
+        if (parts.length < 3) return null;
+        int displayId = parseIntOrDefault(parts, 1, -1);
+        if (displayId <= 0) return null;
+        try {
+            byte[] decoded = java.util.Base64.getDecoder().decode(parts[2].trim());
+            String text = new String(decoded, StandardCharsets.UTF_8);
+            if (text.isEmpty() || text.length() > 512) {
+                return null;
+            }
+            return new InputTextRequest(displayId, text);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     static InputStreamEvent parseInputStreamLine(String line) {

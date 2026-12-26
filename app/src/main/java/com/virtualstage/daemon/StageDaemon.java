@@ -434,6 +434,7 @@ public final class StageDaemon {
                     Thread.sleep(5000L);
                     if (!running.get()) break;
                     StageConfig cfg = readConfig();
+                    virtualAdbServer.retryIfNeeded(cfg);
                     StageResourceMonitor.DeviceBatteryInfo bat = readDeviceBatteryInfo();
                     int pct = bat.percent;
                     if (pct >= 0 && cfg.getMinBatteryPercent() > 0 && pct <= cfg.getMinBatteryPercent()) {
@@ -827,6 +828,15 @@ public final class StageDaemon {
                     int id = stagePackage(parts[1]);
                     return buildStatusJson().put("stagedTaskId", id).toString();
                 }
+                case "LAUNCH_PKG": {
+                    DaemonCommandParser.LaunchPkgRequest req = DaemonCommandParser.parseLaunchPkg(cmdLine);
+                    if (req == null) return errorJson("invalid LAUNCH_PKG args");
+                    int launchedTaskId = launchPackageOnVirtualDisplay(req.packageName, req.userId);
+                    return buildStatusJson()
+                            .put("launchedTaskId", launchedTaskId)
+                            .put("launched", launchedTaskId > 0)
+                            .toString();
+                }
                 case "STAGE_TASK": {
                     if (parts.length < 2) return errorJson("missing taskId");
                     int tid = Integer.parseInt(parts[1]);
@@ -927,6 +937,12 @@ public final class StageDaemon {
                     boolean injected = inputService.injectKey(req.displayId, req.keyCode);
                     return new JSONObject().put("ok", true).put("injected", injected).toString();
                 }
+                case "INPUT_TEXT": {
+                    DaemonCommandParser.InputTextRequest req = DaemonCommandParser.parseInputText(cmdLine);
+                    if (req == null) return errorJson("invalid INPUT_TEXT args");
+                    boolean injected = inputService.injectText(req.displayId, req.text);
+                    return new JSONObject().put("ok", true).put("injected", injected).toString();
+                }
                 case "ROTATE_VD": {
                     if (parts.length < 2) return errorJson("missing displayId");
                     int did = Integer.parseInt(parts[1]);
@@ -972,6 +988,94 @@ public final class StageDaemon {
                 return stageTask(t.taskId);
             }
         }
+        return -1;
+    }
+
+    private int launchPackageOnVirtualDisplay(String pkg, int userId) throws Exception {
+        // 1. Already staged on an active virtual display
+        for (VirtualDisplayPool.StageSlot slot : displayPool.snapshotSlots()) {
+            try {
+                for (TaskSummary t : queryTasksOnDisplay(slot.displayId)) {
+                    if (pkg.equals(t.packageName) && t.userId == userId) {
+                        if (!t.visible) {
+                            resumeStagedTask(t.taskId, slot.displayId);
+                        }
+                        syncWakeLock();
+                        return t.taskId;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        // 2. Already running on Display #0 -> migrate existing task
+        try {
+            for (TaskSummary t : queryTasksOnDisplay(0)) {
+                if (pkg.equals(t.packageName) && t.userId == userId) {
+                    return stageTask(t.taskId, false);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        // 3. Cold launch onto a fresh virtual display
+        StageConfig effectiveCfg = readConfig().resolveConfigForPackage(pkg);
+        int targetVd = displayPool.allocateSlotForPendingLaunch(effectiveCfg, taskQuery);
+        Intent launchIntent = null;
+        try {
+            launchIntent = systemContext.getPackageManager().getLaunchIntentForPackage(pkg);
+        } catch (Throwable ignored) {
+        }
+        List<String> cmd = new ArrayList<>();
+        cmd.add("am");
+        cmd.add("start");
+        cmd.add("--display");
+        cmd.add(String.valueOf(targetVd));
+        if (userId > 0) {
+            cmd.add("--user");
+            cmd.add(String.valueOf(userId));
+        }
+        if (launchIntent != null && launchIntent.getComponent() != null) {
+            cmd.add("-n");
+            cmd.add(launchIntent.getComponent().flattenToShortString());
+        } else {
+            cmd.add("-a");
+            cmd.add("android.intent.action.MAIN");
+            cmd.add("-c");
+            cmd.add("android.intent.category.LAUNCHER");
+            cmd.add("-p");
+            cmd.add(pkg);
+        }
+        String out = runSafeProcess(cmd);
+        Log.i(TAG, "LAUNCH_PKG " + pkg + " u=" + userId + " D#" + targetVd + " out=" + out.trim());
+
+        for (int i = 0; i < 8; i++) {
+            try {
+                for (TaskSummary t : queryTasksOnDisplay(targetVd)) {
+                    if (pkg.equals(t.packageName) && (userId == 0 || t.userId == userId)) {
+                        displayPool.bindSlotOwner(targetVd, t.taskId);
+                        reconcileResourceAndMuteState(readConfig(), readDeviceBatteryInfo(), false, null);
+                        syncWakeLock();
+                        return t.taskId;
+                    }
+                }
+                for (TaskSummary t : queryTasksOnDisplay(0)) {
+                    if (pkg.equals(t.packageName) && (userId == 0 || t.userId == userId)) {
+                        moveRootTaskMethod.invoke(atm, t.taskId, targetVd);
+                        displayPool.bindSlotOwner(targetVd, t.taskId);
+                        reconcileResourceAndMuteState(readConfig(), readDeviceBatteryInfo(), false, null);
+                        syncWakeLock();
+                        return t.taskId;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                Thread.sleep(200L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        displayPool.releaseSlotIfPresent(targetVd);
         return -1;
     }
 

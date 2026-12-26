@@ -141,6 +141,55 @@ final class VirtualDisplayPool {
         return preferLandscape ? new int[] { longSide, shortSide } : new int[] { shortSide, longSide };
     }
 
+    int allocateSlotForPendingLaunch(StageConfig cfg, TaskQuery query) {
+        reapDeadSlots(query);
+        int[] mainSpec = cfg.getMatchMainDisplay() ? queryMainDisplaySpec() : null;
+        int[] spec = resolveSlotSpec(cfg, mainSpec, null);
+        int w = spec[0];
+        int h = spec[1];
+        int dpi = spec[2];
+        long deadline = System.currentTimeMillis() + 5000L;
+        StageSlot newlyCreated = null;
+        int allocatedDisplayId;
+        synchronized (vdLock) {
+            for (StageSlot slot : slots.values()) {
+                if (slot.ownerTaskId <= 0 && !slot.pinnedByBridge
+                        && slot.width == w && slot.height == h && slot.dpi == dpi) {
+                    try {
+                        if (query.queryTasksOnDisplay(slot.displayId).isEmpty()) {
+                            slot.stagingDeadlineMs = deadline;
+                            slot.emptySinceMs = 0L;
+                            return slot.displayId;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            StageSlot created = createSlotLocked(w, h, dpi);
+            created.ownerTaskId = -1;
+            created.stagingDeadlineMs = deadline;
+            created.emptySinceMs = 0L;
+            newlyCreated = created;
+            allocatedDisplayId = created.displayId;
+        }
+        if (newlyCreated != null) {
+            awaitNewlyCreatedDisplaySettled(newlyCreated);
+        }
+        return allocatedDisplayId;
+    }
+
+    void bindSlotOwner(int displayId, int taskId) {
+        if (displayId <= 0 || taskId <= 0) return;
+        synchronized (vdLock) {
+            StageSlot slot = slots.get(displayId);
+            if (slot != null && !slot.frameHolder.released) {
+                slot.ownerTaskId = taskId;
+                slot.stagingDeadlineMs = System.currentTimeMillis() + STAGING_GRACE_MS;
+                slot.emptySinceMs = 0L;
+            }
+        }
+    }
+
     int allocateSlotForTask(int taskId, StageConfig cfg, Boolean preferLandscape, TaskQuery query) {
         long deadline = System.currentTimeMillis() + STAGING_GRACE_MS;
         for (StageSlot slot : snapshotSlots()) {

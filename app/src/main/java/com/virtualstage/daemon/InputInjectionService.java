@@ -228,6 +228,30 @@ final class InputInjectionService {
         return injectEventOnDisplay(down, displayId) && injectEventOnDisplay(up, displayId);
     }
 
+    boolean injectText(int displayId, String text) {
+        VirtualDisplayPool.StageSlot slot = activeSlot(displayId);
+        if (slot == null || !isReady() || text == null || text.isEmpty()) return false;
+        KeyCharacterMap kcm = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD);
+        KeyEvent[] events = kcm.getEvents(text.toCharArray());
+        if (events == null || events.length == 0) return false;
+        boolean allOk = true;
+        for (int i = 0; i < events.length; i++) {
+            KeyEvent ev = events[i];
+            if (!injectEventOnDisplay(ev, displayId)) {
+                allOk = false;
+            }
+            if ((i + 1) % 8 == 0) {
+                try {
+                    Thread.sleep(4L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+        }
+        return allOk;
+    }
+
     void handleInputStream(String cmdLine, InputStream rawIn) throws IOException {
         int displayId = DaemonCommandParser.parseInputStreamDisplayId(cmdLine);
         VirtualDisplayPool.StageSlot initialSlot = activeSlot(displayId);

@@ -166,4 +166,40 @@ class DaemonCommandParserTest {
         assertNull(DaemonCommandParser.parseResumeTask("RESUME_TASK 0 7"))
         assertNull(DaemonCommandParser.parseResumeTask("RESUME_TASK abc 7"))
     }
+
+    @Test
+    fun parseLaunchPkg_validAndInvalid() {
+        val l1 = DaemonCommandParser.parseLaunchPkg("LAUNCH_PKG com.example.app")!!
+        assertEquals("com.example.app", l1.packageName)
+        assertEquals(0, l1.userId)
+
+        val l2 = DaemonCommandParser.parseLaunchPkg("LAUNCH_PKG com.example.app 999")!!
+        assertEquals("com.example.app", l2.packageName)
+        assertEquals(999, l2.userId)
+
+        assertNull(DaemonCommandParser.parseLaunchPkg("LAUNCH_PKG"))
+        assertNull(DaemonCommandParser.parseLaunchPkg("LAUNCH_PKG nodot"))
+        assertNull(DaemonCommandParser.parseLaunchPkg("LAUNCH_PKG com.example/Main"))
+        assertNull(DaemonCommandParser.parseLaunchPkg("LAUNCH_PKG com.example.app -1"))
+        assertNull(DaemonCommandParser.parseLaunchPkg("LAUNCH_PKG com.example.app bad"))
+    }
+
+    @Test
+    fun parseInputText_validAndInvalid() {
+        val encHello = java.util.Base64.getEncoder().encodeToString("hello 123!".toByteArray(StandardCharsets.UTF_8))
+        val r1 = DaemonCommandParser.parseInputText("INPUT_TEXT 5 $encHello")!!
+        assertEquals(5, r1.displayId)
+        assertEquals("hello 123!", r1.text)
+
+        val encUni = java.util.Base64.getEncoder().encodeToString("你好".toByteArray(StandardCharsets.UTF_8))
+        val r2 = DaemonCommandParser.parseInputText("INPUT_TEXT 6 $encUni")!!
+        assertEquals("你好", r2.text)
+
+        val encEmpty = java.util.Base64.getEncoder().encodeToString(ByteArray(0))
+        val encTooLong = java.util.Base64.getEncoder().encodeToString("a".repeat(513).toByteArray(StandardCharsets.UTF_8))
+        assertNull(DaemonCommandParser.parseInputText("INPUT_TEXT 0 $encHello"))
+        assertNull(DaemonCommandParser.parseInputText("INPUT_TEXT 5 $encEmpty"))
+        assertNull(DaemonCommandParser.parseInputText("INPUT_TEXT 5 $encTooLong"))
+        assertNull(DaemonCommandParser.parseInputText("INPUT_TEXT 5 !!!bad_base64!!!"))
+    }
 }

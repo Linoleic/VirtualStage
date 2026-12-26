@@ -371,4 +371,29 @@ class VirtualAdbBridgeTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun retryIfNeededRecoversAfterTransientBindConflict() {
+        val blocker = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
+        val conflictPort = blocker.localPort
+        val server = VirtualAdbServer(FakeBackend(), null)
+        val cfg = StageConfig(adbBridgeEnabled = true, adbBridgePort = conflictPort, adbBridgeAllowLan = false)
+        try {
+            server.reconfigure(cfg)
+            val failedStatus = server.buildStatusJson()
+            assertFalse(failedStatus.getBoolean("running"))
+            assertTrue(failedStatus.getString("error").isNotEmpty())
+
+            blocker.close()
+            server.retryIfNeeded(cfg)
+
+            val recoveredStatus = server.buildStatusJson()
+            assertTrue(recoveredStatus.getBoolean("running"))
+            assertEquals("", recoveredStatus.getString("error"))
+            assertEquals(conflictPort, server.listeningPort)
+        } finally {
+            runCatching { blocker.close() }
+            server.shutdown()
+        }
+    }
 }

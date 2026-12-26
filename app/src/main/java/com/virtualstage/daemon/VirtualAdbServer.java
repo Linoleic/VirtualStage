@@ -12,6 +12,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -105,6 +106,12 @@ final class VirtualAdbServer {
         startInternal(wantPort, wantLan);
     }
 
+    synchronized void retryIfNeeded(StageConfig cfg) {
+        if (cfg != null && cfg.getAdbBridgeEnabled() && !running && !lastError.isEmpty()) {
+            startInternal(cfg.getAdbBridgePort(), cfg.getAdbBridgeAllowLan());
+        }
+    }
+
     synchronized void shutdown() {
         stopInternal();
         clientExecutor.shutdownNow();
@@ -117,8 +124,9 @@ final class VirtualAdbServer {
         this.bindHost = targetAllowLan ? "0.0.0.0" : "127.0.0.1";
         try {
             InetAddress addr = InetAddress.getByName(this.bindHost);
-            ServerSocket ss = new ServerSocket(targetPort, 16, addr);
+            ServerSocket ss = new ServerSocket();
             ss.setReuseAddress(true);
+            ss.bind(new InetSocketAddress(addr, targetPort), 16);
             this.serverSocket = ss;
             this.port = ss.getLocalPort();
             this.running = true;
