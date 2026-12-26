@@ -295,4 +295,12 @@ class PreviewFullscreenHelperTest {
         assertEquals(80f, hlx, 0.001f)
         assertEquals(390f, hly, 0.001f)
     }
+
+    @Test
+    fun isDirectAsciiInputClassifiesCorrectly() {
+        assertTrue(isDirectAsciiInput("hello world 123!@#"))
+        assertFalse(isDirectAsciiInput(""))
+        assertFalse(isDirectAsciiInput("你好"))
+        assertFalse(isDirectAsciiInput("line1\nline2"))
+    }
 }

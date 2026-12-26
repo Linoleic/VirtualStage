@@ -7,6 +7,10 @@ object PreviewFrameAnalyzer {
     fun isAllDarkArgb(pixels: IntArray, threshold: Int = 3): Boolean {
         if (pixels.isEmpty()) return false
         for (px in pixels) {
+            val a = (px ushr 24) and 0xFF
+            if (a < 128) {
+                return false
+            }
             val r = (px ushr 16) and 0xFF
             val g = (px ushr 8) and 0xFF
             val b = px and 0xFF

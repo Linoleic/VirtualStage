@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -54,6 +55,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -83,7 +85,9 @@ fun AppsTab(
     globalConfig: StageConfig,
     onTogglePackage: (String, Boolean) -> Unit,
     onUpdateAppPolicy: (String, AppStagePolicy?, Boolean?) -> Unit,
-    onClearWhitelist: () -> Unit
+    onClearWhitelist: () -> Unit,
+    isShizukuMode: Boolean = false,
+    onLaunchInVd: (String) -> Unit = {}
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var filterMode by rememberSaveable { mutableStateOf(AppFilterMode.ALL) }
@@ -340,7 +344,10 @@ fun AppsTab(
                         hasCustomPolicy = hasCustomPolicy,
                         policySummary = policySummary,
                         onToggle = { onTogglePackage(app.packageName, !checked) },
-                        onEditPolicy = { policyTargetApp = app }
+                        onEditPolicy = { policyTargetApp = app },
+                        onLaunchInVd = if (app.hasLauncher && !isStagedNow) {
+                            { onLaunchInVd(app.packageName) }
+                        } else null
                     )
                 }
             }
@@ -353,6 +360,7 @@ fun AppsTab(
             initialPolicy = perAppPolicies[target.packageName] ?: AppStagePolicy(),
             globalConfig = globalConfig,
             isAutoStageEnabled = target.packageName in whitelist,
+            isShizukuMode = isShizukuMode,
             onDismiss = { policyTargetApp = null },
             onSave = { updated, enableAutoStage ->
                 onUpdateAppPolicy(target.packageName, updated, enableAutoStage)
@@ -370,7 +378,8 @@ private fun WhitelistAppRow(
     hasCustomPolicy: Boolean,
     policySummary: String,
     onToggle: () -> Unit,
-    onEditPolicy: () -> Unit
+    onEditPolicy: () -> Unit,
+    onLaunchInVd: (() -> Unit)? = null
 ) {
     val statusPalette = LocalStatusPalette.current
     val shape = RoundedCornerShape(14.dp)
@@ -470,6 +479,19 @@ private fun WhitelistAppRow(
                     modifier = Modifier.size(22.dp)
                 )
             }
+            if (onLaunchInVd != null) {
+                IconButton(
+                    onClick = onLaunchInVd,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = stringResource(R.string.action_launch_in_vd),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
             VerticalDivider(
                 modifier = Modifier.height(28.dp),
                 thickness = 1.dp,
@@ -498,6 +520,7 @@ private fun AppPolicyDialog(
     initialPolicy: AppStagePolicy,
     globalConfig: StageConfig,
     isAutoStageEnabled: Boolean,
+    isShizukuMode: Boolean,
     onDismiss: () -> Unit,
     onSave: (AppStagePolicy?, Boolean?) -> Unit
 ) {
@@ -543,9 +566,16 @@ private fun AppPolicyDialog(
                 PolicyTriStateRow(
                     title = stringResource(R.string.policy_autostage_label),
                     value = autoStageOverride,
+                    enabled = !isShizukuMode,
                     onChange = { autoStageOverride = it }
                 )
-                if (!isAutoStageEnabled && autoStageOverride == true) {
+                if (isShizukuMode) {
+                    Text(
+                        text = stringResource(R.string.rule_requires_full_mode_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else if (!isAutoStageEnabled && autoStageOverride == true) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -703,13 +733,15 @@ private fun AppPolicyDialog(
 private fun PolicyTriStateRow(
     title: String,
     value: Boolean?,
+    enabled: Boolean = true,
     onChange: (Boolean?) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.alpha(if (enabled) 1f else 0.55f)
         )
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -717,16 +749,19 @@ private fun PolicyTriStateRow(
         ) {
             FilterChip(
                 selected = value == null,
+                enabled = enabled,
                 onClick = { onChange(null) },
                 label = { Text(stringResource(R.string.policy_follow_global)) }
             )
             FilterChip(
                 selected = value == true,
+                enabled = enabled,
                 onClick = { onChange(true) },
                 label = { Text(stringResource(R.string.policy_force_on)) }
             )
             FilterChip(
                 selected = value == false,
+                enabled = enabled,
                 onClick = { onChange(false) },
                 label = { Text(stringResource(R.string.policy_force_off)) }
             )

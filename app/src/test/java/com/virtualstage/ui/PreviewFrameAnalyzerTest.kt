@@ -19,5 +19,11 @@ class PreviewFrameAnalyzerTest {
         val withContent = IntArray(16) { 0xFF000000.toInt() }
         withContent[7] = 0xFF102030.toInt()
         assertFalse(PreviewFrameAnalyzer.isAllDarkArgb(withContent))
+
+        val transparentBlack = IntArray(16) { 0x00000000 }
+        assertFalse(PreviewFrameAnalyzer.isAllDarkArgb(transparentBlack))
+
+        val semiTransparentDark = IntArray(16) { 0x40000000 }
+        assertFalse(PreviewFrameAnalyzer.isAllDarkArgb(semiTransparentDark))
     }
 }

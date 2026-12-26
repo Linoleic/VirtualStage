@@ -64,6 +64,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.virtualstage.model.BackendMode
+import com.virtualstage.model.RuntimeMode
 import com.virtualstage.model.StageConstants
 import com.virtualstage.receiver.StageNotificationHelper
 import com.virtualstage.ui.AppsTab
@@ -416,7 +418,10 @@ private fun VirtualStageScreen(
                             onUpdateAppPolicy = { pkg, policy, enableAutoStage ->
                                 vm.updateAppPolicy(pkg, policy, enableAutoStage)
                             },
-                            onClearWhitelist = vm::clearWhitelist
+                            onClearWhitelist = vm::clearWhitelist,
+                            isShizukuMode = state.activeRuntimeMode == RuntimeMode.SHIZUKU ||
+                                state.config.backendMode == BackendMode.SHIZUKU,
+                            onLaunchInVd = vm::launchPackageInVirtualDisplay
                         )
 
                         MainTab.RULES -> RulesTab(

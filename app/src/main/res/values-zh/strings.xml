@@ -60,6 +60,14 @@
     <string name="preview_exit_fullscreen">退出全屏</string>
     <string name="preview_more_options">更多选项</string>
     <string name="preview_default_fullscreen">默认全屏打开</string>
+    <string name="preview_remote_input">远程输入</string>
+    <string name="preview_remote_input_hint">输入要发送到虚拟屏的文本</string>
+    <string name="preview_send_text">发送</string>
+    <string name="preview_paste_clipboard">粘贴剪贴板</string>
+    <string name="preview_key_enter">回车</string>
+    <string name="preview_key_backspace">退格</string>
+    <string name="preview_volume_up">音量 +</string>
+    <string name="preview_volume_down">音量 -</string>
     <string name="preview_task_backgrounded_title">应用已退到虚拟屏后台</string>
     <string name="preview_task_backgrounded_desc">返回操作已使应用离开前台，可重新唤起或结束挂起。</string>
     <string name="preview_relaunch_task">重新唤起</string>
@@ -76,6 +84,8 @@
     <string name="empty_display0_tasks">主屏当前没有可挂起的其他应用。</string>
     <string name="badge_whitelisted">已托管</string>
     <string name="action_stage_task">挂起后台</string>
+    <string name="action_launch_in_vd">在虚拟屏启动</string>
+    <string name="msg_launch_vd_failed">在虚拟屏启动应用失败</string>
 
     <string name="section_diagnostics">系统诊断与高级控制</string>
     <string name="diag_sys_waiting">尚未收到系统框架状态回报：请确认已在 LSPosed 中启用本模块、勾选「系统框架」并重启设备。</string>
@@ -365,7 +375,7 @@
     <string name="status_shizuku_ready">Shizuku 轻量模式 · 已就绪</string>
     <string name="status_shizuku_daemon_down">Shizuku 已授权 · 待启动服务</string>
     <string name="pill_shizuku_lite">Shizuku 轻量</string>
-    <string name="rule_requires_full_mode_hint">仅 Root+LSPosed 完整模式可用。</string>
+    <string name="rule_requires_full_mode_hint">仅完整模式可用。</string>
     <string name="tile_state_requires_full_mode">需完整模式</string>
     <string name="status_no_root_or_shizuku">需要 Root 或 Shizuku</string>
     <string name="status_no_root_or_shizuku_desc">未检测到 Root，可启动并授权 Shizuku 以免 Root 轻量模式运行。</string>

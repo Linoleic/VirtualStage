@@ -259,6 +259,9 @@ class FloatingPreviewService : Service() {
                 )
             )
         }
+        val btnFullscreen = createBarButton(R.drawable.ic_pip_fullscreen, R.string.preview_fullscreen) {
+            expandToFullscreenPreview()
+        }
         val btnCollapse = createBarButton(R.drawable.ic_pip_collapse, R.string.floating_cd_collapse) {
             setCollapsed(true)
         }
@@ -272,6 +275,7 @@ class FloatingPreviewService : Service() {
         topBar.addView(titleView)
         topBar.addView(statusBadge)
         topBar.addView(btnTouch)
+        topBar.addView(btnFullscreen)
         topBar.addView(btnCollapse)
         topBar.addView(btnReturn)
         topBar.addView(btnClose)
@@ -470,9 +474,9 @@ class FloatingPreviewService : Service() {
         setColorFilter(0xCCFFFFFF.toInt())
         setBackgroundColor(Color.TRANSPARENT)
         scaleType = ImageView.ScaleType.CENTER_INSIDE
-        setPadding(dp(5), dp(5), dp(5), dp(5))
+        setPadding(dp(4), dp(4), dp(4), dp(4))
         contentDescription = getString(cdRes)
-        layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+        layoutParams = LinearLayout.LayoutParams(dp(25), dp(28))
         setOnClickListener { onClick() }
     }
 

@@ -63,6 +63,9 @@ fun resolveDialogBackAction(
     else -> FullscreenBackAction.FORWARD_BACK_KEY
 }
 
+fun isDirectAsciiInput(text: String): Boolean =
+    text.isNotEmpty() && text.all { it.code in 0x20..0x7E }
+
 data class EdgeHandleAnchor(
     val snappedRight: Boolean,
     val verticalFraction: Float

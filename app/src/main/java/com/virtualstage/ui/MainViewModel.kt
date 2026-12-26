@@ -267,6 +267,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun launchPackageInVirtualDisplay(pkg: String) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val (launched, status) = withContext(Dispatchers.IO) {
+                DaemonClient.ensureDaemonRunning(app)
+                val resp = DaemonClient.sendCommand("LAUNCH_PKG $pkg")
+                val ok = runCatching {
+                    resp != null && org.json.JSONObject(resp).optBoolean("launched", false)
+                }.getOrDefault(false)
+                ok to DaemonStatus.fromJson(resp)
+            }
+            if (status.connected) {
+                _uiState.update { it.copy(daemonStatus = status) }
+            }
+            emitToast(if (launched) R.string.msg_task_staged else R.string.msg_launch_vd_failed)
+            refreshAll()
+        }
+    }
+
     fun unstageTask(taskId: Int, bringToFront: Boolean = false) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {

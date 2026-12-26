@@ -1,6 +1,8 @@
 package com.virtualstage.ui
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
@@ -8,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.graphics.drawable.ColorDrawable
+import android.util.Base64
 import android.view.KeyEvent
 import android.view.Surface
 import android.view.TextureView
@@ -44,11 +47,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
@@ -56,6 +62,7 @@ import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,6 +73,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -251,6 +259,8 @@ fun DisplayPreviewDialog(
         mutableStateOf(initialFullscreenOverride ?: fullscreenByDefault)
     }
     var showMoreMenu by remember(task.displayId) { mutableStateOf(false) }
+    var showTextInputDialog by remember(task.displayId) { mutableStateOf(false) }
+    var remoteInputText by remember(task.displayId) { mutableStateOf("") }
     var resumingTask by remember(task.displayId) { mutableStateOf(false) }
     var controlsExpanded by remember(task.displayId) { mutableStateOf(false) }
     var handleSnappedRight by remember { mutableStateOf(PreviewPreferences.handleSnappedRight(context)) }
@@ -431,16 +441,40 @@ fun DisplayPreviewDialog(
         }
         slowFirstFrame = false
         if (transportMode == PreviewTransportMode.H264) {
+            delay(600L)
+            var consecutiveDark = 0
             while (isActive) {
                 val tv = textureViewRef
                 if (tv != null && tv.isAvailable) {
                     val sample = runCatching { tv.getBitmap(16, 16) }.getOrNull()
                     if (sample != null) {
-                        likelyProtected = PreviewFrameAnalyzer.isLikelyProtectedBlackFrame(sample)
+                        val isDark = PreviewFrameAnalyzer.isLikelyProtectedBlackFrame(sample)
                         sample.recycle()
+                        if (isDark) {
+                            consecutiveDark++
+                            likelyProtected = consecutiveDark >= 2
+                        } else {
+                            consecutiveDark = 0
+                            likelyProtected = false
+                        }
                     }
                 }
-                delay(2500L)
+                delay(1500L)
+            }
+        }
+    }
+
+    val sendTextToVirtualDisplay: (String) -> Unit = { rawText ->
+        if (rawText.isNotEmpty()) {
+            if (isDirectAsciiInput(rawText)) {
+                val b64 = Base64.encodeToString(rawText.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+                sessionScope.launch(Dispatchers.IO) {
+                    DaemonClient.sendCommand("INPUT_TEXT ${task.displayId} $b64")
+                }
+            } else {
+                val cm = context.getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("VirtualStage", rawText))
+                inputSession?.sendKey(KeyEvent.KEYCODE_PASTE)
             }
         }
     }
@@ -630,6 +664,48 @@ fun DisplayPreviewDialog(
                                             PreviewPreferences.setFullscreenByDefault(context, next)
                                             fullscreenByDefault = next
                                             showMoreMenu = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.preview_remote_input)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Keyboard,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        enabled = !streamClosed && task.visible,
+                                        onClick = {
+                                            showMoreMenu = false
+                                            showTextInputDialog = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.preview_volume_up)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        enabled = !streamClosed && displayW > 0,
+                                        onClick = {
+                                            showMoreMenu = false
+                                            inputSession?.sendKey(KeyEvent.KEYCODE_VOLUME_UP)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.preview_volume_down)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.VolumeDown,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        enabled = !streamClosed && displayW > 0,
+                                        onClick = {
+                                            showMoreMenu = false
+                                            inputSession?.sendKey(KeyEvent.KEYCODE_VOLUME_DOWN)
                                         }
                                     )
                                     DropdownMenuItem(
@@ -1348,6 +1424,40 @@ fun DisplayPreviewDialog(
                                 }
                                 IconButton(
                                     onClick = {
+                                        controlsExpanded = false
+                                        showTextInputDialog = true
+                                        handleInteractionSeq++
+                                    },
+                                    enabled = !streamClosed && task.visible
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Keyboard,
+                                        contentDescription = stringResource(R.string.preview_remote_input),
+                                        tint = Color.White
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { inputSession?.sendKey(KeyEvent.KEYCODE_VOLUME_DOWN) },
+                                    enabled = !streamClosed && displayW > 0
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.VolumeDown,
+                                        contentDescription = stringResource(R.string.preview_volume_down),
+                                        tint = Color.White
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { inputSession?.sendKey(KeyEvent.KEYCODE_VOLUME_UP) },
+                                    enabled = !streamClosed && displayW > 0
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                        contentDescription = stringResource(R.string.preview_volume_up),
+                                        tint = Color.White
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
                                         sessionScope.launch(Dispatchers.IO) {
                                             DaemonClient.sendCommand("ROTATE_VD ${task.displayId}")
                                         }
@@ -1452,6 +1562,64 @@ fun DisplayPreviewDialog(
                 }
             }
         }
+    }
+
+    if (showTextInputDialog) {
+        AlertDialog(
+            onDismissRequest = { showTextInputDialog = false },
+            title = { Text(stringResource(R.string.preview_remote_input)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = remoteInputText,
+                        onValueChange = { remoteInputText = it },
+                        placeholder = { Text(stringResource(R.string.preview_remote_input_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { inputSession?.sendKey(KeyEvent.KEYCODE_PASTE) },
+                            enabled = !streamClosed && displayW > 0
+                        ) {
+                            Text(stringResource(R.string.preview_paste_clipboard), maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { inputSession?.sendKey(KeyEvent.KEYCODE_ENTER) },
+                            enabled = !streamClosed && displayW > 0
+                        ) {
+                            Text(stringResource(R.string.preview_key_enter), maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { inputSession?.sendKey(KeyEvent.KEYCODE_DEL) },
+                            enabled = !streamClosed && displayW > 0
+                        ) {
+                            Text(stringResource(R.string.preview_key_backspace), maxLines = 1)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = remoteInputText.isNotEmpty() && !streamClosed,
+                    onClick = {
+                        sendTextToVirtualDisplay(remoteInputText)
+                        remoteInputText = ""
+                        showTextInputDialog = false
+                    }
+                ) {
+                    Text(stringResource(R.string.preview_send_text))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTextInputDialog = false }) {
+                    Text(stringResource(R.string.dialog_cancel))
+                }
+            }
+        )
     }
 }
 
