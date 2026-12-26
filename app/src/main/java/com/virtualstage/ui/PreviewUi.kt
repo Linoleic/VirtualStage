@@ -126,18 +126,26 @@ import com.virtualstage.model.StagedTaskInfo
 import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
  * Preview transport selection.
- * Future DIRECT_SURFACE (Option 2 cross-process Surface) can reuse the same TextureView Surface host
- * and VirtualDisplayPool.SurfaceLease lifecycle without refactoring DisplayPreviewDialog.
+ * Shizuku mode prefers DIRECT_SURFACE (zero-copy Binder handoff) and falls back seamlessly
+ * to H.264 -> JPEG if unavailable.
  */
 private enum class PreviewTransportMode {
+    DIRECT_SURFACE,
     H264,
     JPEG
+}
+
+private fun PreviewTransportMode.displayLabel(): String = when (this) {
+    PreviewTransportMode.DIRECT_SURFACE -> "Direct"
+    PreviewTransportMode.H264 -> "H.264"
+    PreviewTransportMode.JPEG -> "JPEG"
 }
 
 internal fun computeThumbnailSizeDp(bitmapWidth: Int, bitmapHeight: Int): Pair<Int, Int> = when {
@@ -238,9 +246,18 @@ fun DisplayPreviewDialog(
         hostActivity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
     val meta = rememberAppMeta(task.packageName)
-    var transportMode by remember(task.displayId) { mutableStateOf(PreviewTransportMode.H264) }
+    var transportMode by remember(task.displayId) {
+        mutableStateOf(
+            if (DaemonClient.canUseDirectSurface()) {
+                PreviewTransportMode.DIRECT_SURFACE
+            } else {
+                PreviewTransportMode.H264
+            }
+        )
+    }
     var previewBitmap by remember(task.displayId) { mutableStateOf<Bitmap?>(null) }
-    var h264HasFrame by remember(task.displayId) { mutableStateOf(false) }
+    var surfaceHasFrame by remember(task.displayId) { mutableStateOf(false) }
+    val surfaceFrameTick = remember(task.displayId) { MutableStateFlow(0L) }
     var textureSurface by remember(task.displayId) { mutableStateOf<Surface?>(null) }
     var textureViewRef by remember(task.displayId) { mutableStateOf<TextureView?>(null) }
     var likelyProtected by remember(task.displayId) { mutableStateOf(false) }
@@ -248,7 +265,12 @@ fun DisplayPreviewDialog(
     var displayW by remember(task.displayId) { mutableIntStateOf(0) }
     var displayH by remember(task.displayId) { mutableIntStateOf(0) }
     var displayRotation by remember(task.displayId) { mutableIntStateOf(0) }
+    var directSlotW by remember(task.displayId) { mutableIntStateOf(0) }
+    var directSlotH by remember(task.displayId) { mutableIntStateOf(0) }
     val latestRotation by rememberUpdatedState(displayRotation)
+    val latestSlotW by rememberUpdatedState(directSlotW)
+    val latestSlotH by rememberUpdatedState(directSlotH)
+    val latestTransportMode by rememberUpdatedState(transportMode)
     var latestSeq by remember(task.displayId) { mutableLongStateOf(task.slotFrames) }
     var measuredFps by remember(task.displayId) { mutableIntStateOf(0) }
     var paused by remember(task.displayId) { mutableStateOf(false) }
@@ -334,6 +356,48 @@ fun DisplayPreviewDialog(
     }
 
     LaunchedEffect(task.displayId, transportMode, textureSurface, paused, streamClosed) {
+        if (transportMode != PreviewTransportMode.DIRECT_SURFACE || paused || streamClosed) return@LaunchedEffect
+        val surface = textureSurface ?: return@LaunchedEffect
+        DirectSurfacePreviewPlayer.runSession(
+            displayId = task.displayId,
+            outputSurface = surface,
+            frameTickFlow = surfaceFrameTick,
+            onConfigureBufferSize = { sw, sh ->
+                directSlotW = sw
+                directSlotH = sh
+                textureViewRef?.surfaceTexture?.setDefaultBufferSize(sw, sh)
+            },
+            onHeader = { w, h, rot ->
+                displayW = w
+                displayH = h
+                displayRotation = rot
+            },
+            onOrientationChanged = { w, h, rot ->
+                displayW = w
+                displayH = h
+                displayRotation = rot
+            },
+            onFrameRendered = { seq, fps ->
+                surfaceHasFrame = true
+                slowFirstFrame = false
+                latestSeq = seq
+                measuredFps = fps
+            },
+            onIdle = {
+                measuredFps = 0
+            },
+            onClosed = {
+                measuredFps = 0
+                streamClosed = true
+            },
+            onFallbackToH264 = {
+                measuredFps = 0
+                transportMode = PreviewTransportMode.H264
+            }
+        )
+    }
+
+    LaunchedEffect(task.displayId, transportMode, textureSurface, paused, streamClosed) {
         if (transportMode != PreviewTransportMode.H264 || paused || streamClosed) return@LaunchedEffect
         val surface = textureSurface ?: return@LaunchedEffect
         H264PreviewPlayer.runStream(
@@ -352,7 +416,7 @@ fun DisplayPreviewDialog(
                 displayRotation = rot
             },
             onFrameRendered = { seq, fps ->
-                h264HasFrame = true
+                surfaceHasFrame = true
                 slowFirstFrame = false
                 latestSeq = seq
                 measuredFps = fps
@@ -424,14 +488,15 @@ fun DisplayPreviewDialog(
         }
     }
 
-    LaunchedEffect(task.displayId, transportMode, h264HasFrame, paused, streamClosed) {
+    LaunchedEffect(task.displayId, transportMode, surfaceHasFrame, paused, streamClosed) {
         if (paused || streamClosed) {
             likelyProtected = false
             slowFirstFrame = false
             return@LaunchedEffect
         }
         val frameReady = when (transportMode) {
-            PreviewTransportMode.H264 -> h264HasFrame
+            PreviewTransportMode.DIRECT_SURFACE,
+            PreviewTransportMode.H264 -> surfaceHasFrame
             PreviewTransportMode.JPEG -> previewBitmap != null
         }
         if (!frameReady) {
@@ -440,7 +505,7 @@ fun DisplayPreviewDialog(
             return@LaunchedEffect
         }
         slowFirstFrame = false
-        if (transportMode == PreviewTransportMode.H264) {
+        if (transportMode != PreviewTransportMode.JPEG) {
             delay(600L)
             var consecutiveDark = 0
             while (isActive) {
@@ -480,7 +545,8 @@ fun DisplayPreviewDialog(
     }
 
     val hasFirstFrame = when (transportMode) {
-        PreviewTransportMode.H264 -> h264HasFrame
+        PreviewTransportMode.DIRECT_SURFACE,
+        PreviewTransportMode.H264 -> surfaceHasFrame
         PreviewTransportMode.JPEG -> previewBitmap != null
     }
     val overlayState = resolvePreviewOverlayState(
@@ -845,7 +911,7 @@ fun DisplayPreviewDialog(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            if (transportMode == PreviewTransportMode.H264) {
+                            if (transportMode != PreviewTransportMode.JPEG) {
                                 val texModifier = if (displayW > 0 && displayH > 0 && maxWidth.value > 0f && maxHeight.value > 0f) {
                                     val scale = min(maxWidth.value / displayW.toFloat(), maxHeight.value / displayH.toFloat())
                                     Modifier.size(
@@ -863,12 +929,22 @@ fun DisplayPreviewDialog(
                                             textureViewRef = this
                                             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                                 override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                                                    if (latestTransportMode == PreviewTransportMode.DIRECT_SURFACE
+                                                        && latestSlotW > 0 && latestSlotH > 0
+                                                    ) {
+                                                        st.setDefaultBufferSize(latestSlotW, latestSlotH)
+                                                    }
                                                     applyTextureTransform(this@apply, w, h, latestRotation)
                                                     textureSurface?.release()
                                                     textureSurface = Surface(st)
                                                 }
 
                                                 override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                                                    if (latestTransportMode == PreviewTransportMode.DIRECT_SURFACE
+                                                        && latestSlotW > 0 && latestSlotH > 0
+                                                    ) {
+                                                        st.setDefaultBufferSize(latestSlotW, latestSlotH)
+                                                    }
                                                     applyTextureTransform(this@apply, w, h, latestRotation)
                                                 }
 
@@ -880,6 +956,7 @@ fun DisplayPreviewDialog(
                                                 }
 
                                                 override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+                                                    surfaceFrameTick.value += 1L
                                                 }
                                             }
                                         }
@@ -1093,7 +1170,7 @@ fun DisplayPreviewDialog(
 
                     if (!isFullscreen) {
                         if (displayW > 0 && displayH > 0) {
-                            val transportLabel = if (transportMode == PreviewTransportMode.H264) "H.264" else "JPEG"
+                            val transportLabel = transportMode.displayLabel()
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = (if (measuredFps > 0 && !paused) {
@@ -1379,7 +1456,7 @@ fun DisplayPreviewDialog(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    val transportLabel = if (transportMode == PreviewTransportMode.H264) "H.264" else "JPEG"
+                                    val transportLabel = transportMode.displayLabel()
                                     val metaLine = if (displayW > 0 && displayH > 0) {
                                         val fpsLabel = if (measuredFps > 0 && !paused) "${measuredFps}fps" else "--"
                                         "${displayW}×${displayH} · $fpsLabel · $transportLabel"

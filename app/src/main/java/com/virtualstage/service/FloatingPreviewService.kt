@@ -40,6 +40,7 @@ import com.virtualstage.MainActivity
 import com.virtualstage.R
 import com.virtualstage.daemon.DaemonClient
 import com.virtualstage.receiver.StageNotificationHelper
+import com.virtualstage.ui.DirectSurfacePreviewPlayer
 import com.virtualstage.ui.H264PreviewPlayer
 import com.virtualstage.ui.PointerIdPool
 import com.virtualstage.ui.PreviewCoordinateMapper
@@ -76,11 +77,19 @@ class FloatingPreviewService : Service() {
     private val touchMode = FloatingPreviewTouchMode()
     private val touchInteractive: Boolean
         get() = touchMode.interactive
+    private enum class FloatingTransport {
+        DIRECT_SURFACE,
+        H264,
+        JPEG
+    }
+
     private var displayW = 0
     private var displayH = 0
     private var displayRotation = 0
+    private var directSlotW = 0
+    private var directSlotH = 0
     private var measuredFps = 0
-    private var useJpegFallback = false
+    private var transport = FloatingTransport.H264
 
     private var overlayAdded = false
     private lateinit var layoutParams: WindowManager.LayoutParams
@@ -100,6 +109,7 @@ class FloatingPreviewService : Service() {
     private lateinit var bubbleIconView: ImageView
 
     private val textureSurfaceFlow = MutableStateFlow<Surface?>(null)
+    private val surfaceFrameTick = MutableStateFlow(0L)
     private var streamJob: Job? = null
     private var probeJob: Job? = null
     private var feedbackJob: Job? = null
@@ -144,8 +154,14 @@ class FloatingPreviewService : Service() {
             displayW = 0
             displayH = 0
             displayRotation = 0
+            directSlotW = 0
+            directSlotH = 0
             measuredFps = 0
-            useJpegFallback = false
+            transport = if (DaemonClient.canUseDirectSurface()) {
+                FloatingTransport.DIRECT_SURFACE
+            } else {
+                FloatingTransport.H264
+            }
         }
 
         collapsed = false
@@ -294,12 +310,18 @@ class FloatingPreviewService : Service() {
             isOpaque = false
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                    if (transport == FloatingTransport.DIRECT_SURFACE && directSlotW > 0 && directSlotH > 0) {
+                        st.setDefaultBufferSize(directSlotW, directSlotH)
+                    }
                     applyTextureTransform(this@apply, w, h, displayRotation)
                     textureSurfaceFlow.value?.release()
                     textureSurfaceFlow.value = Surface(st)
                 }
 
                 override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                    if (transport == FloatingTransport.DIRECT_SURFACE && directSlotW > 0 && directSlotH > 0) {
+                        st.setDefaultBufferSize(directSlotW, directSlotH)
+                    }
                     applyTextureTransform(this@apply, w, h, displayRotation)
                 }
 
@@ -310,7 +332,9 @@ class FloatingPreviewService : Service() {
                     return true
                 }
 
-                override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+                    surfaceFrameTick.value += 1L
+                }
             }
         }
 
@@ -943,60 +967,121 @@ class FloatingPreviewService : Service() {
             if (!hasRenderedFrame) {
                 protectedHintView.visibility = View.VISIBLE
             }
+            var consecutiveDark = 0
             while (isActive) {
-                if (!useJpegFallback && hasRenderedFrame && textureView.isAvailable) {
+                if (transport != FloatingTransport.JPEG && hasRenderedFrame && textureView.isAvailable) {
                     val sample = runCatching { textureView.getBitmap(16, 16) }.getOrNull()
                     if (sample != null) {
                         val dark = PreviewFrameAnalyzer.isLikelyProtectedBlackFrame(sample)
                         sample.recycle()
-                        protectedHintView.visibility = if (dark) View.VISIBLE else View.GONE
+                        if (dark) {
+                            consecutiveDark++
+                            if (consecutiveDark >= 2) {
+                                protectedHintView.visibility = View.VISIBLE
+                            }
+                        } else {
+                            consecutiveDark = 0
+                            protectedHintView.visibility = View.GONE
+                        }
                     }
                 }
-                delay(2500L)
+                delay(1500L)
             }
         }
 
         streamJob = serviceScope.launch {
-            if (!useJpegFallback) {
+            if (transport != FloatingTransport.JPEG) {
                 textureView.visibility = View.VISIBLE
                 jpegView.visibility = View.GONE
                 val surface = textureSurfaceFlow.filterNotNull().first()
-                H264PreviewPlayer.runStream(
-                    displayId = displayId,
-                    outputSurface = surface,
-                    maxEdge = 1280,
-                    bitrateKbps = 5500,
-                    targetFps = 30,
-                    onHeader = { w, h ->
-                        displayW = w
-                        displayH = h
-                        updateViewportDimensions()
-                    },
-                    onOrientationChanged = { w, h, rot ->
-                        displayW = w
-                        displayH = h
-                        displayRotation = rot
-                        updateViewportDimensions()
-                        applyTextureTransform(textureView, textureView.width, textureView.height, rot)
-                    },
-                    onFrameRendered = { _, fps ->
-                        hasRenderedFrame = true
-                        loadingSpinner.visibility = View.GONE
-                        measuredFps = fps
-                        updateHeaderTexts()
-                    },
-                    onIdle = {
-                        measuredFps = 0
-                        updateHeaderTexts()
-                    },
-                    onClosed = {
-                        stopSelf()
-                    },
-                    onFallbackToJpeg = {
-                        useJpegFallback = true
-                        startJpegStream()
+
+                if (transport == FloatingTransport.DIRECT_SURFACE) {
+                    var fallbackToH264 = false
+                    DirectSurfacePreviewPlayer.runSession(
+                        displayId = displayId,
+                        outputSurface = surface,
+                        frameTickFlow = surfaceFrameTick,
+                        onConfigureBufferSize = { sw, sh ->
+                            directSlotW = sw
+                            directSlotH = sh
+                            textureView.surfaceTexture?.setDefaultBufferSize(sw, sh)
+                        },
+                        onHeader = { w, h, rot ->
+                            displayW = w
+                            displayH = h
+                            displayRotation = rot
+                            updateViewportDimensions()
+                            applyTextureTransform(textureView, textureView.width, textureView.height, rot)
+                        },
+                        onOrientationChanged = { w, h, rot ->
+                            displayW = w
+                            displayH = h
+                            displayRotation = rot
+                            updateViewportDimensions()
+                            applyTextureTransform(textureView, textureView.width, textureView.height, rot)
+                        },
+                        onFrameRendered = { _, fps ->
+                            hasRenderedFrame = true
+                            loadingSpinner.visibility = View.GONE
+                            measuredFps = fps
+                            updateHeaderTexts()
+                        },
+                        onIdle = {
+                            measuredFps = 0
+                            updateHeaderTexts()
+                        },
+                        onClosed = {
+                            stopSelf()
+                        },
+                        onFallbackToH264 = {
+                            fallbackToH264 = true
+                            measuredFps = 0
+                            transport = FloatingTransport.H264
+                        }
+                    )
+                    if (!fallbackToH264 || !isActive) {
+                        return@launch
                     }
-                )
+                }
+
+                if (transport == FloatingTransport.H264) {
+                    H264PreviewPlayer.runStream(
+                        displayId = displayId,
+                        outputSurface = surface,
+                        maxEdge = 1280,
+                        bitrateKbps = 5500,
+                        targetFps = 30,
+                        onHeader = { w, h ->
+                            displayW = w
+                            displayH = h
+                            updateViewportDimensions()
+                        },
+                        onOrientationChanged = { w, h, rot ->
+                            displayW = w
+                            displayH = h
+                            displayRotation = rot
+                            updateViewportDimensions()
+                            applyTextureTransform(textureView, textureView.width, textureView.height, rot)
+                        },
+                        onFrameRendered = { _, fps ->
+                            hasRenderedFrame = true
+                            loadingSpinner.visibility = View.GONE
+                            measuredFps = fps
+                            updateHeaderTexts()
+                        },
+                        onIdle = {
+                            measuredFps = 0
+                            updateHeaderTexts()
+                        },
+                        onClosed = {
+                            stopSelf()
+                        },
+                        onFallbackToJpeg = {
+                            transport = FloatingTransport.JPEG
+                            startJpegStream()
+                        }
+                    )
+                }
             } else {
                 startJpegStream()
             }
