@@ -280,6 +280,7 @@
     <string name="floating_touch_on_badge">Touch</string>
     <string name="floating_hint_touch_on">Touch ON · Drag bar to move, corners to resize</string>
     <string name="floating_hint_touch_off">Drag mode · Drag corners to resize, double-tap to return</string>
+    <string name="floating_release_for_fullscreen">Release for fullscreen preview</string>
 
     <string name="rule_persistent_notif_title">Ongoing Control Notification</string>
     <string name="rule_persistent_notif_desc">Show live stats and quick controls in an ongoing notification while apps are staged.</string>

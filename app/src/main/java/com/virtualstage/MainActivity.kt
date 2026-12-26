@@ -2,6 +2,7 @@ package com.virtualstage
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.database.ContentObserver
 import android.os.Build
 import android.os.Bundle
@@ -94,7 +95,17 @@ private enum class DestinationLayout {
     BottomBar
 }
 
+data class PendingFullscreenPreviewRequest(
+    val requestId: Long,
+    val taskId: Int,
+    val displayId: Int,
+    val packageName: String
+)
+
 class MainActivity : ComponentActivity() {
+
+    private val pendingFullscreenRequest = mutableStateOf<PendingFullscreenPreviewRequest?>(null)
+    private var nextFullscreenReqId = 1L
 
     override fun attachBaseContext(newBase: Context) {
         val tag = ThemeSettings.readLanguageTag(newBase)
@@ -109,17 +120,79 @@ class MainActivity : ComponentActivity() {
         ThemeSettings.load(this)
         AppLocaleHelper.syncDefaultLocale(ThemeSettings.languageTag)
         super.onCreate(savedInstanceState)
+        consumeLaunchIntent(intent)
         setContent {
             VirtualStageTheme {
-                VirtualStageScreen()
+                VirtualStageScreen(
+                    pendingFullscreenRequest = pendingFullscreenRequest.value,
+                    onConsumeFullscreenRequest = { pendingFullscreenRequest.value = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeLaunchIntent(intent)
+    }
+
+    private fun consumeLaunchIntent(launchIntent: Intent?) {
+        val req = parseFullscreenPreviewRequest(launchIntent, nextFullscreenReqId) ?: return
+        nextFullscreenReqId++
+        pendingFullscreenRequest.value = req
+        launchIntent?.action = null
+        launchIntent?.removeExtra(EXTRA_PREVIEW_TASK_ID)
+        launchIntent?.removeExtra(EXTRA_PREVIEW_DISPLAY_ID)
+        launchIntent?.removeExtra(EXTRA_PREVIEW_PACKAGE_NAME)
+    }
+
+    companion object {
+        const val ACTION_OPEN_FULLSCREEN_PREVIEW = "com.virtualstage.ACTION_OPEN_FULLSCREEN_PREVIEW"
+        private const val EXTRA_PREVIEW_TASK_ID = "preview_task_id"
+        private const val EXTRA_PREVIEW_DISPLAY_ID = "preview_display_id"
+        private const val EXTRA_PREVIEW_PACKAGE_NAME = "preview_package_name"
+
+        fun buildOpenFullscreenPreviewIntent(
+            context: Context,
+            taskId: Int,
+            displayId: Int,
+            packageName: String
+        ): Intent = Intent(context, MainActivity::class.java).apply {
+            action = ACTION_OPEN_FULLSCREEN_PREVIEW
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_PREVIEW_TASK_ID, taskId)
+            putExtra(EXTRA_PREVIEW_DISPLAY_ID, displayId)
+            putExtra(EXTRA_PREVIEW_PACKAGE_NAME, packageName)
+        }
+
+        internal fun parseFullscreenPreviewRequest(
+            intent: Intent?,
+            requestId: Long
+        ): PendingFullscreenPreviewRequest? {
+            if (intent?.action != ACTION_OPEN_FULLSCREEN_PREVIEW) return null
+            val taskId = intent.getIntExtra(EXTRA_PREVIEW_TASK_ID, -1)
+            val displayId = intent.getIntExtra(EXTRA_PREVIEW_DISPLAY_ID, -1)
+            if (taskId <= 0 || displayId <= 0) return null
+            return PendingFullscreenPreviewRequest(
+                requestId = requestId,
+                taskId = taskId,
+                displayId = displayId,
+                packageName = intent.getStringExtra(EXTRA_PREVIEW_PACKAGE_NAME).orEmpty()
+            )
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun VirtualStageScreen(vm: MainViewModel = viewModel()) {
+private fun VirtualStageScreen(
+    pendingFullscreenRequest: PendingFullscreenPreviewRequest? = null,
+    onConsumeFullscreenRequest: () -> Unit = {},
+    vm: MainViewModel = viewModel()
+) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -152,6 +225,14 @@ private fun VirtualStageScreen(vm: MainViewModel = viewModel()) {
     var programmaticTarget by remember { mutableStateOf<Int?>(null) }
     val latestActiveTab by rememberUpdatedState(activeTab)
     val tabScrollSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+
+    LaunchedEffect(pendingFullscreenRequest?.requestId) {
+        if (pendingFullscreenRequest != null) {
+            showDiagnostics = false
+            showDiagnosticLogs = false
+            activeTab = MainTab.CONSOLE
+        }
+    }
 
     LaunchedEffect(activeTab) {
         val target = activeTab.ordinal
@@ -317,7 +398,9 @@ private fun VirtualStageScreen(vm: MainViewModel = viewModel()) {
                             onResumeTask = vm::resumeStagedTask,
                             onToggleTaskMute = vm::toggleTaskMute,
                             onClearSessionHistory = vm::clearSessionHistory,
-                            onOpenDiagnostics = { showDiagnostics = true }
+                            onOpenDiagnostics = { showDiagnostics = true },
+                            pendingFullscreenRequest = pendingFullscreenRequest,
+                            onConsumeFullscreenRequest = onConsumeFullscreenRequest
                         )
 
                         MainTab.APPS -> AppsTab(

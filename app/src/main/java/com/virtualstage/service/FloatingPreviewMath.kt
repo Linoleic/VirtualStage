@@ -1,5 +1,6 @@
 package com.virtualstage.service
 
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -27,7 +28,8 @@ data class WindowPos(val x: Int, val y: Int)
 data class FreeformResizeResult(
     val box: BoxSizePx,
     val windowX: Int,
-    val shortEdgeDp: Float
+    val shortEdgeDp: Float,
+    val overDragDp: Float = 0f
 )
 
 object FloatingPreviewMath {
@@ -36,6 +38,8 @@ object FloatingPreviewMath {
     const val DEFAULT_SHORT_EDGE_DP = 196f
     const val MAX_WIDTH_FRACTION = 0.88f
     const val MAX_HEIGHT_FRACTION = 0.72f
+    const val FULLSCREEN_OVERDRAG_ENTER_DP = 32f
+    const val FULLSCREEN_OVERDRAG_EXIT_DP = 18f
 
     fun computeVideoBoxPx(
         displayW: Int,
@@ -128,6 +132,9 @@ object FloatingPreviewMath {
             topBarPx = topBarPx
         )
         val effectiveShortDp = min(newBox.width, newBox.height) / safeDensity
+        val candidateDiagPx = hypot(sw, sh) * scale
+        val clampedDiagPx = hypot(newBox.width.toFloat(), newBox.height.toFloat())
+        val overDragDp = ((candidateDiagPx - clampedDiagPx) / safeDensity).coerceAtLeast(0f)
         val rawX = if (corner == ResizeCorner.BOTTOM_RIGHT) {
             startX
         } else {
@@ -137,8 +144,18 @@ object FloatingPreviewMath {
         return FreeformResizeResult(
             box = newBox,
             windowX = rawX.coerceIn(marginPx, maxX),
-            shortEdgeDp = effectiveShortDp
+            shortEdgeDp = effectiveShortDp,
+            overDragDp = overDragDp
         )
+    }
+
+    fun resolveFullscreenArmed(currentlyArmed: Boolean, overDragDp: Float): Boolean {
+        if (!overDragDp.isFinite()) return false
+        return if (currentlyArmed) {
+            overDragDp >= FULLSCREEN_OVERDRAG_EXIT_DP
+        } else {
+            overDragDp >= FULLSCREEN_OVERDRAG_ENTER_DP
+        }
     }
 
     fun clampWindowPosition(

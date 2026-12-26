@@ -20,6 +20,7 @@ import android.provider.Settings
 import android.text.TextUtils
 import android.view.GestureDetector
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
@@ -35,6 +36,7 @@ import android.widget.TextView
 import androidx.annotation.DrawableRes
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.virtualstage.MainActivity
 import com.virtualstage.R
 import com.virtualstage.daemon.DaemonClient
 import com.virtualstage.receiver.StageNotificationHelper
@@ -536,12 +538,12 @@ class FloatingPreviewService : Service() {
         }
     }
 
-    private fun updateCardBorder(resizing: Boolean = false) {
+    private fun updateCardBorder(resizing: Boolean = false, fullscreenArmed: Boolean = false) {
         if (!::cardBackground.isInitialized) return
-        if (touchInteractive || resizing) {
-            cardBackground.setStroke(dp(2), 0xFF64B5F6.toInt())
-        } else {
-            cardBackground.setStroke(dp(1), 0x44FFFFFF)
+        when {
+            fullscreenArmed -> cardBackground.setStroke(dp(3), 0xFF4CAF50.toInt())
+            touchInteractive || resizing -> cardBackground.setStroke(dp(2), 0xFF64B5F6.toInt())
+            else -> cardBackground.setStroke(dp(1), 0x44FFFFFF)
         }
     }
 
@@ -652,6 +654,8 @@ class FloatingPreviewService : Service() {
         var downRawX = 0f
         var downRawY = 0f
         var startX = 0
+        var startShortEdgeDp = currentShortEdgeDp
+        var fullscreenArmed = false
         var startBox = BoxSizePx(dp(196), dp(348))
         handle.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
@@ -659,12 +663,14 @@ class FloatingPreviewService : Service() {
                     downRawX = ev.rawX
                     downRawY = ev.rawY
                     startX = layoutParams.x
+                    startShortEdgeDp = currentShortEdgeDp
+                    fullscreenArmed = false
                     startBox = BoxSizePx(
                         viewport.width.coerceAtLeast(dp(112)),
                         viewport.height.coerceAtLeast(dp(112))
                     )
                     handle.setActive(true)
-                    updateCardBorder(resizing = true)
+                    updateCardBorder(resizing = true, fullscreenArmed = false)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -683,6 +689,14 @@ class FloatingPreviewService : Service() {
                         topBarPx = dp(35),
                         marginPx = dp(8)
                     )
+                    val nextArmed = FloatingPreviewMath.resolveFullscreenArmed(fullscreenArmed, res.overDragDp)
+                    if (nextArmed != fullscreenArmed) {
+                        fullscreenArmed = nextArmed
+                        handle.performHapticFeedback(
+                            if (nextArmed) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CLOCK_TICK
+                        )
+                        updateCardBorder(resizing = true, fullscreenArmed = fullscreenArmed)
+                    }
                     currentShortEdgeDp = res.shortEdgeDp
                     viewport.layoutParams = LinearLayout.LayoutParams(res.box.width, res.box.height).apply {
                         gravity = Gravity.CENTER_HORIZONTAL
@@ -693,22 +707,40 @@ class FloatingPreviewService : Service() {
                     if (overlayAdded) {
                         windowManager.updateViewLayout(rootContainer, layoutParams)
                     }
-                    showFeedbackPill(
-                        "${(res.box.width / density).toInt()}×${(res.box.height / density).toInt()} dp",
-                        autoHideMs = 0L
-                    )
+                    val pillText = if (fullscreenArmed) {
+                        getString(R.string.floating_release_for_fullscreen)
+                    } else {
+                        "${(res.box.width / density).toInt()}×${(res.box.height / density).toInt()} dp"
+                    }
+                    showFeedbackPill(pillText, autoHideMs = 0L)
                     true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                MotionEvent.ACTION_UP -> {
                     handle.setActive(false)
-                    updateCardBorder(resizing = false)
-                    saveWindowPrefs()
-                    feedbackJob?.cancel()
-                    feedbackJob = serviceScope.launch {
-                        delay(900L)
-                        if (::feedbackPillView.isInitialized) {
-                            feedbackPillView.visibility = View.GONE
+                    updateCardBorder(resizing = false, fullscreenArmed = false)
+                    if (fullscreenArmed) {
+                        fullscreenArmed = false
+                        currentShortEdgeDp = startShortEdgeDp
+                        expandToFullscreenPreview()
+                    } else {
+                        saveWindowPrefs()
+                        feedbackJob?.cancel()
+                        feedbackJob = serviceScope.launch {
+                            delay(900L)
+                            if (::feedbackPillView.isInitialized) {
+                                feedbackPillView.visibility = View.GONE
+                            }
                         }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    fullscreenArmed = false
+                    handle.setActive(false)
+                    updateCardBorder(resizing = false, fullscreenArmed = false)
+                    feedbackJob?.cancel()
+                    if (::feedbackPillView.isInitialized) {
+                        feedbackPillView.visibility = View.GONE
                     }
                     true
                 }
@@ -1026,6 +1058,23 @@ class FloatingPreviewService : Service() {
         if (::protectedHintView.isInitialized) {
             protectedHintView.visibility = View.GONE
         }
+    }
+
+    private fun expandToFullscreenPreview() {
+        val targetTaskId = taskId
+        val targetDisplayId = displayId
+        val targetPkg = packageNameTarget
+        stopStreamAndInput()
+        if (targetTaskId > 0 && targetDisplayId > 0) {
+            val intent = MainActivity.buildOpenFullscreenPreviewIntent(
+                context = this,
+                taskId = targetTaskId,
+                displayId = targetDisplayId,
+                packageName = targetPkg
+            )
+            runCatching { startActivity(intent) }
+        }
+        stopSelf()
     }
 
     private fun returnToMainDisplay() {

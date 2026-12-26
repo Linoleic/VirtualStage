@@ -220,7 +220,8 @@ fun DisplayPreviewDialog(
     onUnstageTask: (Int) -> Unit,
     onPopOutFloating: (() -> Unit)? = null,
     onResumeTask: ((Int, Int) -> Unit)? = null,
-    onEndStagingTask: ((Int) -> Unit)? = null
+    onEndStagingTask: ((Int) -> Unit)? = null,
+    initialFullscreenOverride: Boolean? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -246,7 +247,9 @@ fun DisplayPreviewDialog(
     var streamClosed by remember(task.displayId) { mutableStateOf(false) }
     var previewSize by remember(task.displayId) { mutableStateOf(IntSize.Zero) }
     var fullscreenByDefault by remember { mutableStateOf(PreviewPreferences.fullscreenByDefault(context)) }
-    var isFullscreen by remember(task.displayId) { mutableStateOf(fullscreenByDefault) }
+    var isFullscreen by remember(task.displayId, initialFullscreenOverride) {
+        mutableStateOf(initialFullscreenOverride ?: fullscreenByDefault)
+    }
     var showMoreMenu by remember(task.displayId) { mutableStateOf(false) }
     var resumingTask by remember(task.displayId) { mutableStateOf(false) }
     var controlsExpanded by remember(task.displayId) { mutableStateOf(false) }

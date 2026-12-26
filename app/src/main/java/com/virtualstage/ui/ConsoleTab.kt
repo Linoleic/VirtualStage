@@ -62,6 +62,7 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.virtualstage.BuildConfig
+import com.virtualstage.PendingFullscreenPreviewRequest
 import com.virtualstage.R
 import com.virtualstage.model.BackendMode
 import com.virtualstage.model.DaemonStatus
@@ -117,13 +119,36 @@ fun ConsoleTab(
     onResumeTask: (Int, Int) -> Unit = { _, _ -> },
     onToggleTaskMute: (Int, Boolean) -> Unit,
     onClearSessionHistory: () -> Unit,
-    onOpenDiagnostics: () -> Unit
+    onOpenDiagnostics: () -> Unit,
+    pendingFullscreenRequest: PendingFullscreenPreviewRequest? = null,
+    onConsumeFullscreenRequest: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val floatingDisplayId by FloatingPreviewService.activeDisplayId.collectAsState()
     var previewTask by remember { mutableStateOf<StagedTaskInfo?>(null) }
+    var previewForceFullscreen by remember { mutableStateOf(false) }
     var showHistoryDialog by remember { mutableStateOf(false) }
     var showClearHistoryConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pendingFullscreenRequest?.requestId) {
+        val req = pendingFullscreenRequest ?: return@LaunchedEffect
+        if (floatingDisplayId != null) {
+            FloatingPreviewService.stop(context)
+        }
+        val target = daemonStatus.stagedTasks.firstOrNull {
+            it.displayId == req.displayId || it.taskId == req.taskId
+        } ?: StagedTaskInfo(
+            taskId = req.taskId,
+            packageName = req.packageName,
+            topActivity = "",
+            displayId = req.displayId,
+            visible = true,
+            isRunning = true
+        )
+        previewForceFullscreen = true
+        previewTask = target
+        onConsumeFullscreenRequest()
+    }
 
     val launchFloatingForTask: (StagedTaskInfo, String) -> Unit = { task, label ->
         if (floatingDisplayId == task.displayId) {
@@ -144,6 +169,7 @@ fun ConsoleTab(
         if (floatingDisplayId != null) {
             FloatingPreviewService.stop(context)
         }
+        previewForceFullscreen = false
         previewTask = task
     }
 
@@ -154,14 +180,19 @@ fun ConsoleTab(
         val activeLabel = rememberAppMeta(activePreviewTask.packageName).label
         DisplayPreviewDialog(
             task = activePreviewTask,
-            onDismiss = { previewTask = null },
+            onDismiss = {
+                previewForceFullscreen = false
+                previewTask = null
+            },
             onUnstageTask = { tid -> onUnstageTask(tid, true) },
             onPopOutFloating = {
+                previewForceFullscreen = false
                 previewTask = null
                 launchFloatingForTask(activePreviewTask, activeLabel)
             },
             onResumeTask = onResumeTask,
-            onEndStagingTask = { tid -> onUnstageTask(tid, false) }
+            onEndStagingTask = { tid -> onUnstageTask(tid, false) },
+            initialFullscreenOverride = if (previewForceFullscreen) true else null
         )
     }
 
