@@ -10,6 +10,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.system.StructTimeval
 import android.util.Log
+import android.view.Surface
 import com.virtualstage.BuildConfig
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -230,6 +231,49 @@ internal object ShizukuBridge {
             svc.executeCommand(cmd)
         } catch (t: Throwable) {
             Log.d(TAG, "Shizuku executeCommand('$cmd') failed: ${t.message}")
+            if (svc.asBinder().isBinderAlive.not()) {
+                synchronized(bindLock) { userService = null }
+                refreshStatus()
+            }
+            null
+        }
+    }
+
+    fun attachPreviewSurface(displayId: Int, surface: Surface, deathToken: IBinder): DirectSurfaceState {
+        val svc = userService
+        if (svc == null || !svc.asBinder().isBinderAlive) {
+            return DirectSurfaceState(ok = false, active = false, error = "Shizuku UserService not bound")
+        }
+        return try {
+            val raw = svc.attachPreviewSurface(displayId, surface, deathToken)
+            parseDirectSurfaceState(raw)
+        } catch (t: Throwable) {
+            Log.d(TAG, "Shizuku attachPreviewSurface D#$displayId failed: ${t.message}")
+            if (svc.asBinder().isBinderAlive.not()) {
+                synchronized(bindLock) { userService = null }
+                refreshStatus()
+            }
+            DirectSurfaceState(ok = false, active = false, error = t.message ?: t.javaClass.simpleName)
+        }
+    }
+
+    fun detachPreviewSurface(displayId: Int, deathToken: IBinder) {
+        val svc = userService
+        if (svc == null || !svc.asBinder().isBinderAlive) return
+        try {
+            svc.detachPreviewSurface(displayId, deathToken)
+        } catch (t: Throwable) {
+            Log.d(TAG, "Shizuku detachPreviewSurface D#$displayId failed: ${t.message}")
+        }
+    }
+
+    fun queryPreviewSurfaceState(displayId: Int, deathToken: IBinder?): DirectSurfaceState? {
+        val svc = userService
+        if (svc == null || !svc.asBinder().isBinderAlive) return null
+        return try {
+            parseDirectSurfaceState(svc.queryPreviewSurfaceState(displayId, deathToken))
+        } catch (t: Throwable) {
+            Log.d(TAG, "Shizuku queryPreviewSurfaceState D#$displayId failed: ${t.message}")
             if (svc.asBinder().isBinderAlive.not()) {
                 synchronized(bindLock) { userService = null }
                 refreshStatus()

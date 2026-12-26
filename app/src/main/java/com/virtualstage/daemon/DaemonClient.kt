@@ -6,8 +6,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
+import android.os.Binder
+import android.os.Process
 import android.provider.Settings
 import android.util.Log
+import android.view.Surface
 import com.virtualstage.model.BackendMode
 import com.virtualstage.model.DaemonLoopbackAuth
 import com.virtualstage.model.DaemonStatus
@@ -137,6 +140,68 @@ internal object DaemonClient {
     }
 
     fun activeTransportName(): String = lastTransport
+
+    fun canUseDirectSurface(): Boolean = when (preferredBackendMode) {
+        BackendMode.SHIZUKU -> ShizukuBridge.isBound()
+        BackendMode.ROOT_LSPOSED -> true
+        BackendMode.AUTO -> true
+    }
+
+    fun peekDirectPreviewSurfaceGeometry(displayId: Int): DirectSurfaceState? {
+        return if (shouldUseShizuku() && ShizukuBridge.isBound()) {
+            ShizukuBridge.queryPreviewSurfaceState(displayId, null)
+        } else {
+            sendCommand("DIRECT_SURFACE_QUERY $displayId")?.let(::parseDirectSurfaceState)
+        }
+    }
+
+    fun attachDirectPreviewSurface(
+        displayId: Int,
+        surface: Surface
+    ): Pair<DirectSurfaceState, DirectSurfaceHandle?> {
+        val deathToken = Binder()
+        return if (shouldUseShizuku() && ShizukuBridge.isBound()) {
+            val st = ShizukuBridge.attachPreviewSurface(displayId, surface, deathToken)
+            val handle = if (st.ok) DirectSurfaceHandle(viaShizuku = true, deathToken = deathToken) else null
+            st to handle
+        } else {
+            val nonce = DirectSurfaceProvider.registerPendingSurface(displayId, surface, deathToken)
+            val userId = Process.myUid() / 100000
+            val raw = try {
+                sendCommand("DIRECT_SURFACE_ATTACH $displayId $nonce $userId")
+            } finally {
+                DirectSurfaceProvider.cancelPendingSurface(nonce)
+            }
+            val st = parseDirectSurfaceState(raw)
+            val handle = if (st.ok) {
+                DirectSurfaceHandle(viaShizuku = false, deathToken = deathToken, rootNonce = nonce)
+            } else {
+                null
+            }
+            st to handle
+        }
+    }
+
+    fun detachDirectPreviewSurface(displayId: Int, handle: DirectSurfaceHandle) {
+        if (handle.viaShizuku) {
+            ShizukuBridge.detachPreviewSurface(displayId, handle.deathToken)
+        } else if (handle.rootNonce != null) {
+            sendCommand("DIRECT_SURFACE_DETACH $displayId ${handle.rootNonce}")
+        }
+    }
+
+    fun queryDirectPreviewSurfaceState(
+        displayId: Int,
+        handle: DirectSurfaceHandle
+    ): DirectSurfaceState? {
+        return if (handle.viaShizuku) {
+            ShizukuBridge.queryPreviewSurfaceState(displayId, handle.deathToken)
+        } else if (handle.rootNonce != null) {
+            sendCommand("DIRECT_SURFACE_QUERY $displayId ${handle.rootNonce}")?.let(::parseDirectSurfaceState)
+        } else {
+            null
+        }
+    }
 
     private fun shouldUseShizuku(): Boolean {
         return when (preferredBackendMode) {

@@ -13,11 +13,13 @@ import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
 import android.os.BatteryManager;
 import android.os.Bundle;
+import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Process;
 import android.system.Os;
 import android.util.Log;
+import android.view.Surface;
 import com.virtualstage.model.DaemonLoopbackAuth;
 import com.virtualstage.model.LoopbackEndpoint;
 import com.virtualstage.model.StageConfig;
@@ -44,6 +46,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
@@ -81,6 +84,8 @@ public final class StageDaemon {
     private final VirtualDisplayPool displayPool;
     private final FrameCaptureService captureService;
     private final H264PreviewService h264Service;
+    private final DirectSurfaceLeaseManager directSurfaceManager;
+    private final ConcurrentHashMap<String, IBinder> rootDirectSurfaceTokens = new ConcurrentHashMap<>();
     private final InputInjectionService inputService;
     private final DaemonSettingsBridge settingsBridge;
     private final StagedAudioMuteManager muteManager;
@@ -133,6 +138,7 @@ public final class StageDaemon {
         this.displayPool = new VirtualDisplayPool(displayManager, powerManager);
         this.captureService = new FrameCaptureService(displayPool, running);
         this.h264Service = new H264PreviewService(displayPool, running);
+        this.directSurfaceManager = new DirectSurfaceLeaseManager(createDirectSurfaceBackend());
         this.inputService = new InputInjectionService(displayPool, running);
         this.settingsBridge = new DaemonSettingsBridge(
                 ctx,
@@ -150,6 +156,171 @@ public final class StageDaemon {
         this.muteManager.recoverStaleMutes(Collections.emptySet());
         refreshAppUid();
         this.virtualAdbServer.reconfigure(readConfig());
+    }
+
+    private DirectSurfaceLeaseManager.SurfaceLeaseBackend createDirectSurfaceBackend() {
+        return new DirectSurfaceLeaseManager.SurfaceLeaseBackend() {
+            @Override
+            public DirectSurfaceLeaseManager.AttachHandle attach(int displayId, Surface surface) {
+                VirtualDisplayPool.SurfaceLease lease = displayPool.attachPreviewSurface(displayId, surface);
+                if (lease == null) {
+                    return null;
+                }
+                VirtualDisplayPool.StageSlot slot = displayPool.findSlotByDisplayId(displayId);
+                if (slot == null || slot.frameHolder.released) {
+                    displayPool.detachPreviewSurface(lease);
+                    return null;
+                }
+                VirtualDisplayPool.DisplayGeometry geo = displayPool.queryDisplayGeometry(slot);
+                return new DirectSurfaceLeaseManager.AttachHandle(
+                        lease,
+                        new DirectSurfaceLeaseManager.Geometry(
+                                geo.logicalWidth,
+                                geo.logicalHeight,
+                                geo.rotation,
+                                slot.width,
+                                slot.height
+                        )
+                );
+            }
+
+            @Override
+            public boolean isLeaseActive(Object leaseHandle) {
+                return leaseHandle instanceof VirtualDisplayPool.SurfaceLease
+                        && displayPool.isLeaseActive((VirtualDisplayPool.SurfaceLease) leaseHandle);
+            }
+
+            @Override
+            public void detach(Object leaseHandle) {
+                if (leaseHandle instanceof VirtualDisplayPool.SurfaceLease) {
+                    displayPool.detachPreviewSurface((VirtualDisplayPool.SurfaceLease) leaseHandle);
+                }
+            }
+
+            @Override
+            public DirectSurfaceLeaseManager.Geometry queryGeometry(int displayId) {
+                VirtualDisplayPool.StageSlot slot = displayPool.findSlotByDisplayId(displayId);
+                if (slot == null || slot.frameHolder.released) {
+                    return null;
+                }
+                VirtualDisplayPool.DisplayGeometry geo = displayPool.queryDisplayGeometry(slot);
+                return new DirectSurfaceLeaseManager.Geometry(
+                        geo.logicalWidth,
+                        geo.logicalHeight,
+                        geo.rotation,
+                        slot.width,
+                        slot.height
+                );
+            }
+        };
+    }
+
+    String attachDirectPreviewSurface(int displayId, Surface surface, IBinder deathToken) {
+        return attachDirectPreviewSurface(displayId, surface, deathToken, null);
+    }
+
+    private String attachDirectPreviewSurface(
+            int displayId,
+            Surface surface,
+            IBinder deathToken,
+            Runnable extraCleanup
+    ) {
+        Runnable releaseSurface = () -> {
+            if (extraCleanup != null) {
+                try {
+                    extraCleanup.run();
+                } catch (Throwable ignored) {
+                }
+            }
+            try {
+                if (surface != null) surface.release();
+            } catch (Throwable ignored) {
+            }
+        };
+        DirectSurfaceLeaseManager.AttachResult res = directSurfaceManager.attach(
+                displayId,
+                surface,
+                surface != null && surface.isValid(),
+                deathToken,
+                releaseSurface
+        );
+        try {
+            if (!res.ok || res.geometry == null) {
+                return new JSONObject()
+                        .put("ok", false)
+                        .put("active", false)
+                        .put("error", res.error)
+                        .toString();
+            }
+            Log.i(TAG, "PREVIEW_DIRECT started D#" + displayId
+                    + " logical=" + res.geometry.logicalWidth + "x" + res.geometry.logicalHeight
+                    + " slot=" + res.geometry.slotWidth + "x" + res.geometry.slotHeight
+                    + " rot=" + res.geometry.rotation);
+            return new JSONObject()
+                    .put("ok", true)
+                    .put("active", true)
+                    .put("displayId", displayId)
+                    .put("logicalWidth", res.geometry.logicalWidth)
+                    .put("logicalHeight", res.geometry.logicalHeight)
+                    .put("rotation", res.geometry.rotation)
+                    .put("slotWidth", res.geometry.slotWidth)
+                    .put("slotHeight", res.geometry.slotHeight)
+                    .toString();
+        } catch (Throwable t) {
+            return errorJson(t.getMessage());
+        }
+    }
+
+    void detachDirectPreviewSurface(int displayId, IBinder deathToken) {
+        if (directSurfaceManager.detach(displayId, deathToken)) {
+            Log.i(TAG, "PREVIEW_DIRECT stopped D#" + displayId);
+        }
+    }
+
+    String queryDirectPreviewSurfaceState(int displayId, IBinder deathToken) {
+        if (deathToken == null) {
+            DirectSurfaceLeaseManager.Geometry geo = directSurfaceManager.querySlotGeometry(displayId);
+            try {
+                if (geo == null) {
+                    return new JSONObject()
+                            .put("ok", false)
+                            .put("active", false)
+                            .put("error", "display unavailable")
+                            .toString();
+                }
+                return new JSONObject()
+                        .put("ok", true)
+                        .put("active", false)
+                        .put("logicalWidth", geo.logicalWidth)
+                        .put("logicalHeight", geo.logicalHeight)
+                        .put("rotation", geo.rotation)
+                        .put("slotWidth", geo.slotWidth)
+                        .put("slotHeight", geo.slotHeight)
+                        .toString();
+            } catch (Throwable t) {
+                return errorJson(t.getMessage());
+            }
+        }
+        DirectSurfaceLeaseManager.QueryResult res = directSurfaceManager.queryState(displayId, deathToken);
+        try {
+            if (!res.active || res.geometry == null) {
+                return new JSONObject()
+                        .put("ok", true)
+                        .put("active", false)
+                        .toString();
+            }
+            return new JSONObject()
+                    .put("ok", true)
+                    .put("active", true)
+                    .put("logicalWidth", res.geometry.logicalWidth)
+                    .put("logicalHeight", res.geometry.logicalHeight)
+                    .put("rotation", res.geometry.rotation)
+                    .put("slotWidth", res.geometry.slotWidth)
+                    .put("slotHeight", res.geometry.slotHeight)
+                    .toString();
+        } catch (Throwable t) {
+            return errorJson(t.getMessage());
+        }
     }
 
     private VirtualAdbCommandRouter.BridgeBackend createBridgeBackend() {
@@ -774,6 +945,8 @@ public final class StageDaemon {
 
     void shutdownForService() {
         virtualAdbServer.shutdown();
+        directSurfaceManager.releaseAll();
+        rootDirectSurfaceTokens.clear();
         displayPool.unpinAllBridgeSlots();
         unstageAllTasks("shutdown");
         displayPool.releaseAll();
@@ -949,6 +1122,88 @@ public final class StageDaemon {
                     int rot = displayPool.toggleDisplayRotation(did);
                     return new JSONObject().put("ok", rot >= 0).put("displayId", did).put("rotation", rot).toString();
                 }
+                case "DIRECT_SURFACE_ATTACH": {
+                    String[] dsParts = cmdLine.split("\\s+");
+                    if (dsParts.length < 3) return errorJson("missing DIRECT_SURFACE_ATTACH args");
+                    int did = Integer.parseInt(dsParts[1]);
+                    String nonce = dsParts[2].trim();
+                    if (did <= 0 || nonce.isEmpty() || nonce.length() > 64) {
+                        return errorJson("invalid DIRECT_SURFACE_ATTACH args");
+                    }
+                    int userId = 0;
+                    if (dsParts.length >= 4) {
+                        userId = Math.max(0, Integer.parseInt(dsParts[3]));
+                    }
+                    Bundle result = ExternalProviderCaller.call(
+                            systemContext,
+                            APP_PACKAGE + DirectSurfaceProvider.AUTHORITY_SUFFIX,
+                            userId,
+                            DirectSurfaceProvider.METHOD_TAKE_SURFACE,
+                            nonce,
+                            null
+                    );
+                    if (result == null) {
+                        return new JSONObject()
+                                .put("ok", false)
+                                .put("active", false)
+                                .put("error", "surface handoff failed")
+                                .toString();
+                    }
+                    result.setClassLoader(Surface.class.getClassLoader());
+                    int offeredDisplayId = result.getInt(DirectSurfaceProvider.EXTRA_DISPLAY_ID, -1);
+                    Surface surface;
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        surface = result.getParcelable(DirectSurfaceProvider.EXTRA_SURFACE, Surface.class);
+                    } else {
+                        surface = readLegacyParcelableSurface(result);
+                    }
+                    IBinder deathToken = result.getBinder(DirectSurfaceProvider.EXTRA_DEATH_TOKEN);
+                    if (offeredDisplayId != did || surface == null || deathToken == null) {
+                        if (surface != null) {
+                            try {
+                                surface.release();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        return new JSONObject()
+                                .put("ok", false)
+                                .put("active", false)
+                                .put("error", "invalid surface handoff bundle")
+                                .toString();
+                    }
+                    rootDirectSurfaceTokens.put(nonce, deathToken);
+                    return attachDirectPreviewSurface(
+                            did,
+                            surface,
+                            deathToken,
+                            () -> rootDirectSurfaceTokens.remove(nonce, deathToken)
+                    );
+                }
+                case "DIRECT_SURFACE_DETACH": {
+                    String[] dsParts = cmdLine.split("\\s+");
+                    if (dsParts.length < 3) return errorJson("missing DIRECT_SURFACE_DETACH args");
+                    int did = Integer.parseInt(dsParts[1]);
+                    String nonce = dsParts[2].trim();
+                    IBinder token = rootDirectSurfaceTokens.remove(nonce);
+                    if (token != null) {
+                        detachDirectPreviewSurface(did, token);
+                    }
+                    return new JSONObject().put("ok", true).toString();
+                }
+                case "DIRECT_SURFACE_QUERY": {
+                    String[] dsParts = cmdLine.split("\\s+");
+                    if (dsParts.length < 2) return errorJson("missing displayId");
+                    int did = Integer.parseInt(dsParts[1]);
+                    if (dsParts.length < 3) {
+                        return queryDirectPreviewSurfaceState(did, null);
+                    }
+                    String nonce = dsParts[2].trim();
+                    IBinder token = rootDirectSurfaceTokens.get(nonce);
+                    if (token == null) {
+                        return new JSONObject().put("ok", true).put("active", false).toString();
+                    }
+                    return queryDirectPreviewSurfaceState(did, token);
+                }
                 case "PUBLISH_ENDPOINTS":
                     if (loopbackPort > 0 && loopbackToken != null) {
                         publishLoopbackEndpoints();
@@ -957,6 +1212,8 @@ public final class StageDaemon {
                     return errorJson("loopback unavailable");
                 case "SHUTDOWN":
                     virtualAdbServer.shutdown();
+                    directSurfaceManager.releaseAll();
+                    rootDirectSurfaceTokens.clear();
                     displayPool.unpinAllBridgeSlots();
                     unstageAllTasks("shutdown");
                     displayPool.releaseAll();
@@ -979,6 +1236,11 @@ public final class StageDaemon {
             Log.e(TAG, "Command failed: " + cmdLine, t);
             return errorJson(t.getClass().getSimpleName() + ": " + t.getMessage());
         }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static Surface readLegacyParcelableSurface(Bundle bundle) {
+        return bundle.getParcelable(DirectSurfaceProvider.EXTRA_SURFACE);
     }
 
     private int stageTopTaskOnDisplay0() throws Exception {

@@ -18,6 +18,7 @@
     <methods>;
 }
 -keep class com.virtualstage.daemon.IStageUserService** { *; }
+-keep class com.virtualstage.daemon.DirectSurfaceProvider { *; }
 -keep class rikka.shizuku.** { *; }
 -dontwarn rikka.shizuku.**
 

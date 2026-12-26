@@ -1,9 +1,11 @@
 package com.virtualstage.daemon;
 
 import android.content.Context;
+import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.util.Log;
+import android.view.Surface;
 import com.virtualstage.model.StageConstants;
 import java.io.BufferedInputStream;
 import java.io.FileInputStream;
@@ -121,6 +123,48 @@ public class StageUserService extends IStageUserService.Stub {
     }
 
     @Override
+    public String attachPreviewSurface(int displayId, Surface surface, IBinder deathToken) {
+        if (destroyed) {
+            releaseQuietly(surface);
+            return "{\"ok\":false,\"active\":false,\"error\":\"service destroyed\"}";
+        }
+        try {
+            return ensureDaemon().attachDirectPreviewSurface(displayId, surface, deathToken);
+        } catch (Throwable t) {
+            releaseQuietly(surface);
+            Log.e(TAG, "StageUserService.attachPreviewSurface failed D#" + displayId, t);
+            return "{\"ok\":false,\"active\":false,\"error\":\""
+                    + sanitizeJson(t.getClass().getSimpleName() + ": " + t.getMessage()) + "\"}";
+        }
+    }
+
+    @Override
+    public void detachPreviewSurface(int displayId, IBinder deathToken) {
+        if (destroyed) return;
+        StageDaemon d = daemon;
+        if (d == null) return;
+        try {
+            d.detachDirectPreviewSurface(displayId, deathToken);
+        } catch (Throwable t) {
+            Log.w(TAG, "StageUserService.detachPreviewSurface failed D#" + displayId + ": " + t.getMessage());
+        }
+    }
+
+    @Override
+    public String queryPreviewSurfaceState(int displayId, IBinder deathToken) {
+        if (destroyed) return "{\"ok\":false,\"active\":false,\"error\":\"service destroyed\"}";
+        StageDaemon d = daemon;
+        if (d == null) return "{\"ok\":true,\"active\":false}";
+        try {
+            return d.queryDirectPreviewSurfaceState(displayId, deathToken);
+        } catch (Throwable t) {
+            Log.w(TAG, "StageUserService.queryPreviewSurfaceState failed D#" + displayId + ": " + t.getMessage());
+            return "{\"ok\":false,\"active\":false,\"error\":\""
+                    + sanitizeJson(t.getClass().getSimpleName() + ": " + t.getMessage()) + "\"}";
+        }
+    }
+
+    @Override
     public void destroy() {
         destroyed = true;
         Log.i(TAG, "StageUserService.destroy() pid=" + Process.myPid());
@@ -144,6 +188,14 @@ public class StageUserService extends IStageUserService.Stub {
         try {
             fd.close();
         } catch (IOException ignored) {
+        }
+    }
+
+    private static void releaseQuietly(Surface surface) {
+        if (surface == null) return;
+        try {
+            surface.release();
+        } catch (Throwable ignored) {
         }
     }
 
