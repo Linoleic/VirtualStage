@@ -2,7 +2,7 @@
 
 [English](ARCHITECTURE.md) | [简体中文](ARCHITECTURE_CN.md) | [← 返回 README](README_CN.md)
 
-本文档面向开发者与贡献者，说明 `VirtualStage` 的模块元数据、三进程协同模型、虚拟屏调度、`system_server` Hook 实现、预览/输入链路、目录结构以及手动清理排障命令。
+本文档面向开发者与贡献者，说明 `VirtualStage` 的模块元数据、双后端进程协同模型、虚拟屏调度、`system_server` Hook 实现、Binder 直传 / H.264 / JPEG 预览与输入链路、Virtual ADB 桥接、目录结构以及手动清理排障命令。
 
 ---
 
@@ -23,44 +23,49 @@ APK 内打包了 `META-INF/xposed/{module.prop, scope.list, java_init.list}`，L
 
 ---
 
-## 1. 三进程协同架构
+## 1. 双后端进程协同架构
 
-`VirtualStage` 将系统级窗口/电源拦截、特权虚拟屏管理与用户界面拆分为三个职责隔离的进程：
+`VirtualStage` 将系统级窗口/电源拦截、特权虚拟屏管理与用户界面拆分为职责隔离的进程，**Root + LSPosed 完整模式**与 **Shizuku 免 Root 轻量模式**共用同一套 `StageDaemon` 核心：
 
 ```mermaid
 flowchart LR
     App["App UI (Compose M3)<br/>io.github.linoleic.virtualstage"]
-    Daemon["StageDaemon (Root app_process)<br/>@virtualstage_daemon_v1"]
+    RootDaemon["StageDaemon (Root app_process)<br/>@virtualstage_daemon_v1 / Loopback"]
+    ShizukuDaemon["StageUserService (Shizuku uid 2000)<br/>IStageUserService.aidl + SocketPair"]
     Sys["system_server Hook<br/>VirtualStageModule"]
 
-    App -- "LocalSocket (PSV1 / PSF1 / INPUT_STREAM / 控制命令)" --> Daemon
+    App -- "LocalSocket / Loopback + DirectSurfaceProvider" --> RootDaemon
+    App -- "Binder AIDL + SocketPair + 直传 Surface" --> ShizukuDaemon
     App -- "Settings.Global (virtualstage_config) + 广播" --> Sys
     Sys -- "Settings.Global (virtualstage_beacon)" --> App
-    Sys -- "LocalSocket (STAGE_TASK / REAP)" --> Daemon
+    Sys -- "LocalSocket (STAGE_TASK / REAP)" --> RootDaemon
 ```
 
-### 各进程职责边界
-- **App UI（`MainActivity` / `MainViewModel`）**：通过 `DaemonClient` 与守护进程交互；读写 `Settings.Global` 中的 `virtualstage_config`（无 `WRITE_SECURE_SETTINGS` 时通过 `RootShellExecutor` 兜底）；监听并读取 `system_server` 写入的 `virtualstage_beacon` 状态信标。
-- **Root 守护进程（`StageDaemon`）**：由 App 通过 `su` 以 `CLASSPATH=<apk> /system/bin/app_process /system/bin com.virtualstage.daemon.StageDaemon` 拉起，监听抽象命名空间 `LocalSocket` `@virtualstage_daemon_v1`，按连接对端 UID 鉴权（仅允许 `0`、自身 UID 与目标 App UID）。`PING` 返回当前 `apkPath`（`CLASSPATH`），当 `DaemonClient.ensureDaemonRunning` 检测到版本路径不一致且无活跃挂起任务时，自动触发 `SHUTDOWN` 并热启动新版守护进程。
-- **`system_server` 模块（`VirtualStageModule`）**：通过 `libxposed`（API 101–102）注入系统框架，不加载到第三方目标应用。所有 Hook 均启用 `ExceptionMode.PROTECTIVE` 并配合 ART `deoptimize`，并通过 `BuildConfig.HOOK_CONTENT_HASH`（对 `hook/` 目录与 `StageModels.kt` 计算 SHA-256 前 12 位）在控制台检测系统侧代码是否需要重启同步。
+### 各进程职责边界与模式切换
+- **App UI（`MainActivity` / `MainViewModel`）**：通过 `DaemonClient` 与当前活跃后端交互；读写 `Settings.Global` 中的 `virtualstage_config`（无 `WRITE_SECURE_SETTINGS` 时通过 `RootShellExecutor` 或 Shizuku 兜底）；监听并读取 `system_server` 写入的 `virtualstage_beacon` 状态信标。
+- **Root 守护进程（`StageDaemon`）**：由 App 通过 `su` 以 `CLASSPATH=<apk> /system/bin/app_process /system/bin com.virtualstage.daemon.StageDaemon` 拉起，监听抽象命名空间 `LocalSocket` `@virtualstage_daemon_v1`（受限 SELinux 环境下自动回退至带 Token 鉴权的本地 Loopback TCP），按对端 UID 鉴权（仅允许 `0`、自身 UID 与目标 App UID）。`PING` 返回当前 `apkPath` 以便升级后自动热重启；`SHUTDOWN` 在返回 `{"ok":true}` 后延时 120ms 调用 `System.exit(0)`，防止阻塞的 `accept()` 或非守护线程残留进程占用端口 `5556`。
+- **Shizuku 轻量守护进程（`StageUserService`）**：运行在 Shizuku `UserService`（`uid 2000`）进程中。控制命令走 Binder（`IStageUserService.executeCommand`），二进制流（`PSV1`、`PSF1`、`INPUT_STREAM`）通过 `ParcelFileDescriptor.createSocketPair()` 直接复用现有协议（零文件落盘、零额外端口）。
+- **模式切换策略（`BackendModeSwitchPolicy`）**：在 `AUTO` / `ROOT_LSPOSED` / `SHIZUKU` 之间切换时，若当前后端仍有活跃挂机应用，UI 先弹窗确认「全部归还并切换」（先向旧后端发送 `UNSTAGE_ALL`），随后清理旧后端、等待 250ms 并自动调用 `DaemonClient.ensureDaemonRunning` 拉起目标后端。
+- **`system_server` 模块（`VirtualStageModule`）**：通过 `libxposed`（API 101–102）注入系统框架，不加载到第三方目标应用。所有 Hook 均启用 `ExceptionMode.PROTECTIVE` 并配合 ART `deoptimize`，并通过 `BuildConfig.HOOK_CONTENT_HASH` 检测系统侧代码是否需要重启同步（仅在 LSPosed/Root 模式下于右上角诊断面板提示）。
 
 ---
 
 ## 2. 隔离虚拟屏引擎（`VirtualDisplayPool`）
 
-- **虚拟屏标志位**：按需创建带有以下隔离属性的 `VirtualDisplay`（并在 API 30–33 上提供兼容降级）：
+- **虚拟屏标志位**：按需创建带有以下隔离属性的 `VirtualDisplay`，并在 Shizuku `uid 2000` 无 `ADD_TRUSTED_DISPLAY` 或 API 30–32 上自动逐级降级：
   - `VIRTUAL_DISPLAY_FLAG_PUBLIC`、`OWN_CONTENT_ONLY`、`SUPPORTS_TOUCH`、`TRUSTED`、`OWN_DISPLAY_GROUP`、`ALWAYS_UNLOCKED`、`OWN_FOCUS`、`STEAL_TOP_FOCUS_DISABLED`、`ROTATES_WITH_CONTENT`。
 - **尺寸与 DPI 策略**：
   - `StageConfig.matchMainDisplay = true`（默认）时，实时查询主屏 `Display #0` 的逻辑宽高与 DPI，确保挂起前后渲染分辨率一致。
-  - 关闭原生跟随后，支持 3 组预设或自定义宽高（360–4096，偶数对齐）与 DPI（120–640）。
-- **生命周期与回收**：
-  - 通过 `ActivityTaskManager` 将 `Display #0` 目标任务迁移到目标 `VirtualDisplay`。
-  - 维护 3 秒迁移宽限期与独立 `displayGroupId` 屏幕级 WakeLock / `PARTIAL_WAKE_LOCK`。
-  - 当任务返回主屏或进程结束时，通过 `REAP` 命令与周期性 `reapDeadSlots` 释放空闲 `VirtualDisplay` 与解码/采集资源。
+  - 关闭原生跟随后，支持 3 组预设、自定义宽高（360–4096，偶数对齐）与 DPI（120–640）以及单应用独立覆盖策略。
+- **生命周期、冷启动与回收**：
+  - 通过 `ActivityTaskManager` 将 `Display #0` 目标任务迁移到虚拟屏，或通过 `LAUNCH_PKG`（`allocateSlotForPendingLaunch` / `bindSlotOwner`）直接冷启动至新分配的虚拟屏槽位。
+  - 支持 `RESUME_TASK` 一键重新唤起在虚拟屏内退后台的应用，避免误报 `FLAG_SECURE` 黑屏。
+  - 维护 3 秒迁移宽限期与独立 `displayGroupId` 屏幕级 WakeLock / `PARTIAL_WAKE_LOCK`，并通过 `reapDeadSlots` 自动回收已彻底退出（`!isRunning && !visible`）的槽位。
+  - 通过 `SurfaceLease`（`attachPreviewSurface` / `detachPreviewSurface` / `isLeaseActive`）在 `ImageReader` 与预览消费端（Direct Surface / H.264 编码器）之间安全切换输出 `Surface`。
 
 ---
 
-## 3. `system_server` Hook 清单与跨版本适配
+## 3. `system_server` Hook 清单与跨版本适配（完整模式）
 
 ### 3.1 锁屏保活（`LockScreenKeepAliveHooks`）
 - **`LogicalDisplayMapper.assignDisplayGroupIdLocked`**：修正 Android 16 QPR 下虚拟屏分组逻辑，确保 `VirtualStage-` 虚拟屏分配到独立 `DisplayGroup` / `PowerGroup`。
@@ -74,29 +79,39 @@ flowchart LR
   - **Android 16（HyperOS 3）**：Hook `ActivityRecord.shouldRelaunchLocked`。
   - **Android 17（AOSP）**：Hook `com.android.server.wm.AppCompatRecreateOnConfigChangePolicy.shouldRelaunchLocked`（通过 `mActivityRecord` 解析目标任务与显示信息）。
 - **关键稳定性处理**：
-  - **包级私有反射**：沿父类链遍历 `getDeclaredMethod` / `getDeclaredField` 并缓存 `ConcurrentHashMap`，解决 Android 16 上 `ActivityRecord.getDisplayId()` / `getTask()` 等包级私有成员无法通过 `getMethod` 获取的问题。
+  - **包级私有反射**：沿父类链遍历 `getDeclaredMethod` / `getDeclaredField` 并缓存 `ConcurrentHashMap`。
   - **ART 去优化**：对 `ensureActivityConfiguration` 与 `updateReportedConfigurationAndSend` 执行 `deoptimize`，防止私有 `shouldRelaunchLocked` 被 ART 内联绕过。
-  - **消除异步竞争**：在 `ATMS.moveRootTaskToDisplay` 持有 `mGlobalLock` 前同步探测 `DisplayManager`（避免在锁内做跨服务 IPC），并在 `shouldRelaunchLocked` 内通过内存直读 `ActivityRecord.mDisplayContent.mDisplayInfo.name` 兜底，消除 `DisplayListener` 异步回调晚于窗口迁移窗口的问题。
+  - **消除异步竞争**：在 `ATMS.moveRootTaskToDisplay` 持有 `mGlobalLock` 前同步探测 `DisplayManager`，并在 `shouldRelaunchLocked` 内通过内存直读 `ActivityRecord.mDisplayContent.mDisplayInfo.name` 兜底。
 
 ### 3.3 主动归还与 OEM 防冻结
-- **`TaskReturnHooks`**：Hook `ActivityTaskManagerService.startActivityFromRecents`、`moveTaskToFront` 及 `ActivityStarter.recycleTask` / `computeLaunchParams`，从最近任务或桌面拉起已挂起应用时自动将其迁回 `Display #0` 并向 `StageDaemon` 发送 `REAP`。
-- **`HyperOsKeepAliveHooks`**：拦截 `GreezeManagerService`、`PowerFrozenManager`、`AppPowerResourceManager` 与 `ProcessKiller`；在 AOSP 上相关类不存在时自动跳过。
+- **`TaskReturnHooks`**：Hook `ActivityTaskManagerService.startActivityFromRecents`、`moveTaskToFront` 及 `ActivityStarter.recycleTask` / `computeLaunchParams`，从最近任务或桌面拉起已挂起应用时自动静默迁回 `Display #0` 并向 `StageDaemon` 发送 `REAP`。
+- **`HyperOsKeepAliveHooks` / `ColorOsKeepAliveHooks`**：拦截 OEM 私有冻结与进程查杀管理类；在 AOSP 上相关类不存在时自动跳过。
 - **`DisplayBlackoutController`**：通过 `DisplayControl` 与 `SurfaceControl.setDisplayPowerMode` 实现仅关闭主屏物理供电的兼容模式，带超时与低电量保护。
 
 ---
 
-## 4. 预览流与远程输入链路
+## 4. 预览流、远程输入与 Virtual ADB 链路
 
-### 4.1 硬件 H.264 与 GPU 零拷贝缩放（`PSV1`）
-- **编码与传输**：`H264PreviewService` + `H264StreamCodec` 创建 `MediaCodec`（`video/avc`）输入 `Surface`，通过自定义 `PSV1` 二进制协议输出 SPS/PPS（`0x01`）、编码帧（`0x02`）与方向变更包（`0x03`），客户端 `H264PreviewPlayer` 绑定 `TextureView` 硬解渲染。
-- **高分辨率缩放（`EglSurfaceScaler`）**：当虚拟屏原生尺寸高于编码输出上限（例如 `3048×2032` 缩放到 `1280×848`）时，不再直接将小尺寸 `MediaCodec` `Surface` 绑定到 `VirtualDisplay`（否则 SurfaceFlinger 1:1 投影会导致只截取左上角）。而是由独立 `HandlerThread` 上的 `EGL14`（`EGL_RECORDABLE_ANDROID`）+ `SurfaceTexture` OES 纹理做双线性缩放后再送入编码器；退出时严格按 `detachPreviewSurface` → `scaler.release()` → `codec.stop()/release()` → `inputSurface.release()` 顺序释放。
+### 4.1 跨进程 Binder 直传 `Surface`（默认主力，零编解码）
+- **服务端租约管理（`DirectSurfaceLeaseManager`）**：按 `displayId` 维护活跃租约并绑定调用方 `IBinder` `deathToken`，防止旧预览关闭误伤新预览；客户端异常退出时由 `IBinder.DeathRecipient` 自动归还 `ImageReader` 并释放服务端 `Surface`。
+- **Shizuku 通道**：直接通过 `IStageUserService` 的 `attachPreviewSurface` / `detachPreviewSurface` / `queryPreviewSurfaceState` 传递 `Surface`。
+- **Root 通道（`ExternalProviderCaller` → `DirectSurfaceProvider`）**：由于 `LocalSocket`/TCP 无法传递 `Surface`，App 先将单次 `(displayId, Surface, deathToken)` 存入 `DirectSurfaceProvider`（128-bit 随机 `nonce`、5s TTL、`INTERACT_ACROSS_USERS_FULL` 权限与 `{0, 1000, 2000}` UID 白名单），再经 `DIRECT_SURFACE_ATTACH` / `DIRECT_SURFACE_DETACH` / `DIRECT_SURFACE_QUERY` 通知 Root `StageDaemon` 主动调用 `IActivityManager.getContentProviderExternal` + `IContentProvider.call`（兼容 API 29/30/31+，`finally` 释放 holder）取回 `Surface`。
+- **缓冲区尺寸保持（`DirectSurfacePreviewPlayer`）**：attach 前预查槽位分辨率并调用 `SurfaceTexture.setDefaultBufferSize(slotW, slotH)`，且在 `onSurfaceTextureAvailable` 与 `onSurfaceTextureSizeChanged` 中持续恢复，避免 `TextureView` 按视图尺寸覆盖 BufferQueue 导致竖屏裁剪或横屏异常；退出与 fallback 前通过 `NonCancellable` 确保完成 `detach`。
 
-### 4.2 JPEG 降级与缩略图（`PSF1`）
-- **`FrameCaptureService` & `PreviewPacketCodec`**：当 H.264 编码器不可用或拉取卡片缩略图时，使用共享 `PSF1` 协议按帧序去重发送 JPEG（`SNAPSHOT_BIN` / `PREVIEW_STREAM`）。未打开预览时零编码功耗。
+### 4.2 硬件 H.264 回退与 GPU 零拷贝缩放（`PSV1`）
+- **编码与传输**：当直传不可用（如覆盖升级后旧版 Daemon 尚未重启或 ROM 限制）时，自动无感降级至 `H264PreviewService` + `H264StreamCodec`（`MediaCodec` `video/avc`），通过 `PSV1` 协议输出 SPS/PPS（`0x01`）、编码帧（`0x02`）与方向变更包（`0x03`）至 `H264PreviewPlayer`。
+- **高分辨率缩放（`EglSurfaceScaler`）**：在独立 `HandlerThread` 上通过 `EGL14` + `SurfaceTexture` OES 纹理（双线性 / box2x2）将高分辨率虚拟屏（如 `3048×2032`）缩放到编码器上限（`1280×848`）。
 
-### 4.3 远程触控与返回键注入
-- **`InputInjectionService` & `PointerTracker`**：通过 `InputManagerGlobal.injectInputEvent` 与 `InputEvent.setDisplayId(int)` 将触控和按键精准注入目标 `VirtualDisplay`。`DaemonClient.InputSession` 通过 `INPUT_STREAM <displayId>` 长连接发送 `T <action> <pointerId> <x> <y>`、`K <keyCode>` 与 `R` 重置指令。
-- **`PreviewInputMapper`**：在 Compose 预览区域内将 `PointerInputChange` 的显示坐标按当前逻辑宽高与旋转方向映射到虚拟屏坐标系。
+### 4.3 JPEG 降级与缩略图（`PSF1`）
+- **`FrameCaptureService` & `PreviewPacketCodec`**：当 H.264 不可用或拉取卡片缩略图时，通过 `PSF1` 协议按帧序去重发送 JPEG（`SNAPSHOT_BIN` / `PREVIEW_STREAM`）。注：Direct Surface 或 H.264 预览打开期间会接管唯一输出 `Surface`，暂时卸下 `ImageReader`。
+
+### 4.4 远程触控、文字与按键注入
+- **`InputInjectionService` & `PointerTracker`**：通过 `InputManagerGlobal.injectInputEvent` 与 `InputEvent.setDisplayId(int)` 将触控、按键和 ASCII 文字（`INPUT_TEXT`）注入目标 `VirtualDisplay`。`DaemonClient.InputSession` 通过 `INPUT_STREAM <displayId>` 发送 `T` / `K` / `R` 指令。
+- **`PreviewInputMapper` & `PreviewUi`**：完成 Compose 指针坐标与虚拟屏逻辑坐标映射，支撑卡片弹窗与沉浸式全屏预览（Unicode 文本通过剪贴板 + `KEYCODE_PASTE` 注入）。
+
+### 4.5 后台自动化桥接（Virtual ADB Bridge）
+- **`VirtualAdbServer` & `VirtualAdbCommandRouter`**：监听白名单制虚拟 ADB TCP 端口（默认 `127.0.0.1:5556`，可选局域网），在 `bind(...)` 前使用 `new ServerSocket()` + `setReuseAddress(true)` 并由 5s 看门狗触发 `retryIfNeeded` 自动重试。
+- 支持 `shell_v2`、零 Bitmap 拷贝 `screencap | gzip -1`（`RawWithGzip`）、内存 `sync:` 与 `MaaTouch` / `input` 注入，拦截任意系统 Shell 执行（`su` 返回退出码 `126`）。
 
 ---
 
@@ -106,23 +121,29 @@ flowchart LR
 VirtualStage/
 ├── app/
 │   ├── build.gradle.kts                 # 构建配置、Git 版本与 HOOK_CONTENT_HASH 计算
-│   ├── proguard-rules.pro               # R8 规则（保留 Xposed / Daemon / Receiver / ViewModel 入口）
+│   ├── proguard-rules.pro               # R8 规则（保留 Xposed / Daemon / DirectSurfaceProvider / Shizuku 入口）
 │   └── src/
 │       ├── main/
+│       │   ├── aidl/com/virtualstage/daemon/
+│       │   │   └── IStageUserService.aidl
 │       │   ├── java/com/virtualstage/
 │       │   │   ├── MainActivity.kt
-│       │   │   ├── daemon/              # StageDaemon、VirtualDisplayPool、EglSurfaceScaler、H264/JPEG、InputInjection
-│       │   │   ├── hook/                # LockScreenKeepAliveHooks、TaskRelaunchGuardHooks、TaskReturnHooks、HyperOsKeepAliveHooks 等
-│       │   │   ├── model/StageModels.kt
-│       │   │   ├── receiver/BootCompletedReceiver.kt
-│       │   │   ├── service/             # QuickStageTileService、StageTileService
-│       │   │   ├── ui/                  # ConsoleTab、AppsTab、RulesTab、PreviewUi、H264PreviewPlayer、DiagnosticLogsDialog 等
-│       │   │   └── util/                # RootShellExecutor、SuHelper、AppLocaleHelper、DiagnosticReportCollector
+│       │   │   ├── daemon/              # StageDaemon、StageUserService、ShizukuBridge、DaemonClient、
+│       │   │   │                        # VirtualDisplayPool、DirectSurface{LeaseManager,Provider,State}、
+│       │   │   │                        # ExternalProviderCaller、EglSurfaceScaler、H264/JPEG、InputInjection、
+│       │   │   │                        # VirtualAdb{Server,CommandRouter,ProtocolHelper}
+│       │   │   ├── hook/                # LockScreenKeepAliveHooks、TaskRelaunchGuardHooks、TaskReturnHooks、
+│       │   │   │                        # HyperOsKeepAliveHooks、ColorOsKeepAliveHooks、DisplayBlackoutController
+│       │   │   ├── model/               # StageModels、ConfigBackupCodec、DaemonLoopbackAuth、HookContractModels
+│       │   │   ├── receiver/            # BootCompletedReceiver、StageNotification{ActionReceiver,Formatter,Helper}
+│       │   │   ├── service/             # FloatingPreview{Service,Math,Preferences,TouchMode}、快捷磁贴
+│       │   │   ├── ui/                  # ConsoleTab、AppsTab、RulesTab、PreviewUi、DirectSurfacePreviewPlayer、
+│       │   │   │                        # H264PreviewPlayer、BackendModeSwitchPolicy、DiagnosticLogsDialog 等
+│       │   │   └── util/                # RootShellExecutor、SuHelper、AppLocaleHelper、DiagnosticReportCollector、UpdateChecker
 │       │   └── resources/META-INF/xposed/
-│       └── test/java/com/virtualstage/  # JVM 单测：DaemonCommandParserTest、H264StreamCodecTest、PointerTrackerTest、
-│                                        # VirtualDisplayPoolTest、CoalescingRefreshSchedulerTest、HookExemptionPolicyTest、
-│                                        # RelaunchGuardPolicyTest、StageModelsTest、ModuleStatusIndicatorTest、PreviewInputMapperTest
-└── tools/probe/                         # 辅助测试探针应用（ProbeActivity：触控、返回回调、横竖屏切换诊断）
+│       └── test/java/com/virtualstage/  # 150 项 JVM 单测（覆盖守护进程、Binder 直传、Virtual ADB、
+│                                        # Hook、模型、悬浮窗计算、通知与模式切换策略）
+└── tools/probe/                         # 辅助测试探针应用（ProbeActivity）
 ```
 
 ---
@@ -136,9 +157,9 @@ VirtualStage/
 adb shell settings get global virtualstage_beacon
 adb shell settings get global virtualstage_config
 
-# 查看 StageDaemon 进程与日志
-adb shell "su -c 'ps -ef | grep StageDaemon | grep -v grep'"
-adb logcat -d -s VirtualStage-Daemon:V
+# 查看 StageDaemon / Shizuku UserService 进程与日志
+adb shell "su -c 'ps -ef | grep -i virtualstage | grep -v grep'"
+adb logcat -d -s VirtualStage-Daemon:V VirtualStage-Direct:V VirtualStage-H264:V VirtualStage-Shizuku:V
 
 # 查看最新 LSPosed 模块日志中的 VirtualStage-Hook 输出
 adb shell "su -c 'ls -t /data/adb/lspd/log/modules_*.log | head -n 1 | xargs grep VirtualStage-Hook'"
