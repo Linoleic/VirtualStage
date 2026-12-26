@@ -73,4 +73,14 @@ class StageNotificationFormatterTest {
         assertNotEquals(StageNotificationFormatter.NOTIF_ID_STAGED_SUMMARY, id2)
         assertNotEquals(id1, id2)
     }
+
+    @Test
+    fun supportsBlackoutAction_onlyForNonShizukuWithBeacon() {
+        assertTrue(StageNotificationFormatter.supportsBlackoutAction("root", hasSystemBeacon = true))
+        assertFalse(StageNotificationFormatter.supportsBlackoutAction("root", hasSystemBeacon = false))
+        assertFalse(StageNotificationFormatter.supportsBlackoutAction("shizuku", hasSystemBeacon = true))
+        assertFalse(StageNotificationFormatter.supportsBlackoutAction("SHIZUKU", hasSystemBeacon = false))
+        assertTrue(StageNotificationFormatter.supportsBlackoutAction("", hasSystemBeacon = true))
+        assertFalse(StageNotificationFormatter.supportsBlackoutAction("", hasSystemBeacon = false))
+    }
 }

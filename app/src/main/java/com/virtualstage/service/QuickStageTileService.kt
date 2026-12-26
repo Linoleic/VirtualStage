@@ -15,18 +15,26 @@ class QuickStageTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         syncTileFromBeacon()
+        syncTileFromStatus()
     }
 
     override fun onClick() {
         super.onClick()
-        val currentlyStaged = (DaemonClient.readBeacon(this)?.stagedCount ?: 0) > 0
         worker.execute {
+            DaemonClient.init(this)
+            var status = DaemonClient.queryStatus()
+            if (!status.connected && DaemonClient.ensureDaemonRunning(this)) {
+                status = DaemonClient.queryStatus()
+            }
+            val currentlyStaged = resolveTileStagedCount(
+                daemonConnected = status.connected,
+                daemonStagedCount = status.stagedTasks.size,
+                beaconStagedCount = DaemonClient.readBeacon(this)?.stagedCount ?: 0
+            ) > 0
             if (currentlyStaged) {
                 DaemonClient.sendCommand("UNSTAGE_ALL")
-            } else {
-                if (DaemonClient.ensureDaemonRunning(this)) {
-                    DaemonClient.sendCommand("STAGE_TOP")
-                }
+            } else if (status.connected) {
+                DaemonClient.sendCommand("STAGE_TOP")
             }
             mainHandler.postDelayed({ syncTileFromStatus() }, 250L)
         }
@@ -39,12 +47,13 @@ class QuickStageTileService : TileService() {
 
     private fun syncTileFromStatus() {
         worker.execute {
+            DaemonClient.init(this)
             val status = DaemonClient.queryStatus()
-            val count = if (status.connected) {
-                status.stagedTasks.size
-            } else {
-                DaemonClient.readBeacon(this)?.stagedCount ?: 0
-            }
+            val count = resolveTileStagedCount(
+                daemonConnected = status.connected,
+                daemonStagedCount = status.stagedTasks.size,
+                beaconStagedCount = DaemonClient.readBeacon(this)?.stagedCount ?: 0
+            )
             mainHandler.post { applyTileState(count) }
         }
     }
@@ -65,5 +74,13 @@ class QuickStageTileService : TileService() {
     override fun onDestroy() {
         worker.shutdownNow()
         super.onDestroy()
+    }
+
+    companion object {
+        internal fun resolveTileStagedCount(
+            daemonConnected: Boolean,
+            daemonStagedCount: Int,
+            beaconStagedCount: Int
+        ): Int = if (daemonConnected) daemonStagedCount else beaconStagedCount
     }
 }

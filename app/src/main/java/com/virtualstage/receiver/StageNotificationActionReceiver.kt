@@ -14,9 +14,15 @@ class StageNotificationActionReceiver : BroadcastReceiver() {
         val pending = goAsync()
         Thread {
             try {
+                DaemonClient.init(context)
+                if (action != ACTION_TOGGLE_BLACKOUT && !DaemonClient.queryStatus().connected) {
+                    DaemonClient.ensureDaemonRunning(context)
+                }
                 when (action) {
                     ACTION_TOGGLE_BLACKOUT -> {
-                        DaemonClient.sendCommand("BLACKOUT toggle")
+                        if (DaemonClient.readBeacon(context) != null) {
+                            DaemonClient.sendCommand("BLACKOUT toggle")
+                        }
                     }
                     ACTION_UNSTAGE_ALL -> {
                         DaemonClient.sendCommand("UNSTAGE_ALL")

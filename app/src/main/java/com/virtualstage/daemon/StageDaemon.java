@@ -1405,6 +1405,7 @@ public final class StageDaemon {
         try {
             JSONObject payload = new JSONObject()
                     .put("ok", true)
+                    .put("mode", shizukuMode ? "shizuku" : "root")
                     .put("batteryPercent", battery.percent)
                     .put("isCharging", battery.charging)
                     .put("stagedTasks", toJsonArray(staged, true));

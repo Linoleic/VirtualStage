@@ -19,6 +19,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.virtualstage.MainActivity
 import com.virtualstage.R
+import com.virtualstage.daemon.DaemonClient
 import com.virtualstage.model.DaemonStatus
 import com.virtualstage.model.StagedTaskInfo
 import com.virtualstage.service.FloatingPreviewService
@@ -194,6 +195,10 @@ object StageNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val mutedLabel = context.getString(R.string.badge_muted)
+        val showBlackout = StageNotificationFormatter.supportsBlackoutAction(
+            daemonMode = status.mode,
+            hasSystemBeacon = DaemonClient.readBeacon(context) != null
+        )
 
         if (tasks.size == 1) {
             for (oldId in prevChildIds) {
@@ -208,7 +213,7 @@ object StageNotificationHelper {
             val tempStr = ResourceFormatters.formatTemp(status.batteryTempC)
             val contentText = if (tempStr.isNotEmpty()) "$taskLine · $tempStr" else taskLine
 
-            val notif = NotificationCompat.Builder(context, CHANNEL_STAGED)
+            val notifBuilder = NotificationCompat.Builder(context, CHANNEL_STAGED)
                 .setSmallIcon(R.drawable.ic_qs_stage)
                 .setLargeIcon(iconBmp)
                 .setContentTitle(context.getString(R.string.staged_notif_single_title, label))
@@ -219,7 +224,29 @@ object StageNotificationHelper {
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setContentIntent(tapMainPending)
                 .addAction(0, context.getString(R.string.staged_notif_action_pip), buildPipPendingIntent(context, task, label))
-                .addAction(0, context.getString(R.string.staged_notif_action_blackout), buildActionBroadcast(context, StageNotificationActionReceiver.ACTION_TOGGLE_BLACKOUT, 11))
+            if (showBlackout) {
+                notifBuilder.addAction(
+                    0,
+                    context.getString(R.string.staged_notif_action_blackout),
+                    buildActionBroadcast(context, StageNotificationActionReceiver.ACTION_TOGGLE_BLACKOUT, 11)
+                )
+            } else {
+                val muteLabel = context.getString(
+                    if (task.metrics.muted) R.string.staged_notif_action_unmute else R.string.staged_notif_action_mute
+                )
+                notifBuilder.addAction(
+                    0,
+                    muteLabel,
+                    buildActionBroadcast(
+                        context,
+                        StageNotificationActionReceiver.ACTION_TOGGLE_MUTE_TASK,
+                        300 + (task.taskId and 0x7FFF),
+                        taskId = task.taskId,
+                        targetMuted = !task.metrics.muted
+                    )
+                )
+            }
+            val notif = notifBuilder
                 .addAction(0, context.getString(R.string.staged_notif_action_return), buildActionBroadcast(context, StageNotificationActionReceiver.ACTION_UNSTAGE_TASK, 200 + (task.taskId and 0x7FFF), taskId = task.taskId))
                 .build()
 
@@ -302,7 +329,7 @@ object StageNotificationHelper {
             if (agg.allMuted) R.string.staged_notif_action_unmute_all else R.string.staged_notif_action_mute_all
         )
 
-        val summaryNotif = NotificationCompat.Builder(context, CHANNEL_STAGED)
+        val summaryBuilder = NotificationCompat.Builder(context, CHANNEL_STAGED)
             .setSmallIcon(R.drawable.ic_qs_stage)
             .setContentTitle(context.getString(R.string.staged_notif_summary_title, tasks.size))
             .setContentText(summaryLine)
@@ -315,7 +342,14 @@ object StageNotificationHelper {
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(tapMainPending)
-            .addAction(0, context.getString(R.string.staged_notif_action_blackout), buildActionBroadcast(context, StageNotificationActionReceiver.ACTION_TOGGLE_BLACKOUT, 11))
+        if (showBlackout) {
+            summaryBuilder.addAction(
+                0,
+                context.getString(R.string.staged_notif_action_blackout),
+                buildActionBroadcast(context, StageNotificationActionReceiver.ACTION_TOGGLE_BLACKOUT, 11)
+            )
+        }
+        val summaryNotif = summaryBuilder
             .addAction(
                 0,
                 muteAllLabel,

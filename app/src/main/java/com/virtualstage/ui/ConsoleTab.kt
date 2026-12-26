@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.virtualstage.BuildConfig
 import com.virtualstage.R
+import com.virtualstage.model.BackendMode
 import com.virtualstage.model.DaemonStatus
 import com.virtualstage.model.RuntimeMode
 import com.virtualstage.model.StageBeacon
@@ -345,9 +346,22 @@ private fun HeroStatusCard(
     onExitBlackout: () -> Unit,
     onRequestShizukuPermission: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val statusPalette = LocalStatusPalette.current
     val isShizukuMode = activeRuntimeMode == RuntimeMode.SHIZUKU
-    val needsShizukuAuth = rootAvailable == false && shizukuAvailable && !shizukuPermissionGranted
+    val preferShizukuFlow = isShizukuMode ||
+        config.backendMode == BackendMode.SHIZUKU ||
+        (rootAvailable == false && config.backendMode == BackendMode.AUTO)
+    val primaryAction = resolveHeroPrimaryAction(
+        lsposedActive = lsposedActive,
+        blackoutActive = beacon?.blackoutActive == true,
+        rootAvailable = rootAvailable,
+        backendMode = config.backendMode,
+        activeRuntimeMode = activeRuntimeMode,
+        shizukuAvailable = shizukuAvailable,
+        shizukuPermissionGranted = shizukuPermissionGranted,
+        daemonConnected = daemonStatus.connected
+    )
 
     val (headline, containerColor, contentColor, icon) = when {
         lsposedActive && beacon?.blackoutActive == true -> Quad(
@@ -362,14 +376,26 @@ private fun HeroStatusCard(
             statusPalette.onOkContainer,
             Icons.Rounded.CheckCircle
         )
-        isShizukuMode -> Quad(
+        primaryAction == HeroPrimaryAction.START_SHIZUKU_SERVICE || isShizukuMode -> Quad(
             stringResource(R.string.status_shizuku_daemon_down),
             statusPalette.warnContainer,
             statusPalette.onWarnContainer,
             Icons.Rounded.Bolt
         )
-        needsShizukuAuth -> Quad(
+        primaryAction == HeroPrimaryAction.AUTHORIZE_SHIZUKU -> Quad(
             stringResource(R.string.shizuku_status_need_auth),
+            statusPalette.warnContainer,
+            statusPalette.onWarnContainer,
+            Icons.Rounded.Bolt
+        )
+        primaryAction == HeroPrimaryAction.OPEN_SHIZUKU -> Quad(
+            stringResource(
+                if (config.backendMode == BackendMode.SHIZUKU) {
+                    R.string.shizuku_status_not_running
+                } else {
+                    R.string.status_no_root_or_shizuku
+                }
+            ),
             statusPalette.warnContainer,
             statusPalette.onWarnContainer,
             Icons.Rounded.Bolt
@@ -434,7 +460,12 @@ private fun HeroStatusCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
-                    if (beacon != null) {
+                    if (primaryAction == HeroPrimaryAction.OPEN_SHIZUKU && config.backendMode == BackendMode.AUTO) {
+                        Text(
+                            text = stringResource(R.string.status_no_root_or_shizuku_desc),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else if (beacon != null) {
                         val topPkg = beacon.topDisplay0Package
                         val topMeta = if (topPkg.isNotEmpty()) rememberAppMeta(topPkg) else null
                         if (topMeta != null) {
@@ -450,9 +481,14 @@ private fun HeroStatusCard(
             }
 
             val gapPills = buildList {
-                if (isShizukuMode) {
-                    add(stringResource(R.string.pill_shizuku_lite) to false)
-                } else if (needsShizukuAuth) {
+                if (primaryAction == HeroPrimaryAction.OPEN_SHIZUKU) {
+                    if (config.backendMode == BackendMode.AUTO) {
+                        add(stringResource(R.string.pill_root_no) to true)
+                    } else {
+                        add(stringResource(R.string.pill_shizuku_lite) to false)
+                    }
+                    add(stringResource(R.string.shizuku_status_not_running) to false)
+                } else if (preferShizukuFlow) {
                     add(stringResource(R.string.pill_shizuku_lite) to false)
                 } else {
                     when (rootAvailable) {
@@ -467,7 +503,10 @@ private fun HeroStatusCard(
                         add(stringResource(R.string.pill_lock_hooks_missing) to true)
                     }
                 }
-                if (!daemonStatus.connected && !needsShizukuAuth) {
+                if (!daemonStatus.connected &&
+                    primaryAction != HeroPrimaryAction.AUTHORIZE_SHIZUKU &&
+                    primaryAction != HeroPrimaryAction.OPEN_SHIZUKU
+                ) {
                     add(stringResource(R.string.pill_daemon_down) to true)
                 }
                 if (config.minBatteryPercent > 0 && daemonStatus.batteryPercent in 0..config.minBatteryPercent) {
@@ -522,39 +561,85 @@ private fun HeroStatusCard(
                 }
             }
 
-            if (lsposedActive && beacon?.blackoutActive == true) {
-                Button(
-                    onClick = onExitBlackout,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(stringResource(R.string.action_exit_blackout))
-                }
-            } else if (needsShizukuAuth) {
-                Button(
-                    onClick = onRequestShizukuPermission,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(stringResource(R.string.shizuku_action_authorize))
-                }
-            } else if (!daemonStatus.connected && rootAvailable != false) {
-                Button(
-                    onClick = onStartDaemon,
-                    enabled = !isStartingDaemon,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isStartingDaemon) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.action_starting_daemon))
-                    } else {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.action_start_daemon))
+            when (primaryAction) {
+                HeroPrimaryAction.EXIT_BLACKOUT -> {
+                    Button(
+                        onClick = onExitBlackout,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.action_exit_blackout))
                     }
                 }
+                HeroPrimaryAction.AUTHORIZE_SHIZUKU -> {
+                    Button(
+                        onClick = onRequestShizukuPermission,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.shizuku_action_authorize))
+                    }
+                }
+                HeroPrimaryAction.OPEN_SHIZUKU -> {
+                    val launchIntent = remember(context) {
+                        context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                    }
+                    Button(
+                        onClick = {
+                            val target = launchIntent?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/"))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            runCatching { context.startActivity(target) }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            stringResource(
+                                if (launchIntent != null) R.string.shizuku_action_open_app
+                                else R.string.shizuku_action_get_app
+                            )
+                        )
+                    }
+                }
+                HeroPrimaryAction.START_SHIZUKU_SERVICE -> {
+                    Button(
+                        onClick = onStartDaemon,
+                        enabled = !isStartingDaemon,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (isStartingDaemon) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.action_starting_daemon))
+                        } else {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.shizuku_action_connect))
+                        }
+                    }
+                }
+                HeroPrimaryAction.START_DAEMON -> {
+                    Button(
+                        onClick = onStartDaemon,
+                        enabled = !isStartingDaemon,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (isStartingDaemon) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.action_starting_daemon))
+                        } else {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.action_start_daemon))
+                        }
+                    }
+                }
+                HeroPrimaryAction.NONE -> Unit
             }
         }
     }

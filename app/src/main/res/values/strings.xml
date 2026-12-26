@@ -365,4 +365,10 @@
     <string name="status_shizuku_daemon_down">Shizuku Authorized · Idle</string>
     <string name="pill_shizuku_lite">Shizuku Lite</string>
     <string name="rule_requires_full_mode_hint">Requires Root+LSPosed full mode.</string>
+    <string name="tile_state_requires_full_mode">Requires full mode</string>
+    <string name="status_no_root_or_shizuku">Root or Shizuku Required</string>
+    <string name="status_no_root_or_shizuku_desc">No Root detected. Start and authorize Shizuku to run in rootless lite mode.</string>
+    <string name="shizuku_action_open_app">Open Shizuku</string>
+    <string name="shizuku_action_get_app">Get Shizuku</string>
+    <string name="shizuku_action_connect">Connect Shizuku Service</string>
 </resources>

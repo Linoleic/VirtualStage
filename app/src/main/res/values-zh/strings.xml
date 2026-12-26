@@ -365,4 +365,10 @@
     <string name="status_shizuku_daemon_down">Shizuku 已授权 · 待启动服务</string>
     <string name="pill_shizuku_lite">Shizuku 轻量</string>
     <string name="rule_requires_full_mode_hint">仅 Root+LSPosed 完整模式可用。</string>
+    <string name="tile_state_requires_full_mode">需完整模式</string>
+    <string name="status_no_root_or_shizuku">需要 Root 或 Shizuku</string>
+    <string name="status_no_root_or_shizuku_desc">未检测到 Root，可启动并授权 Shizuku 以免 Root 轻量模式运行。</string>
+    <string name="shizuku_action_open_app">打开 Shizuku</string>
+    <string name="shizuku_action_get_app">获取 Shizuku</string>
+    <string name="shizuku_action_connect">连接 Shizuku 服务</string>
 </resources>

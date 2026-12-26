@@ -16,6 +16,9 @@ object StageNotificationFormatter {
 
     fun childNotificationId(taskId: Int): Int = 1200 + (taskId and 0x7FFF)
 
+    fun supportsBlackoutAction(daemonMode: String, hasSystemBeacon: Boolean): Boolean =
+        !daemonMode.equals("shizuku", ignoreCase = true) && hasSystemBeacon
+
     fun aggregate(tasks: List<StagedTaskInfo>): StagedAggregateSummary {
         if (tasks.isEmpty()) {
             return StagedAggregateSummary(

@@ -52,9 +52,45 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.virtualstage.BuildConfig
 import com.virtualstage.R
+import com.virtualstage.model.BackendMode
 import com.virtualstage.model.DaemonStatus
 import com.virtualstage.model.RuntimeMode
 import com.virtualstage.model.StageBeacon
+
+internal enum class HeroPrimaryAction {
+    NONE,
+    EXIT_BLACKOUT,
+    AUTHORIZE_SHIZUKU,
+    OPEN_SHIZUKU,
+    START_SHIZUKU_SERVICE,
+    START_DAEMON
+}
+
+internal fun resolveHeroPrimaryAction(
+    lsposedActive: Boolean,
+    blackoutActive: Boolean,
+    rootAvailable: Boolean?,
+    backendMode: BackendMode,
+    activeRuntimeMode: RuntimeMode,
+    shizukuAvailable: Boolean,
+    shizukuPermissionGranted: Boolean,
+    daemonConnected: Boolean
+): HeroPrimaryAction = when {
+    lsposedActive && blackoutActive -> HeroPrimaryAction.EXIT_BLACKOUT
+    (rootAvailable == false || backendMode == BackendMode.SHIZUKU) &&
+        shizukuAvailable && !shizukuPermissionGranted -> HeroPrimaryAction.AUTHORIZE_SHIZUKU
+    !daemonConnected &&
+        (backendMode == BackendMode.SHIZUKU || rootAvailable == false) &&
+        shizukuAvailable && shizukuPermissionGranted -> HeroPrimaryAction.START_SHIZUKU_SERVICE
+    !daemonConnected && (
+        (backendMode == BackendMode.SHIZUKU && !shizukuAvailable) ||
+            (backendMode == BackendMode.AUTO && rootAvailable == false &&
+                !shizukuAvailable && activeRuntimeMode != RuntimeMode.SHIZUKU)
+        ) -> HeroPrimaryAction.OPEN_SHIZUKU
+    !daemonConnected && rootAvailable == true && backendMode != BackendMode.SHIZUKU ->
+        HeroPrimaryAction.START_DAEMON
+    else -> HeroPrimaryAction.NONE
+}
 
 internal enum class ModuleIndicator {
     CHECKING,
