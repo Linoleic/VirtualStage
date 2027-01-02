@@ -21,6 +21,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.virtualstage.R
 import com.virtualstage.model.AdbBridgeStatus
+import com.virtualstage.model.AppAutomationConfig
 import com.virtualstage.model.BackendMode
 import com.virtualstage.model.RuntimeMode
 import com.virtualstage.model.StageConfig
@@ -37,6 +38,7 @@ import com.virtualstage.ui.rules.VirtualDisplayAndFloatingCard
 fun RulesTab(
     isWide: Boolean,
     config: StageConfig,
+    automationConfig: AppAutomationConfig = AppAutomationConfig(),
     adbBridgeStatus: AdbBridgeStatus = AdbBridgeStatus(),
     activeRuntimeMode: RuntimeMode = RuntimeMode.NONE,
     shizukuAvailable: Boolean = false,
@@ -47,6 +49,7 @@ fun RulesTab(
     isSwitchingBackend: Boolean = false,
     blackoutCountdownSec: Int = 0,
     onChange: (StageConfig) -> Unit,
+    onImportAutomationConfig: (AppAutomationConfig) -> Unit = {},
     onSwitchBackendMode: (BackendMode, Boolean) -> Unit = { mode, _ -> onChange(config.copy(backendMode = mode)) },
     onResetDefaults: () -> Unit,
     onTestBlackout5s: () -> Unit = {},
@@ -121,7 +124,9 @@ fun RulesTab(
                 item {
                     ConfigManagementCard(
                         config = config,
+                        automationConfig = automationConfig,
                         onImportConfig = onChange,
+                        onImportAutomationConfig = onImportAutomationConfig,
                         onRequestReset = { showResetDialog = true }
                     )
                 }
@@ -191,7 +196,9 @@ fun RulesTab(
             item {
                 ConfigManagementCard(
                     config = config,
+                    automationConfig = automationConfig,
                     onImportConfig = onChange,
+                    onImportAutomationConfig = onImportAutomationConfig,
                     onRequestReset = { showResetDialog = true }
                 )
             }

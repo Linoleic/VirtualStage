@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.virtualstage.BuildConfig
 import com.virtualstage.R
+import com.virtualstage.model.AppAutomationConfig
 import com.virtualstage.model.ConfigBackupCodec
 import com.virtualstage.model.StageConfig
 import com.virtualstage.ui.theme.ThemeSettings
@@ -179,7 +180,9 @@ internal fun AppearanceCard() {
 @Composable
 internal fun ConfigManagementCard(
     config: StageConfig,
+    automationConfig: AppAutomationConfig = AppAutomationConfig(),
     onImportConfig: (StageConfig) -> Unit,
+    onImportAutomationConfig: (AppAutomationConfig) -> Unit = {},
     onRequestReset: () -> Unit
 ) {
     val context = LocalContext.current
@@ -193,7 +196,11 @@ internal fun ConfigManagementCard(
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
-                    val encoded = ConfigBackupCodec.encode(config, BuildConfig.VERSION_NAME)
+                    val encoded = ConfigBackupCodec.encode(
+                        config = config,
+                        appVersion = BuildConfig.VERSION_NAME,
+                        automationConfig = automationConfig
+                    )
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(encoded.toByteArray(Charsets.UTF_8))
                     } ?: error("Cannot open output stream")
@@ -258,6 +265,7 @@ internal fun ConfigManagementCard(
                     onClick = {
                         pendingImport = null
                         onImportConfig(backup.config)
+                        onImportAutomationConfig(backup.automationConfig)
                         Toast.makeText(context, R.string.msg_backup_imported, Toast.LENGTH_SHORT).show()
                     }
                 ) {

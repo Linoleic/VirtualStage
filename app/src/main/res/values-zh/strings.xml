@@ -407,4 +407,29 @@
     <string name="shizuku_action_open_app">打开 Shizuku</string>
     <string name="shizuku_action_get_app">获取 Shizuku</string>
     <string name="shizuku_action_connect">连接 Shizuku 服务</string>
+
+    <string name="policy_adb_autobind_label">挂起时自动绑定独立 ADB 端口</string>
+    <string name="policy_adb_autobind_desc">该应用进入虚拟屏后自动绑定独立 Virtual ADB 端口，方便多开自动化脚本直连。</string>
+    <string name="policy_adb_port_auto">自动分配</string>
+    <string name="policy_adb_port_fixed">固定端口</string>
+    <string name="policy_adb_port_label">端口号（1024–65535）</string>
+    <string name="policy_adb_port_conflict_primary">与主 Virtual ADB 端口（%1$d）冲突</string>
+    <string name="policy_adb_port_conflict_app">已被 %1$s 占用</string>
+    <string name="policy_adb_bridge_disabled_hint">需在「设置」中开启 Virtual ADB 桥接后自动绑定才会生效。</string>
+    <string name="policy_summary_adb_auto">ADB 自动</string>
+
+    <string name="action_batch_stage">批量挂起</string>
+    <string name="action_batch_stage_preset">一键挂起预设 (%1$d)</string>
+    <string name="action_batch_stage_edit_cd">配置批量挂起预设</string>
+    <string name="batch_stage_dialog_title">批量挂起应用</string>
+    <string name="batch_stage_save_preset">记住为一键挂起预设</string>
+    <string name="batch_stage_save_only">仅保存预设</string>
+    <string name="batch_stage_launch_action">立即挂起 (%1$d)</string>
+    <string name="batch_stage_empty_hint">未找到可启动的应用。</string>
+    <string name="batch_stage_already_staged">已挂起</string>
+    <string name="msg_batch_stage_ok">已完成批量挂起</string>
+    <string name="msg_batch_stage_partial">部分应用挂起成功</string>
+    <string name="msg_batch_stage_failed">批量挂起失败</string>
+    <string name="msg_batch_stage_already_running">所选应用均已在后台挂机中</string>
+    <string name="msg_batch_preset_saved">已保存批量挂起预设</string>
 </resources>

@@ -1,5 +1,6 @@
 package com.virtualstage.ui
 
+import com.virtualstage.model.AppAdbPortRule
 import com.virtualstage.model.AppStagePolicy
 import com.virtualstage.model.StageConfig
 import org.junit.Assert.assertEquals
@@ -49,6 +50,29 @@ class AppPolicySummaryFormatterTest {
         assertEquals(
             "Unmuted · Auto-leave · 720×1280",
             AppPolicySummaryFormatter.format(policy, global, labels)
+        )
+    }
+
+    @Test
+    fun `format appends fixed and auto ADB port rules`() {
+        val global = StageConfig()
+        assertEquals(
+            "ADB :5557",
+            AppPolicySummaryFormatter.format(
+                policy = null,
+                globalConfig = global,
+                labels = labels,
+                adbRule = AppAdbPortRule(autoBind = true, preferredPort = 5557)
+            )
+        )
+        assertEquals(
+            "Mute · ADB Auto",
+            AppPolicySummaryFormatter.format(
+                policy = AppStagePolicy(muteOverride = true),
+                globalConfig = global,
+                labels = labels.copy(adbAuto = "ADB Auto"),
+                adbRule = AppAdbPortRule(autoBind = true, preferredPort = 0)
+            )
         )
     }
 }

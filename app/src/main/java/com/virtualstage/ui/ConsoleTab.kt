@@ -28,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.virtualstage.PendingFullscreenPreviewRequest
 import com.virtualstage.R
+import com.virtualstage.model.AppAutomationConfig
 import com.virtualstage.model.DaemonStatus
 import com.virtualstage.model.RuntimeMode
 import com.virtualstage.model.StageBeacon
@@ -35,6 +36,7 @@ import com.virtualstage.model.StageConfig
 import com.virtualstage.model.StageSessionRecord
 import com.virtualstage.model.StagedTaskInfo
 import com.virtualstage.service.FloatingPreviewService
+import com.virtualstage.ui.console.BatchStageDialog
 import com.virtualstage.ui.console.Display0TasksCard
 import com.virtualstage.ui.console.HeroStatusCard
 import com.virtualstage.ui.console.QuickControlsCard
@@ -56,6 +58,9 @@ fun ConsoleTab(
     daemonStatus: DaemonStatus,
     sessionHistory: List<StageSessionRecord>,
     config: StageConfig,
+    installedApps: List<AppEntry> = emptyList(),
+    automationConfig: AppAutomationConfig = AppAutomationConfig(),
+    isBatchStaging: Boolean = false,
     isStartingDaemon: Boolean,
     onStartDaemon: () -> Unit,
     onEnsureVd: () -> Unit,
@@ -69,6 +74,8 @@ fun ConsoleTab(
     onToggleTaskMute: (Int, Boolean) -> Unit,
     onBindAdbDisplay: (Int) -> Unit = {},
     onUnbindAdbDisplay: (Int) -> Unit = {},
+    onBatchStage: (List<String>, Boolean) -> Unit = { _, _ -> },
+    onSaveBatchPreset: (List<String>) -> Unit = {},
     onClearSessionHistory: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     pendingFullscreenRequest: PendingFullscreenPreviewRequest? = null,
@@ -80,6 +87,14 @@ fun ConsoleTab(
     var previewForceFullscreen by remember { mutableStateOf(false) }
     var showHistoryDialog by remember { mutableStateOf(false) }
     var showClearHistoryConfirm by remember { mutableStateOf(false) }
+    var showBatchStageDialog by remember { mutableStateOf(false) }
+
+    val canShowBatchStage = config.whitelistPackages.isNotEmpty() ||
+        automationConfig.batchStagePackages.isNotEmpty() ||
+        automationConfig.adbPortRules.isNotEmpty()
+    val stagedPackages = remember(daemonStatus.stagedTasks) {
+        daemonStatus.stagedTasks.map { it.packageName }.toSet()
+    }
 
     LaunchedEffect(pendingFullscreenRequest?.requestId) {
         val req = pendingFullscreenRequest ?: return@LaunchedEffect
@@ -179,6 +194,24 @@ fun ConsoleTab(
         )
     }
 
+    if (showBatchStageDialog) {
+        BatchStageDialog(
+            installedApps = installedApps,
+            whitelist = config.whitelistPackages,
+            stagedPackages = stagedPackages,
+            automationConfig = automationConfig,
+            onDismiss = { showBatchStageDialog = false },
+            onSavePresetOnly = { pkgs ->
+                showBatchStageDialog = false
+                onSaveBatchPreset(pkgs)
+            },
+            onLaunchSelected = { pkgs, savePreset ->
+                showBatchStageDialog = false
+                onBatchStage(pkgs, savePreset)
+            }
+        )
+    }
+
     if (isWide) {
         Row(
             modifier = Modifier
@@ -222,6 +255,11 @@ fun ConsoleTab(
                     StagedTasksCard(
                         daemonStatus = daemonStatus,
                         floatingDisplayId = floatingDisplayId,
+                        batchPresetCount = automationConfig.batchStagePackages.size,
+                        canShowBatchStage = canShowBatchStage,
+                        isBatchStaging = isBatchStaging,
+                        onQuickBatchStage = { onBatchStage(automationConfig.batchStagePackages, false) },
+                        onOpenBatchStageDialog = { showBatchStageDialog = true },
                         onPreviewTask = openDialogPreview,
                         onToggleFloating = launchFloatingForTask,
                         onUnstageTask = { tid -> onUnstageTask(tid, false) },
@@ -279,6 +317,11 @@ fun ConsoleTab(
                 StagedTasksCard(
                     daemonStatus = daemonStatus,
                     floatingDisplayId = floatingDisplayId,
+                    batchPresetCount = automationConfig.batchStagePackages.size,
+                    canShowBatchStage = canShowBatchStage,
+                    isBatchStaging = isBatchStaging,
+                    onQuickBatchStage = { onBatchStage(automationConfig.batchStagePackages, false) },
+                    onOpenBatchStageDialog = { showBatchStageDialog = true },
                     onPreviewTask = openDialogPreview,
                     onToggleFloating = launchFloatingForTask,
                     onUnstageTask = { tid -> onUnstageTask(tid, false) },

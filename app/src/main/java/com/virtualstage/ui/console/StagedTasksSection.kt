@@ -19,14 +19,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -63,6 +67,11 @@ import com.virtualstage.ui.theme.LocalStatusPalette
 internal fun StagedTasksCard(
     daemonStatus: DaemonStatus,
     floatingDisplayId: Int?,
+    batchPresetCount: Int = 0,
+    canShowBatchStage: Boolean = false,
+    isBatchStaging: Boolean = false,
+    onQuickBatchStage: () -> Unit = {},
+    onOpenBatchStageDialog: () -> Unit = {},
     onPreviewTask: (StagedTaskInfo) -> Unit,
     onToggleFloating: (StagedTaskInfo, String) -> Unit,
     onUnstageTask: (Int) -> Unit,
@@ -116,6 +125,55 @@ internal fun StagedTasksCard(
                 if (daemonStatus.stagedTasks.isNotEmpty()) {
                     TextButton(onClick = onUnstageAll) {
                         Text(stringResource(R.string.action_unstage_all))
+                    }
+                }
+            }
+
+            if (daemonStatus.connected && canShowBatchStage) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        enabled = !isBatchStaging,
+                        onClick = if (batchPresetCount > 0) onQuickBatchStage else onOpenBatchStageDialog,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (isBatchStaging) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.RocketLaunch,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (batchPresetCount > 0) {
+                                stringResource(R.string.action_batch_stage_preset, batchPresetCount)
+                            } else {
+                                stringResource(R.string.action_batch_stage)
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (batchPresetCount > 0) {
+                        IconButton(
+                            enabled = !isBatchStaging,
+                            onClick = onOpenBatchStageDialog
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = stringResource(R.string.action_batch_stage_edit_cd)
+                            )
+                        }
                     }
                 }
             }

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Switch
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -64,7 +65,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.virtualstage.R
+import com.virtualstage.model.AppAdbPortRule
+import com.virtualstage.model.AppAutomationConfig
 import com.virtualstage.model.AppStagePolicy
+import com.virtualstage.model.FixedPortConflict
 import com.virtualstage.model.StageConfig
 import com.virtualstage.ui.theme.LocalStatusPalette
 
@@ -83,8 +87,10 @@ fun AppsTab(
     stagedPackages: Set<String>,
     perAppPolicies: Map<String, AppStagePolicy>,
     globalConfig: StageConfig,
+    automationConfig: AppAutomationConfig = AppAutomationConfig(),
     onTogglePackage: (String, Boolean) -> Unit,
     onUpdateAppPolicy: (String, AppStagePolicy?, Boolean?) -> Unit,
+    onUpdateAppAdbRule: (String, AppAdbPortRule?) -> Unit = { _, _ -> },
     onClearWhitelist: () -> Unit,
     isShizukuMode: Boolean = false,
     onLaunchInVd: (String) -> Unit = {}
@@ -116,7 +122,10 @@ fun AppsTab(
             }
             .sortedWith(
                 compareByDescending<AppEntry> { it.packageName in whitelist }
-                    .thenByDescending { perAppPolicies[it.packageName]?.isDefault() == false }
+                    .thenByDescending {
+                        perAppPolicies[it.packageName]?.isDefault() == false ||
+                            automationConfig.getAdbPortRule(it.packageName)?.autoBind == true
+                    }
                     .thenBy { it.label.lowercase() }
             )
             .toList()
@@ -127,7 +136,8 @@ fun AppsTab(
         muteOff = stringResource(R.string.policy_summary_mute_off),
         autoStageOn = stringResource(R.string.policy_summary_autostage_on),
         autoStageOff = stringResource(R.string.policy_summary_autostage_off),
-        matchMain = stringResource(R.string.policy_summary_match_main)
+        matchMain = stringResource(R.string.policy_summary_match_main),
+        adbAuto = stringResource(R.string.policy_summary_adb_auto)
     )
 
     if (showClearDialog) {
@@ -335,8 +345,9 @@ fun AppsTab(
                     val checked = app.packageName in whitelist
                     val isStagedNow = app.packageName in stagedPackages
                     val policy = perAppPolicies[app.packageName]
-                    val hasCustomPolicy = policy?.isDefault() == false
-                    val policySummary = AppPolicySummaryFormatter.format(policy, globalConfig, summaryLabels)
+                    val adbRule = automationConfig.getAdbPortRule(app.packageName)
+                    val hasCustomPolicy = policy?.isDefault() == false || adbRule?.autoBind == true
+                    val policySummary = AppPolicySummaryFormatter.format(policy, globalConfig, summaryLabels, adbRule)
                     WhitelistAppRow(
                         app = app,
                         checked = checked,
@@ -358,12 +369,15 @@ fun AppsTab(
         AppPolicyDialog(
             app = target,
             initialPolicy = perAppPolicies[target.packageName] ?: AppStagePolicy(),
+            initialAdbRule = automationConfig.getAdbPortRule(target.packageName) ?: AppAdbPortRule(),
+            automationConfig = automationConfig,
             globalConfig = globalConfig,
             isAutoStageEnabled = target.packageName in whitelist,
             isShizukuMode = isShizukuMode,
             onDismiss = { policyTargetApp = null },
-            onSave = { updated, enableAutoStage ->
+            onSave = { updated, enableAutoStage, updatedAdbRule ->
                 onUpdateAppPolicy(target.packageName, updated, enableAutoStage)
+                onUpdateAppAdbRule(target.packageName, updatedAdbRule)
                 policyTargetApp = null
             }
         )
@@ -518,11 +532,13 @@ private fun WhitelistAppRow(
 private fun AppPolicyDialog(
     app: AppEntry,
     initialPolicy: AppStagePolicy,
+    initialAdbRule: AppAdbPortRule,
+    automationConfig: AppAutomationConfig,
     globalConfig: StageConfig,
     isAutoStageEnabled: Boolean,
     isShizukuMode: Boolean,
     onDismiss: () -> Unit,
-    onSave: (AppStagePolicy?, Boolean?) -> Unit
+    onSave: (AppStagePolicy?, Boolean?, AppAdbPortRule?) -> Unit
 ) {
     var muteOverride by remember(app.packageName) { mutableStateOf(initialPolicy.muteOverride) }
     var autoStageOverride by remember(app.packageName) { mutableStateOf(initialPolicy.autoStageOnLeaveOverride) }
@@ -537,6 +553,23 @@ private fun AppPolicyDialog(
     var dpiText by remember(app.packageName) {
         mutableStateOf((initialPolicy.virtualDpi ?: globalConfig.virtualDpi).toString())
     }
+    var adbAutoBind by remember(app.packageName) { mutableStateOf(initialAdbRule.autoBind) }
+    var adbUseFixedPort by remember(app.packageName) { mutableStateOf(initialAdbRule.preferredPort > 0) }
+    var adbPortText by remember(app.packageName) {
+        mutableStateOf(
+            if (initialAdbRule.preferredPort > 0) initialAdbRule.preferredPort.toString() else ""
+        )
+    }
+
+    val parsedAdbPort = adbPortText.toIntOrNull()
+    val adbPortRangeInvalid = adbAutoBind && adbUseFixedPort &&
+        (parsedAdbPort == null || parsedAdbPort !in StageConfig.MIN_ADB_BRIDGE_PORT..StageConfig.MAX_ADB_BRIDGE_PORT)
+    val adbPortConflict = if (adbAutoBind && adbUseFixedPort && parsedAdbPort != null && !adbPortRangeInvalid) {
+        automationConfig.findFixedPortConflict(app.packageName, parsedAdbPort, globalConfig.adbBridgePort)
+    } else {
+        null
+    }
+    val hasAdbPortError = adbPortRangeInvalid || adbPortConflict != null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -672,10 +705,88 @@ private fun AppPolicyDialog(
                         )
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { adbAutoBind = !adbAutoBind },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = stringResource(R.string.policy_adb_autobind_label),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = stringResource(R.string.policy_adb_autobind_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = adbAutoBind,
+                            onCheckedChange = { adbAutoBind = it }
+                        )
+                    }
+                    if (adbAutoBind) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FilterChip(
+                                selected = !adbUseFixedPort,
+                                onClick = { adbUseFixedPort = false },
+                                label = { Text(stringResource(R.string.policy_adb_port_auto)) }
+                            )
+                            FilterChip(
+                                selected = adbUseFixedPort,
+                                onClick = {
+                                    adbUseFixedPort = true
+                                    if (adbPortText.isBlank()) {
+                                        adbPortText = (globalConfig.adbBridgePort + 1)
+                                            .coerceIn(StageConfig.MIN_ADB_BRIDGE_PORT, StageConfig.MAX_ADB_BRIDGE_PORT)
+                                            .toString()
+                                    }
+                                },
+                                label = { Text(stringResource(R.string.policy_adb_port_fixed)) }
+                            )
+                        }
+                        if (adbUseFixedPort) {
+                            val errorText = when {
+                                adbPortRangeInvalid -> stringResource(R.string.adb_bridge_port_invalid)
+                                adbPortConflict is FixedPortConflict.MatchesPrimaryPort ->
+                                    stringResource(R.string.policy_adb_port_conflict_primary, globalConfig.adbBridgePort)
+                                adbPortConflict is FixedPortConflict.UsedByPackage ->
+                                    stringResource(R.string.policy_adb_port_conflict_app, adbPortConflict.packageName)
+                                else -> null
+                            }
+                            OutlinedTextField(
+                                value = adbPortText,
+                                onValueChange = { adbPortText = it.filter(Char::isDigit).take(5) },
+                                label = { Text(stringResource(R.string.policy_adb_port_label)) },
+                                isError = errorText != null,
+                                supportingText = errorText?.let { msg -> { Text(msg) } },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (!globalConfig.adbBridgeEnabled) {
+                            Text(
+                                text = stringResource(R.string.policy_adb_bridge_disabled_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = { onSave(null, null) }) {
+            TextButton(onClick = { onSave(null, null, null) }) {
                 Text(stringResource(R.string.policy_reset_default))
             }
         },
@@ -685,6 +796,7 @@ private fun AppPolicyDialog(
                     Text(stringResource(android.R.string.cancel))
                 }
                 TextButton(
+                    enabled = !hasAdbPortError,
                     onClick = {
                         val customSize = matchMainOverride == false
                         val w = if (customSize) {
@@ -718,7 +830,17 @@ private fun AppPolicyDialog(
                         } else {
                             null
                         }
-                        onSave(if (result.isDefault()) null else result, enableFlag)
+                        val nextAdbRule = if (adbAutoBind) {
+                            val fixedPort = if (adbUseFixedPort && parsedAdbPort != null) {
+                                AppAdbPortRule.sanitizePort(parsedAdbPort)
+                            } else {
+                                0
+                            }
+                            AppAdbPortRule(autoBind = true, preferredPort = fixedPort)
+                        } else {
+                            null
+                        }
+                        onSave(if (result.isDefault()) null else result, enableFlag, nextAdbRule)
                     }
                 ) {
                     Text(stringResource(R.string.action_save))

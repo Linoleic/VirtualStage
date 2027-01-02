@@ -388,6 +388,9 @@ private fun VirtualStageScreen(
                             daemonStatus = state.daemonStatus,
                             sessionHistory = state.sessionHistory,
                             config = state.config,
+                            installedApps = state.installedApps,
+                            automationConfig = state.automationConfig,
+                            isBatchStaging = state.isBatchStaging,
                             isStartingDaemon = state.isStartingDaemon,
                             onStartDaemon = vm::startDaemon,
                             onEnsureVd = vm::ensureVd,
@@ -401,6 +404,8 @@ private fun VirtualStageScreen(
                             onToggleTaskMute = vm::toggleTaskMute,
                             onBindAdbDisplay = { did -> vm.bindAdbBridgeDisplay(did) },
                             onUnbindAdbDisplay = vm::unbindAdbBridgeDisplay,
+                            onBatchStage = { pkgs, savePreset -> vm.batchStagePackages(pkgs, savePreset) },
+                            onSaveBatchPreset = { pkgs -> vm.updateBatchStagePackages(pkgs, emitFeedback = true) },
                             onClearSessionHistory = vm::clearSessionHistory,
                             onOpenDiagnostics = { showDiagnostics = true },
                             pendingFullscreenRequest = pendingFullscreenRequest,
@@ -416,10 +421,12 @@ private fun VirtualStageScreen(
                             stagedPackages = stagedPackages,
                             perAppPolicies = state.config.perAppPolicies,
                             globalConfig = state.config,
+                            automationConfig = state.automationConfig,
                             onTogglePackage = vm::togglePackage,
                             onUpdateAppPolicy = { pkg, policy, enableAutoStage ->
                                 vm.updateAppPolicy(pkg, policy, enableAutoStage)
                             },
+                            onUpdateAppAdbRule = vm::updateAppAdbPortRule,
                             onClearWhitelist = vm::clearWhitelist,
                             isShizukuMode = state.activeRuntimeMode == RuntimeMode.SHIZUKU ||
                                 state.config.backendMode == BackendMode.SHIZUKU,
@@ -429,6 +436,7 @@ private fun VirtualStageScreen(
                         MainTab.RULES -> RulesTab(
                             isWide = isWide,
                             config = state.config,
+                            automationConfig = state.automationConfig,
                             adbBridgeStatus = state.daemonStatus.adbBridge,
                             activeRuntimeMode = state.activeRuntimeMode,
                             shizukuAvailable = state.shizukuAvailable,
@@ -439,6 +447,7 @@ private fun VirtualStageScreen(
                             isSwitchingBackend = state.isStartingDaemon,
                             blackoutCountdownSec = state.blackoutCountdownSec,
                             onChange = { vm.updateConfig(it) },
+                            onImportAutomationConfig = vm::importAutomationConfig,
                             onSwitchBackendMode = vm::switchBackendMode,
                             onResetDefaults = vm::resetRules,
                             onTestBlackout5s = vm::testBlackout5s,

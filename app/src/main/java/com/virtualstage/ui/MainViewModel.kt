@@ -14,6 +14,8 @@ import com.virtualstage.daemon.ConflatedWriteOutcome
 import com.virtualstage.daemon.DaemonClient
 import com.virtualstage.daemon.OldBackendCheck
 import com.virtualstage.daemon.ShizukuBridge
+import com.virtualstage.model.AppAdbPortRule
+import com.virtualstage.model.AppAutomationConfig
 import com.virtualstage.model.BackendMode
 import com.virtualstage.model.DaemonStatus
 import com.virtualstage.model.RuntimeMode
@@ -53,10 +55,12 @@ data class MainUiState(
     val daemonStatus: DaemonStatus = DaemonStatus(),
     val sessionHistory: List<StageSessionRecord> = emptyList(),
     val config: StageConfig = StageConfig(),
+    val automationConfig: AppAutomationConfig = AppAutomationConfig(),
     val installedApps: List<AppEntry> = emptyList(),
     val homePackages: Set<String> = emptySet(),
     val isLoadingApps: Boolean = true,
     val isStartingDaemon: Boolean = false,
+    val isBatchStaging: Boolean = false,
     val blackoutCountdownSec: Int = 0,
     val diagnosticLogs: String = "",
     val isLoadingDiagnostics: Boolean = false
@@ -66,7 +70,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(
         MainUiState(
             lsposedActive = SuHelper.isModuleActiveInLSPosed(),
-            config = DaemonClient.readConfig(application)
+            config = DaemonClient.readConfig(application),
+            automationConfig = DaemonClient.readAutomationConfig(application)
         )
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -94,6 +99,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     DaemonClient.ensureDaemonRunning(app)
                 }
                 saveStatus
+            }
+        }
+    )
+
+    private val automationWriter = ConflatedConfigWriter<AppAutomationConfig, ConfigSaveStatus>(
+        mutex = configMutex,
+        persist = { autoCfg ->
+            val app = getApplication<Application>()
+            val mode = _uiState.value.config.backendMode
+            withContext(Dispatchers.IO) {
+                DaemonClient.saveAutomationConfigDetailed(app, autoCfg, mode)
             }
         }
     )
@@ -509,6 +525,103 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             null -> current.whitelistPackages
         }
         updateConfig(current.copy(whitelistPackages = nextWhitelist, perAppPolicies = nextPolicies))
+    }
+
+    fun updateAppAdbPortRule(pkg: String, rule: AppAdbPortRule?) {
+        val current = _uiState.value.automationConfig
+        val nextRules = current.adbPortRules.toMutableMap()
+        if (rule == null || rule.isDefault()) {
+            nextRules.remove(pkg)
+        } else {
+            nextRules[pkg] = rule
+        }
+        if (nextRules == current.adbPortRules) return
+        updateAutomationConfig(current.copy(adbPortRules = nextRules), emitFeedback = false)
+    }
+
+    fun updateBatchStagePackages(packages: List<String>, emitFeedback: Boolean = true) {
+        val current = _uiState.value.automationConfig
+        val normalized = packages.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        updateAutomationConfig(
+            current.copy(batchStagePackages = normalized),
+            feedbackRes = R.string.msg_batch_preset_saved,
+            emitFeedback = emitFeedback
+        )
+    }
+
+    fun importAutomationConfig(autoCfg: AppAutomationConfig) {
+        updateAutomationConfig(autoCfg, emitFeedback = false)
+    }
+
+    fun batchStagePackages(packages: List<String>, saveAsPreset: Boolean = false) {
+        val normalized = packages.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (normalized.isEmpty() || _uiState.value.isBatchStaging) return
+        if (saveAsPreset) {
+            updateBatchStagePackages(normalized, emitFeedback = false)
+        }
+        val app = getApplication<Application>()
+        _uiState.update { it.copy(isBatchStaging = true) }
+        viewModelScope.launch {
+            var okCount = 0
+            var skippedCount = 0
+            var failCount = 0
+            try {
+                withContext(Dispatchers.IO) {
+                    DaemonClient.ensureDaemonRunning(app)
+                    val initialStatus = DaemonClient.queryStatus()
+                    val alreadyStaged = initialStatus.stagedTasks.map { it.packageName }.toMutableSet()
+                    for (pkg in normalized) {
+                        if (pkg in alreadyStaged) {
+                            skippedCount++
+                            continue
+                        }
+                        val resp = DaemonClient.sendCommand("LAUNCH_PKG $pkg")
+                        val outcome = StageResultParser.parseStageTaskResult(
+                            resp,
+                            idKey = "launchedTaskId",
+                            flagKey = "launched"
+                        ).getOrNull()
+                        if (outcome != null && outcome.status.connected) {
+                            _uiState.update { it.copy(daemonStatus = outcome.status) }
+                        }
+                        if (outcome?.staged == true) {
+                            okCount++
+                            alreadyStaged.add(pkg)
+                        } else {
+                            failCount++
+                        }
+                    }
+                }
+            } finally {
+                _uiState.update { it.copy(isBatchStaging = false) }
+            }
+            when {
+                okCount == 0 && failCount == 0 && skippedCount > 0 ->
+                    emitToast(R.string.msg_batch_stage_already_running)
+                failCount == 0 && okCount > 0 ->
+                    emitToast(R.string.msg_batch_stage_ok)
+                okCount > 0 && failCount > 0 ->
+                    emitToast(R.string.msg_batch_stage_partial)
+                else ->
+                    emitToast(R.string.msg_batch_stage_failed)
+            }
+            refreshAll()
+        }
+    }
+
+    private fun updateAutomationConfig(
+        newAutoCfg: AppAutomationConfig,
+        @StringRes feedbackRes: Int = R.string.msg_config_saved,
+        emitFeedback: Boolean = true
+    ) {
+        _uiState.update { it.copy(automationConfig = newAutoCfg) }
+        viewModelScope.launch {
+            val writeOutcome = automationWriter.submit(newAutoCfg)
+            if (writeOutcome is ConflatedWriteOutcome.Applied && emitFeedback) {
+                emitToast(feedbackRes)
+            }
+            refreshAll()
+        }
     }
 
     fun switchBackendMode(targetMode: BackendMode, unstageFirst: Boolean = false) {

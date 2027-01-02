@@ -407,4 +407,29 @@
     <string name="shizuku_action_open_app">Open Shizuku</string>
     <string name="shizuku_action_get_app">Get Shizuku</string>
     <string name="shizuku_action_connect">Connect Shizuku Service</string>
+
+    <string name="policy_adb_autobind_label">Auto-bind dedicated ADB port</string>
+    <string name="policy_adb_autobind_desc">Automatically bind a dedicated Virtual ADB port when this app is staged.</string>
+    <string name="policy_adb_port_auto">Auto assign</string>
+    <string name="policy_adb_port_fixed">Fixed port</string>
+    <string name="policy_adb_port_label">Port (1024–65535)</string>
+    <string name="policy_adb_port_conflict_primary">Conflicts with primary Virtual ADB port (%1$d)</string>
+    <string name="policy_adb_port_conflict_app">Already reserved by %1$s</string>
+    <string name="policy_adb_bridge_disabled_hint">Enable Virtual ADB Bridge in Settings to activate auto-binding.</string>
+    <string name="policy_summary_adb_auto">ADB Auto</string>
+
+    <string name="action_batch_stage">Batch Stage</string>
+    <string name="action_batch_stage_preset">One-Tap Stage (%1$d)</string>
+    <string name="action_batch_stage_edit_cd">Configure batch stage preset</string>
+    <string name="batch_stage_dialog_title">Batch Stage Apps</string>
+    <string name="batch_stage_save_preset">Remember as one-tap preset</string>
+    <string name="batch_stage_save_only">Save preset</string>
+    <string name="batch_stage_launch_action">Stage Now (%1$d)</string>
+    <string name="batch_stage_empty_hint">No launchable apps found.</string>
+    <string name="batch_stage_already_staged">Staged</string>
+    <string name="msg_batch_stage_ok">Batch staging completed</string>
+    <string name="msg_batch_stage_partial">Batch stage partially succeeded</string>
+    <string name="msg_batch_stage_failed">Batch stage failed</string>
+    <string name="msg_batch_stage_already_running">Selected apps are already staged</string>
+    <string name="msg_batch_preset_saved">Batch stage preset saved</string>
 </resources>
