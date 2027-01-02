@@ -1,7 +1,12 @@
 package com.virtualstage.daemon
 
+import android.content.Context
+import android.provider.Settings
 import com.virtualstage.model.BackendMode
 import com.virtualstage.model.StageConfig
+import com.virtualstage.model.StageConstants
+import com.virtualstage.model.StageResultParser
+import com.virtualstage.util.RootShellExecutor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
@@ -88,6 +93,91 @@ internal class ConflatedConfigWriter<C, R>(
 }
 
 internal object ConfigRepository {
+    private const val PREFS_NAME = "virtualstage_config_mirror"
+    private const val PREF_CONFIG_JSON = "config_json"
+    private const val PREF_BACKEND_MODE = "backend_mode"
+    private const val PREF_PENDING_GLOBAL_SYNC = "pending_global_sync"
+
+    fun hasPendingGlobalSync(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getBoolean(PREF_PENDING_GLOBAL_SYNC, false)
+    }
+
+    fun readConfig(context: Context): StageConfig {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val globalJson = Settings.Global.getString(context.contentResolver, StageConstants.SETTING_CONFIG)
+        val localJson = prefs.getString(PREF_CONFIG_JSON, null)
+        val modeRaw = prefs.getString(PREF_BACKEND_MODE, null)
+        val pendingGlobalSync = prefs.getBoolean(PREF_PENDING_GLOBAL_SYNC, false)
+        return resolveEffectiveConfig(globalJson, localJson, modeRaw, pendingGlobalSync)
+    }
+
+    fun saveConfigDetailed(
+        context: Context,
+        config: StageConfig,
+        onConfigSyncedBroadcast: () -> Unit
+    ): ConfigSaveStatus {
+        val json = config.toJson()
+        DaemonTransport.preferredBackendMode = config.backendMode
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(PREF_CONFIG_JSON, json)
+            .putString(PREF_BACKEND_MODE, config.backendMode.name)
+            .apply()
+
+        fun markPending(pending: Boolean) {
+            prefs.edit().putBoolean(PREF_PENDING_GLOBAL_SYNC, pending).apply()
+        }
+
+        fun saveViaShizuku(): ConfigSaveStatus? {
+            if (!ShizukuBridge.isBound()) return null
+            val resp = ShizukuBridge.executeCommand("SAVE_CONFIG $json") ?: return null
+            val ack = StageResultParser.parseSaveConfigAck(resp).getOrNull() ?: return null
+            if (!ack.daemonApplied) return null
+            return if (ack.globalPersisted) {
+                markPending(false)
+                onConfigSyncedBroadcast()
+                ConfigSaveStatus.SYNCED
+            } else {
+                markPending(true)
+                ConfigSaveStatus.APPLIED_SHIZUKU_ONLY
+            }
+        }
+
+        val directOk = try {
+            Settings.Global.putString(context.contentResolver, StageConstants.SETTING_CONFIG, json)
+        } catch (_: SecurityException) {
+            if (config.backendMode != BackendMode.ROOT_LSPOSED && ShizukuBridge.isBound()) {
+                return saveViaShizuku() ?: run {
+                    markPending(true)
+                    ConfigSaveStatus.LOCAL_ONLY_PENDING_SYNC
+                }
+            }
+            val quoted = "'" + json.replace("'", "'\\''") + "'"
+            val rootOk = RootShellExecutor.default.executeCommand(
+                "settings put global ${StageConstants.SETTING_CONFIG} $quoted"
+            )
+            if (rootOk) {
+                true
+            } else {
+                if (config.backendMode == BackendMode.AUTO) {
+                    saveViaShizuku()?.let { return it }
+                }
+                false
+            }
+        }
+
+        return if (directOk) {
+            markPending(false)
+            onConfigSyncedBroadcast()
+            DaemonTransport.sendCommand("SYNC_CONFIG $json")
+            ConfigSaveStatus.SYNCED
+        } else {
+            markPending(true)
+            ConfigSaveStatus.LOCAL_ONLY_PENDING_SYNC
+        }
+    }
+
     /**
      * Resolves the effective [StageConfig] on startup.
      * When [pendingGlobalSync] is true, the local mirror holds newer edits that have
