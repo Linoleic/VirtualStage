@@ -154,13 +154,21 @@
     <string name="dialog_cancel">Cancel</string>
 
     <string name="msg_config_saved">Settings saved</string>
+    <string name="msg_config_saved_local_pending">Saved locally; will sync once Root or Shizuku is active</string>
     <string name="msg_config_failed">Failed to save settings (check Root or Shizuku permission)</string>
+    <string name="msg_backend_switched_pending">Mode switched; authorize or start the target service to activate</string>
+    <string name="msg_backend_switch_rollback">Could not return all staged apps; kept current runtime mode</string>
     <string name="msg_daemon_started">Background service started</string>
     <string name="msg_daemon_failed">Could not start service (check Root or Shizuku permission)</string>
     <string name="msg_vd_created">Virtual display ready</string>
+    <string name="msg_vd_create_failed">Failed to create virtual display</string>
     <string name="msg_vd_released">Cleared idle virtual displays</string>
+    <string name="msg_vd_release_failed">Failed to clear virtual displays</string>
     <string name="msg_task_staged">Moved app to background virtual display</string>
+    <string name="msg_stage_task_failed">Failed to move app to background virtual display</string>
     <string name="msg_task_unstaged">Returned app to main screen</string>
+    <string name="msg_unstage_task_failed">Failed to return app to main screen</string>
+    <string name="msg_unstage_partial_failed">Some staged apps could not be returned; please retry</string>
     <string name="msg_all_unstaged">Returned all staged apps to main screen</string>
     <string name="msg_blackout_5s_start">Display powered off for 5 seconds…</string>
     <string name="msg_blackout_5s_done">Display restored</string>
@@ -215,7 +223,9 @@
     <string name="action_unmute_task">Unmute app audio</string>
     <string name="msg_task_muted">Muted staged app audio</string>
     <string name="msg_task_unmuted">Restored staged app audio</string>
+    <string name="msg_mute_task_failed">Failed to update app audio mute state</string>
     <string name="msg_history_cleared">Cleared session history</string>
+    <string name="msg_history_clear_failed">Failed to clear session history</string>
     <string name="device_charging">Charging</string>
     <string name="section_session_history">Recent Stage Sessions (%1$d)</string>
     <string name="action_view_all_history">View All</string>

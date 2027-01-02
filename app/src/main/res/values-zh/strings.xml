@@ -154,13 +154,21 @@
     <string name="dialog_cancel">取消</string>
 
     <string name="msg_config_saved">设置已保存</string>
+    <string name="msg_config_saved_local_pending">已暂存至本地，授权或启动服务后将自动同步</string>
     <string name="msg_config_failed">设置保存失败，请检查 Root 或 Shizuku 权限</string>
+    <string name="msg_backend_switched_pending">已切换运行模式，请完成授权或启动目标服务</string>
+    <string name="msg_backend_switch_rollback">部分挂起应用未能归还主屏，已取消模式切换</string>
     <string name="msg_daemon_started">后台服务已启动</string>
     <string name="msg_daemon_failed">后台服务启动失败，请检查 Root 或 Shizuku 权限</string>
     <string name="msg_vd_created">虚拟屏已创建</string>
+    <string name="msg_vd_create_failed">虚拟屏创建失败，请检查后台服务状态</string>
     <string name="msg_vd_released">已清理全部空闲虚拟屏</string>
+    <string name="msg_vd_release_failed">清理虚拟屏失败，请检查后台服务状态</string>
     <string name="msg_task_staged">已转入后台虚拟屏运行</string>
+    <string name="msg_stage_task_failed">转入后台虚拟屏失败，请检查服务与权限状态</string>
     <string name="msg_task_unstaged">已恢复至主屏显示</string>
+    <string name="msg_unstage_task_failed">归还主屏失败，请重试</string>
+    <string name="msg_unstage_partial_failed">部分挂起应用未能归还主屏，请重试</string>
     <string name="msg_all_unstaged">已将全部挂机应用恢复至主屏</string>
     <string name="msg_blackout_5s_start">物理屏幕已熄灭，将在 5 秒后恢复…</string>
     <string name="msg_blackout_5s_done">物理屏幕已恢复显示</string>
@@ -215,7 +223,9 @@
     <string name="action_unmute_task">取消静音</string>
     <string name="msg_task_muted">已静音挂起应用</string>
     <string name="msg_task_unmuted">已恢复挂起应用音频</string>
+    <string name="msg_mute_task_failed">更新静音状态失败</string>
     <string name="msg_history_cleared">已清空挂机记录</string>
+    <string name="msg_history_clear_failed">清空挂机记录失败</string>
     <string name="device_charging">充电中</string>
     <string name="section_session_history">近期挂机记录 (%1$d)</string>
     <string name="action_view_all_history">查看全部</string>

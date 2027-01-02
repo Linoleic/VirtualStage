@@ -5,7 +5,14 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.virtualstage.R
+import com.virtualstage.daemon.BackendSwitchCoordinator
+import com.virtualstage.daemon.BackendSwitchOps
+import com.virtualstage.daemon.BackendSwitchOutcome
+import com.virtualstage.daemon.ConfigSaveStatus
+import com.virtualstage.daemon.ConflatedConfigWriter
+import com.virtualstage.daemon.ConflatedWriteOutcome
 import com.virtualstage.daemon.DaemonClient
+import com.virtualstage.daemon.OldBackendCheck
 import com.virtualstage.daemon.ShizukuBridge
 import com.virtualstage.model.BackendMode
 import com.virtualstage.model.DaemonStatus
@@ -13,7 +20,10 @@ import com.virtualstage.model.RuntimeMode
 import com.virtualstage.model.StageBeacon
 import com.virtualstage.model.StageConfig
 import com.virtualstage.model.StageConstants
+import com.virtualstage.model.StageResult
+import com.virtualstage.model.StageResultParser
 import com.virtualstage.model.StageSessionRecord
+import com.virtualstage.model.UnstageOutcome
 import com.virtualstage.util.DiagnosticReportCollector
 import com.virtualstage.util.SuHelper
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +37,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class MainUiState(
@@ -61,7 +73,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val toastChannel = Channel<Int>(Channel.BUFFERED)
     val toastEvents: Flow<Int> = toastChannel.receiveAsFlow()
-    private var lastHistoryCount = -1
+    private val historyTracker = SessionHistorySyncTracker()
+    private val configMutex = Mutex()
+    @Volatile
+    private var persistedBackendMode: BackendMode = _uiState.value.config.backendMode
+
+    private val refreshRunner = SingleFlightRefreshRunner { doRefreshAll() }
+
+    private val configWriter = ConflatedConfigWriter<StageConfig, ConfigSaveStatus>(
+        mutex = configMutex,
+        persist = { cfg ->
+            val app = getApplication<Application>()
+            val rootOk = _uiState.value.rootAvailable == true
+            val prevMode = persistedBackendMode
+            withContext(Dispatchers.IO) {
+                val saveStatus = DaemonClient.saveConfigDetailed(app, cfg)
+                persistedBackendMode = cfg.backendMode
+                if (prevMode != cfg.backendMode) {
+                    DaemonClient.cleanupUnusedBackend(cfg.backendMode, rootOk)
+                    DaemonClient.ensureDaemonRunning(app)
+                }
+                saveStatus
+            }
+        }
+    )
+
+    private val backendSwitchCoordinator = BackendSwitchCoordinator(
+        ops = object : BackendSwitchOps {
+            override suspend fun unstageAllOnCurrentBackend(): StageResult<UnstageOutcome> {
+                val resp = DaemonClient.sendCommand("UNSTAGE_ALL")
+                return StageResultParser.parseUnstageAllResult(resp)
+            }
+
+            override suspend fun queryOldBackendIdle(
+                targetMode: BackendMode,
+                rootAvailable: Boolean
+            ): OldBackendCheck = DaemonClient.queryOldBackendIdle(targetMode, rootAvailable)
+
+            override suspend fun stopUnusedOldBackend(
+                targetMode: BackendMode,
+                rootAvailable: Boolean
+            ): Boolean = DaemonClient.cleanupUnusedBackend(targetMode, rootAvailable)
+
+            override suspend fun persistConfig(config: StageConfig): ConfigSaveStatus {
+                val app = getApplication<Application>()
+                val status = DaemonClient.saveConfigDetailed(app, config)
+                persistedBackendMode = config.backendMode
+                return status
+            }
+
+            override suspend fun startAndVerifyTargetBackend(targetMode: BackendMode): Boolean {
+                val app = getApplication<Application>()
+                return DaemonClient.ensureDaemonRunning(app)
+            }
+
+            override suspend fun delayMs(ms: Long) {
+                delay(ms)
+            }
+        }
+    )
 
     init {
         viewModelScope.launch {
@@ -94,9 +164,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun triggerRefresh() {
-        viewModelScope.launch {
-            refreshAll()
-        }
+        refreshRunner.triggerAsync(viewModelScope)
     }
 
     fun loadDiagnosticLogs() {
@@ -117,6 +185,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     suspend fun refreshAll() {
+        refreshRunner.refresh()
+    }
+
+    private suspend fun doRefreshAll() {
         val app = getApplication<Application>()
         val needRootCheck = _uiState.value.rootAvailable == null
         val currentModePref = _uiState.value.config.backendMode
@@ -140,9 +212,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ShizukuBridge.isBound() -> RuntimeMode.SHIZUKU
                 else -> RuntimeMode.NONE
             }
-            val hist = if (st.connected && (lastHistoryCount != st.sessionHistoryCount || lastHistoryCount < 0)) {
-                lastHistoryCount = st.sessionHistoryCount
-                DaemonClient.fetchSessionHistory()
+            val hist = if (historyTracker.shouldFetch(st.connected, st.sessionHistoryCount, st.sessionHistoryRevision)) {
+                val fetched = DaemonClient.fetchSessionHistoryOrNull()
+                historyTracker.onFetchResult(st.sessionHistoryCount, st.sessionHistoryRevision, fetched)
             } else {
                 null
             }
@@ -195,21 +267,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun ensureVd() {
         val app = getApplication<Application>()
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 DaemonClient.ensureDaemonRunning(app)
-                DaemonClient.sendCommand("ENSURE_VD")
+                val resp = DaemonClient.sendCommand("ENSURE_VD")
+                StageResultParser.parseStageTaskResult(resp, idKey = "vdId", flagKey = "created")
             }
-            emitToast(R.string.msg_vd_created)
+            val outcome = result.getOrNull()
+            if (outcome != null && outcome.status.connected) {
+                _uiState.update { it.copy(daemonStatus = outcome.status) }
+            }
+            emitToast(if (outcome?.staged == true) R.string.msg_vd_created else R.string.msg_vd_create_failed)
             refreshAll()
         }
     }
 
     fun releaseVd() {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                DaemonClient.sendCommand("RELEASE_VD")
+            val result = withContext(Dispatchers.IO) {
+                val resp = DaemonClient.sendCommand("RELEASE_VD")
+                StageResultParser.parseStatusResult(resp)
             }
-            emitToast(R.string.msg_vd_released)
+            val status = result.getOrNull()
+            if (status != null && status.connected) {
+                _uiState.update { it.copy(daemonStatus = status) }
+            }
+            emitToast(if (result.isSuccess) R.string.msg_vd_released else R.string.msg_vd_release_failed)
             refreshAll()
         }
     }
@@ -258,11 +340,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun stageTask(taskId: Int) {
         val app = getApplication<Application>()
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 DaemonClient.ensureDaemonRunning(app)
-                DaemonClient.sendCommand("STAGE_TASK $taskId")
+                val resp = DaemonClient.sendCommand("STAGE_TASK $taskId")
+                StageResultParser.parseStageTaskResult(resp)
             }
-            emitToast(R.string.msg_task_staged)
+            val outcome = result.getOrNull()
+            if (outcome != null && outcome.status.connected) {
+                _uiState.update { it.copy(daemonStatus = outcome.status) }
+            }
+            emitToast(if (outcome?.staged == true) R.string.msg_task_staged else R.string.msg_stage_task_failed)
             refreshAll()
         }
     }
@@ -270,29 +357,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun launchPackageInVirtualDisplay(pkg: String) {
         val app = getApplication<Application>()
         viewModelScope.launch {
-            val (launched, status) = withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 DaemonClient.ensureDaemonRunning(app)
                 val resp = DaemonClient.sendCommand("LAUNCH_PKG $pkg")
-                val ok = runCatching {
-                    resp != null && org.json.JSONObject(resp).optBoolean("launched", false)
-                }.getOrDefault(false)
-                ok to DaemonStatus.fromJson(resp)
+                StageResultParser.parseStageTaskResult(resp, idKey = "launchedTaskId", flagKey = "launched")
             }
-            if (status.connected) {
-                _uiState.update { it.copy(daemonStatus = status) }
+            val outcome = result.getOrNull()
+            if (outcome != null && outcome.status.connected) {
+                _uiState.update { it.copy(daemonStatus = outcome.status) }
             }
-            emitToast(if (launched) R.string.msg_task_staged else R.string.msg_launch_vd_failed)
+            emitToast(if (outcome?.staged == true) R.string.msg_task_staged else R.string.msg_launch_vd_failed)
             refreshAll()
         }
     }
 
     fun unstageTask(taskId: Int, bringToFront: Boolean = false) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 val cmd = if (bringToFront) "UNSTAGE $taskId" else "UNSTAGE_BG $taskId"
-                DaemonClient.sendCommand(cmd)
+                val resp = DaemonClient.sendCommand(cmd)
+                StageResultParser.parseUnstageSingleResult(resp, taskId)
             }
-            emitToast(R.string.msg_task_unstaged)
+            val outcome = result.getOrNull()
+            if (outcome != null && outcome.status.connected) {
+                _uiState.update { it.copy(daemonStatus = outcome.status) }
+            }
+            emitToast(if (outcome?.unstagedAll == true) R.string.msg_task_unstaged else R.string.msg_unstage_task_failed)
             refreshAll()
         }
     }
@@ -312,10 +402,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun unstageAll() {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                DaemonClient.sendCommand("UNSTAGE_ALL")
+            val result = withContext(Dispatchers.IO) {
+                val resp = DaemonClient.sendCommand("UNSTAGE_ALL")
+                StageResultParser.parseUnstageAllResult(resp)
             }
-            emitToast(R.string.msg_all_unstaged)
+            val outcome = result.getOrNull()
+            if (outcome != null && outcome.status.connected) {
+                _uiState.update { it.copy(daemonStatus = outcome.status) }
+            }
+            val toastRes = when {
+                outcome != null && outcome.unstagedAll -> R.string.msg_all_unstaged
+                outcome != null -> R.string.msg_unstage_partial_failed
+                else -> R.string.msg_unstage_task_failed
+            }
+            emitToast(toastRes)
             refreshAll()
         }
     }
@@ -328,6 +428,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (status != null && status.connected) {
                 _uiState.update { it.copy(daemonStatus = status) }
                 emitToast(if (muted) R.string.msg_task_muted else R.string.msg_task_unmuted)
+            } else {
+                emitToast(R.string.msg_mute_task_failed)
             }
             refreshAll()
         }
@@ -339,9 +441,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 DaemonClient.clearSessionHistory()
             }
             if (ok) {
-                lastHistoryCount = 0
+                historyTracker.onCleared()
                 _uiState.update { it.copy(sessionHistory = emptyList()) }
                 emitToast(R.string.msg_history_cleared)
+            } else {
+                emitToast(R.string.msg_history_clear_failed)
             }
             refreshAll()
         }
@@ -379,54 +483,73 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun switchBackendMode(targetMode: BackendMode, unstageFirst: Boolean = false) {
-        val current = _uiState.value.config
-        if (current.backendMode == targetMode) return
+        val previousCfg = _uiState.value.config
+        if (previousCfg.backendMode == targetMode) return
         val rootOk = _uiState.value.rootAvailable == true
-        val newCfg = current.copy(backendMode = targetMode)
-        _uiState.update { it.copy(config = newCfg, isStartingDaemon = true) }
-        val app = getApplication<Application>()
+        val optimisticCfg = previousCfg.copy(backendMode = targetMode)
+        _uiState.update { it.copy(config = optimisticCfg, isStartingDaemon = true) }
         viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                if (unstageFirst) {
-                    DaemonClient.sendCommand("UNSTAGE_ALL")
-                    Thread.sleep(250L)
+            val outcome = withContext(Dispatchers.IO) {
+                configMutex.withLock {
+                    backendSwitchCoordinator.executeSwitch(
+                        previousConfig = previousCfg,
+                        targetMode = targetMode,
+                        unstageFirst = unstageFirst,
+                        rootAvailable = rootOk
+                    )
                 }
-                val saved = DaemonClient.saveConfig(app, newCfg)
-                val stoppedOld = DaemonClient.cleanupUnusedBackend(targetMode, rootOk)
-                if (stoppedOld) {
-                    Thread.sleep(250L)
-                }
-                DaemonClient.ensureDaemonRunning(app)
-                saved
             }
-            _uiState.update { it.copy(isStartingDaemon = false) }
-            emitToast(if (ok) R.string.msg_config_saved else R.string.msg_config_failed)
+            when (outcome) {
+                is BackendSwitchOutcome.SwitchedAndReady -> {
+                    _uiState.update { it.copy(isStartingDaemon = false) }
+                    emitToast(R.string.msg_config_saved)
+                }
+                is BackendSwitchOutcome.SwitchedPendingTargetSetup -> {
+                    _uiState.update { it.copy(isStartingDaemon = false) }
+                    emitToast(R.string.msg_backend_switched_pending)
+                }
+                is BackendSwitchOutcome.RolledBack -> {
+                    DaemonClient.setPreferredBackendMode(outcome.restoredMode)
+                    _uiState.update {
+                        it.copy(
+                            config = previousCfg.copy(backendMode = outcome.restoredMode),
+                            isStartingDaemon = false
+                        )
+                    }
+                    emitToast(R.string.msg_backend_switch_rollback)
+                }
+            }
             refreshAll()
         }
     }
 
     fun updateConfig(newCfg: StageConfig, @StringRes feedbackRes: Int = R.string.msg_config_saved) {
-        val prevMode = _uiState.value.config.backendMode
-        val rootOk = _uiState.value.rootAvailable == true
         _uiState.update { it.copy(config = newCfg) }
         val app = getApplication<Application>()
         if (!newCfg.persistentStageNotification) {
             com.virtualstage.receiver.StageNotificationHelper.cancelAllStagedNotifications(app)
         }
         viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                val saved = DaemonClient.saveConfig(app, newCfg)
-                if (prevMode != newCfg.backendMode) {
-                    val stoppedOld = DaemonClient.cleanupUnusedBackend(newCfg.backendMode, rootOk)
-                    if (stoppedOld) {
-                        Thread.sleep(250L)
+            val writeOutcome = configWriter.submit(newCfg)
+            if (writeOutcome is ConflatedWriteOutcome.Applied) {
+                val toastRes = when (writeOutcome.result) {
+                    ConfigSaveStatus.SYNCED,
+                    ConfigSaveStatus.APPLIED_SHIZUKU_ONLY -> feedbackRes
+                    ConfigSaveStatus.LOCAL_ONLY_PENDING_SYNC -> {
+                        val snap = _uiState.value
+                        if (snap.activeRuntimeMode == RuntimeMode.NONE &&
+                            snap.rootAvailable != true &&
+                            !snap.shizukuBound
+                        ) {
+                            R.string.msg_config_saved_local_pending
+                        } else {
+                            R.string.msg_config_failed
+                        }
                     }
-                    DaemonClient.ensureDaemonRunning(app)
                 }
-                saved
+                emitToast(toastRes)
+                refreshAll()
             }
-            emitToast(if (ok) feedbackRes else R.string.msg_config_failed)
-            refreshAll()
         }
     }
 
