@@ -1,7 +1,14 @@
 package com.virtualstage.daemon
 
 import com.virtualstage.model.StageConfig
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.assertEquals
@@ -102,5 +109,64 @@ class DaemonSettingsBridgeTest {
         assertFalse(restored.matchMainDisplay)
         assertEquals(720, restored.virtualWidth)
         assertFalse(restored.muteStagedApps)
+    }
+
+    @Test
+    fun `writeGlobalStringViaCli verifies exit code timeout and IO errors`() {
+        class FakeProcess(
+            private val exitCode: Int,
+            private val finishes: Boolean
+        ) : Process() {
+            val destroyedForcibly = AtomicBoolean(false)
+            override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+            override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+            override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+            override fun waitFor(): Int = exitCode
+            override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = finishes
+            override fun exitValue(): Int = exitCode
+            override fun destroy() {}
+            override fun destroyForcibly(): Process {
+                destroyedForcibly.set(true)
+                return this
+            }
+        }
+
+        assertTrue(
+            DaemonSettingsBridge.writeGlobalStringViaCli(
+                { FakeProcess(exitCode = 0, finishes = true) },
+                "virtualstage_config",
+                "{}",
+                2000L
+            )
+        )
+
+        assertFalse(
+            DaemonSettingsBridge.writeGlobalStringViaCli(
+                { FakeProcess(exitCode = 1, finishes = true) },
+                "virtualstage_config",
+                "{}",
+                2000L
+            )
+        )
+
+        val hanging = FakeProcess(exitCode = 0, finishes = false)
+        assertFalse(
+            DaemonSettingsBridge.writeGlobalStringViaCli(
+                { hanging },
+                "virtualstage_config",
+                "{}",
+                50L
+            )
+        )
+        assertTrue(hanging.destroyedForcibly.get())
+
+        assertFalse(
+            DaemonSettingsBridge.writeGlobalStringViaCli(
+                { throw IOException("exec failed") },
+                "virtualstage_config",
+                "{}",
+                2000L
+            )
+        )
     }
 }

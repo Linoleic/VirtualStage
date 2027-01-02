@@ -7,9 +7,12 @@ import com.virtualstage.model.StageConfig;
 import com.virtualstage.model.StageConstants;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -37,6 +40,13 @@ final class DaemonSettingsBridge {
     interface Clock {
         long nowMs();
     }
+
+    interface ProcessStarter {
+        Process start(List<String> command) throws IOException;
+    }
+
+    static final ProcessStarter DEFAULT_PROCESS_STARTER =
+            cmd -> new ProcessBuilder(cmd).redirectErrorStream(true).start();
 
     private final DirectReader directReader;
     private final CmdReader cmdReader;
@@ -213,6 +223,48 @@ final class DaemonSettingsBridge {
         try {
             Files.write(configBackupFile.toPath(), rawJson.getBytes(StandardCharsets.UTF_8));
         } catch (Throwable ignored) {
+        }
+    }
+
+    boolean writeGlobalConfigViaCli(String payload, long timeoutMs) {
+        return writeGlobalStringViaCli(DEFAULT_PROCESS_STARTER, StageConstants.SETTING_CONFIG, payload, timeoutMs);
+    }
+
+    static boolean writeGlobalStringViaCli(ProcessStarter starter, String key, String value, long timeoutMs) {
+        Process p = null;
+        try {
+            p = starter.start(Arrays.asList("settings", "put", "global", key, value));
+            boolean finished = p.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
+            if (!finished) {
+                p.destroyForcibly();
+                try {
+                    Log.w(TAG, "settings put global " + key + " timed out after " + timeoutMs + "ms");
+                } catch (Throwable ignored) {
+                }
+                return false;
+            }
+            return p.exitValue() == 0;
+        } catch (Throwable t) {
+            try {
+                Log.w(TAG, "settings put global " + key + " failed: " + t.getMessage());
+            } catch (Throwable ignored) {
+            }
+            return false;
+        } finally {
+            if (p != null) {
+                try {
+                    p.getInputStream().close();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    p.getOutputStream().close();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    p.getErrorStream().close();
+                } catch (Throwable ignored) {
+                }
+            }
         }
     }
 

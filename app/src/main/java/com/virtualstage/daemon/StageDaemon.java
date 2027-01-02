@@ -625,7 +625,7 @@ public final class StageDaemon {
                         Log.w(TAG, "Safety guard triggered: " + safetyTrigger.reason
                                 + " (value=" + safetyTrigger.displayValue
                                 + ", staged=" + stagedCount + ")");
-                        unstageAllTasks(safetyTrigger.reason);
+                        unstageAllTasks(safetyTrigger.reason, true);
                         displayPool.releaseAll();
                         releaseWakeLock();
                         sendSafetyAlertToApp(safetyTrigger.reason, safetyTrigger.displayValue, stagedCount);
@@ -949,7 +949,7 @@ public final class StageDaemon {
         directSurfaceManager.releaseAll();
         rootDirectSurfaceTokens.clear();
         displayPool.unpinAllBridgeSlots();
-        unstageAllTasks("shutdown");
+        unstageAllTasks("shutdown", true);
         displayPool.releaseAll();
         releaseWakeLock();
         if (lastNotifiedStagedCount > 0) {
@@ -986,21 +986,21 @@ public final class StageDaemon {
                 case "ENSURE_VD": {
                     StageConfig cfg = readConfig();
                     int id = displayPool.ensureVirtualDisplayForConfig(cfg, taskQuery);
-                    return buildStatusJson().put("vdId", id).toString();
+                    return buildStatusJson().put("vdId", id).put("created", id > 0).toString();
                 }
                 case "RELEASE_VD":
-                    unstageAllTasks("released");
+                    unstageAllTasks("released", true);
                     displayPool.releaseAll();
                     releaseWakeLock();
                     return buildStatusJson().toString();
                 case "STAGE_TOP": {
                     int id = stageTopTaskOnDisplay0();
-                    return buildStatusJson().put("stagedTaskId", id).toString();
+                    return buildStatusJson().put("stagedTaskId", id).put("staged", id > 0).toString();
                 }
                 case "STAGE_PKG": {
                     if (parts.length < 2) return errorJson("missing package");
                     int id = stagePackage(parts[1]);
-                    return buildStatusJson().put("stagedTaskId", id).toString();
+                    return buildStatusJson().put("stagedTaskId", id).put("staged", id > 0).toString();
                 }
                 case "LAUNCH_PKG": {
                     DaemonCommandParser.LaunchPkgRequest req = DaemonCommandParser.parseLaunchPkg(cmdLine);
@@ -1016,19 +1016,27 @@ public final class StageDaemon {
                     int tid = Integer.parseInt(parts[1]);
                     boolean onlyIfBackground = parts.length >= 3 && "bg".equalsIgnoreCase(parts[2]);
                     int id = stageTask(tid, onlyIfBackground);
-                    return buildStatusJson().put("stagedTaskId", id).toString();
+                    return buildStatusJson().put("stagedTaskId", id).put("staged", id > 0).toString();
                 }
                 case "UNSTAGE": {
                     if (parts.length < 2) return errorJson("missing taskId");
                     int tid = Integer.parseInt(parts[1]);
-                    unstageTask(tid, true);
-                    return buildStatusJson().toString();
+                    TaskUnstageCoordinator.SingleUnstageResult res = unstageTask(tid, true);
+                    return buildStatusJson()
+                            .put("unstaged", res.unstaged)
+                            .put("unstagedTaskId", tid)
+                            .put("operationError", res.error)
+                            .toString();
                 }
                 case "UNSTAGE_BG": {
                     if (parts.length < 2) return errorJson("missing taskId");
                     int tid = Integer.parseInt(parts[1]);
-                    unstageTask(tid, false);
-                    return buildStatusJson().toString();
+                    TaskUnstageCoordinator.SingleUnstageResult res = unstageTask(tid, false);
+                    return buildStatusJson()
+                            .put("unstaged", res.unstaged)
+                            .put("unstagedTaskId", tid)
+                            .put("operationError", res.error)
+                            .toString();
                 }
                 case "RESUME_TASK": {
                     DaemonCommandParser.ResumeTaskRequest req = DaemonCommandParser.parseResumeTask(cmdLine);
@@ -1036,9 +1044,15 @@ public final class StageDaemon {
                     boolean resumed = resumeStagedTask(req.taskId, req.displayId);
                     return buildStatusJson().put("resumed", resumed).toString();
                 }
-                case "UNSTAGE_ALL":
-                    unstageAllTasks("unstaged");
-                    return buildStatusJson().toString();
+                case "UNSTAGE_ALL": {
+                    TaskUnstageCoordinator.BatchUnstageResult res = unstageAllTasks("unstaged", false);
+                    return buildStatusJson()
+                            .put("unstagedAll", res.unstagedAll)
+                            .put("remainingCount", res.failedTaskIds.size())
+                            .put("failedTaskIds", new JSONArray(res.failedTaskIds))
+                            .put("operationError", res.error)
+                            .toString();
+                }
                 case "REAP": {
                     int tid = parts.length >= 2 ? Integer.parseInt(parts[1]) : -1;
                     displayPool.reapReturnedTaskSlot(tid, taskQuery);
@@ -1064,17 +1078,13 @@ public final class StageDaemon {
                     if (!payload.startsWith("{")) return errorJson("invalid config json");
                     StageConfig cfg = StageConfig.Companion.fromJson(payload);
                     settingsBridge.updateConfigCache(cfg, payload);
-                    try {
-                        java.lang.Process p = new ProcessBuilder("settings", "put", "global", StageConstants.SETTING_CONFIG, payload)
-                                .redirectErrorStream(true)
-                                .start();
-                        p.waitFor(2, TimeUnit.SECONDS);
-                    } catch (Throwable t) {
-                        Log.w(TAG, "SAVE_CONFIG settings put failed: " + t.getMessage());
-                    }
+                    boolean globalPersisted = settingsBridge.writeGlobalConfigViaCli(payload, 2000L);
                     reconcileResourceAndMuteState(cfg, readDeviceBatteryInfo(), false, null);
                     virtualAdbServer.reconfigure(cfg);
-                    return buildStatusJson().toString();
+                    return buildStatusJson()
+                            .put("daemonApplied", true)
+                            .put("globalPersisted", globalPersisted)
+                            .toString();
                 }
                 case "SYNC_CONFIG": {
                     String payload = cmdLine.length() > 11 ? cmdLine.substring(11).trim() : "";
@@ -1216,7 +1226,7 @@ public final class StageDaemon {
                     directSurfaceManager.releaseAll();
                     rootDirectSurfaceTokens.clear();
                     displayPool.unpinAllBridgeSlots();
-                    unstageAllTasks("shutdown");
+                    unstageAllTasks("shutdown", true);
                     displayPool.releaseAll();
                     releaseWakeLock();
                     if (lastNotifiedStagedCount > 0) {
@@ -1609,76 +1619,94 @@ public final class StageDaemon {
         moveRootTaskMethod.invoke(atm, taskId, 0);
     }
 
-    private void unstageTask(int taskId, boolean bringToFront) throws Exception {
-        boolean animatedReturn = false;
-        if (bringToFront && startActivityFromRecentsMethod != null) {
+    private final TaskUnstageCoordinator unstageCoordinator = new TaskUnstageCoordinator();
+
+    private final TaskUnstageCoordinator.UnstageBackend unstageBackend = new TaskUnstageCoordinator.UnstageBackend() {
+        @Override
+        public List<TaskUnstageCoordinator.SlotRef> snapshotSlots() {
+            List<VirtualDisplayPool.StageSlot> raw = displayPool.snapshotSlots();
+            List<TaskUnstageCoordinator.SlotRef> out = new ArrayList<>(raw.size());
+            for (VirtualDisplayPool.StageSlot slot : raw) {
+                out.add(new TaskUnstageCoordinator.SlotRef(slot.displayId, slot.ownerTaskId));
+            }
+            return out;
+        }
+
+        @Override
+        public List<Integer> queryTaskIdsOnDisplay(int displayId) throws Exception {
+            List<TaskSummary> tasks = queryTasksOnDisplay(displayId);
+            List<Integer> ids = new ArrayList<>(tasks.size());
+            for (TaskSummary t : tasks) {
+                ids.add(t.taskId);
+            }
+            return ids;
+        }
+
+        @Override
+        public boolean tryStartFromRecents(int taskId) throws Exception {
+            if (startActivityFromRecentsMethod == null) return false;
+            startActivityFromRecentsMethod.invoke(atm, taskId, null);
+            return true;
+        }
+
+        @Override
+        public void moveTaskToDisplay0Front(int taskId) throws Exception {
+            moveRootTaskMethod.invoke(atm, taskId, 0);
+        }
+
+        @Override
+        public void moveTaskToDisplay0Bottom(int taskId) throws Exception {
+            StageDaemon.this.moveTaskToDisplay0Bottom(taskId);
+        }
+
+        @Override
+        public void markAnimatedReturnPendingReap(int displayId, int taskId) {
+            VirtualDisplayPool.StageSlot slot = displayPool.findSlotByDisplayId(displayId);
+            if (slot != null && slot.ownerTaskId == taskId) {
+                slot.stagingDeadlineMs = 0L;
+            }
+        }
+
+        @Override
+        public void releaseSlotIfPresent(int displayId) {
+            displayPool.releaseSlotIfPresent(displayId);
+        }
+
+        @Override
+        public void sleepMs(long ms) {
             try {
-                startActivityFromRecentsMethod.invoke(atm, taskId, null);
-                boolean stillOnSlot = false;
-                for (VirtualDisplayPool.StageSlot slot : displayPool.snapshotSlots()) {
-                    try {
-                        for (TaskSummary t : queryTasksOnDisplay(slot.displayId)) {
-                            if (t.taskId == taskId) {
-                                stillOnSlot = true;
-                                break;
-                            }
-                        }
-                    } catch (Throwable ignored) {
-                    }
-                    if (stillOnSlot) break;
-                }
-                animatedReturn = !stillOnSlot;
-            } catch (Throwable t) {
-                Log.w(TAG, "startActivityFromRecents failed for unstage #" + taskId + ", falling back: " + t.getMessage());
+                Thread.sleep(ms);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
             }
         }
-        if (animatedReturn) {
-            for (VirtualDisplayPool.StageSlot slot : displayPool.snapshotSlots()) {
-                if (slot.ownerTaskId == taskId) {
-                    slot.stagingDeadlineMs = 0L;
-                }
-            }
-        } else {
-            if (bringToFront) {
-                moveRootTaskMethod.invoke(atm, taskId, 0);
-            } else {
-                moveTaskToDisplay0Bottom(taskId);
-            }
-            for (VirtualDisplayPool.StageSlot slot : displayPool.snapshotSlots()) {
-                boolean empty = false;
-                try {
-                    empty = queryTasksOnDisplay(slot.displayId).isEmpty();
-                } catch (Throwable ignored) {
-                }
-                if (slot.ownerTaskId == taskId || (slot.ownerTaskId > 0 && empty)) {
-                    displayPool.releaseSlotIfPresent(slot.displayId);
-                }
-            }
-        }
+    };
+
+    private TaskUnstageCoordinator.SingleUnstageResult unstageTask(int taskId, boolean bringToFront) {
+        TaskUnstageCoordinator.SingleUnstageResult res =
+                unstageCoordinator.unstageSingle(taskId, bringToFront, unstageBackend);
         reconcileResourceAndMuteState(readConfig(), readDeviceBatteryInfo(), false, "unstaged");
         syncWakeLock();
-        Log.i(TAG, "Unstaged task #" + taskId + " -> D#0 (" + (bringToFront ? "animated=" + animatedReturn : "background=true") + ")");
+        if (res.unstaged) {
+            Log.i(TAG, "Unstaged task #" + taskId + " -> D#0 (" + (bringToFront ? "animated=" + res.animatedReturn : "background=true") + ")");
+        } else {
+            Log.w(TAG, "Failed to unstage task #" + taskId + ": " + res.error);
+        }
+        return res;
     }
 
-    private void unstageAllTasks(String reason) {
-        for (VirtualDisplayPool.StageSlot slot : displayPool.snapshotSlots()) {
-            try {
-                List<TaskSummary> staged = queryTasksOnDisplay(slot.displayId);
-                for (TaskSummary t : staged) {
-                    try {
-                        moveTaskToDisplay0Bottom(t.taskId);
-                    } catch (Throwable tr) {
-                        Log.w(TAG, "Failed to move task #" + t.taskId + " back: " + tr.getMessage());
-                    }
-                }
-            } catch (Throwable t) {
-                Log.w(TAG, "unstageAllTasks err on D#" + slot.displayId + ": " + t.getMessage());
-            }
-            displayPool.releaseSlotIfPresent(slot.displayId);
+    private TaskUnstageCoordinator.BatchUnstageResult unstageAllTasks(String reason, boolean forceReleaseSlots) {
+        TaskUnstageCoordinator.BatchUnstageResult res =
+                unstageCoordinator.unstageAll(forceReleaseSlots, unstageBackend);
+        if (forceReleaseSlots || res.unstagedAll) {
+            resourceMonitor.finalizeAllSessions(readDeviceBatteryInfo(), reason);
+            muteManager.restoreAll();
+        } else {
+            Log.w(TAG, "unstageAllTasks partial failure (" + reason + "): " + res.error);
+            reconcileResourceAndMuteState(readConfig(), readDeviceBatteryInfo(), false, reason);
         }
-        resourceMonitor.finalizeAllSessions(readDeviceBatteryInfo(), reason);
-        muteManager.restoreAll();
         syncWakeLock();
+        return res;
     }
 
     private void syncWakeLock() {
@@ -1956,6 +1984,7 @@ public final class StageDaemon {
                 .put("batteryPercent", bat.percent)
                 .put("isCharging", bat.charging)
                 .put("sessionHistoryCount", resourceMonitor.getHistoryCount())
+                .put("sessionHistoryRevision", resourceMonitor.getHistoryRevision())
                 .put("inputReady", inputService.isReady())
                 .put("inputBackend", inputService.getBackendName())
                 .put("stagedTasks", toJsonArray(staged, true))

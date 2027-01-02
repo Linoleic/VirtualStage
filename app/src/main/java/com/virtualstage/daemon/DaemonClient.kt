@@ -18,6 +18,7 @@ import com.virtualstage.model.PreviewPacketCodec
 import com.virtualstage.model.StageBeacon
 import com.virtualstage.model.StageConfig
 import com.virtualstage.model.StageConstants
+import com.virtualstage.model.StageResultParser
 import com.virtualstage.model.StageSessionRecord
 import com.virtualstage.util.RootShellExecutor
 import java.io.BufferedInputStream
@@ -50,6 +51,7 @@ internal object DaemonClient {
     private const val PREFS_NAME = "virtualstage_config_mirror"
     private const val PREF_CONFIG_JSON = "config_json"
     private const val PREF_BACKEND_MODE = "backend_mode"
+    private const val PREF_PENDING_GLOBAL_SYNC = "pending_global_sync"
     private const val FALLBACK_APP_ENDPOINT_PATH =
         "/data/user/0/io.github.linoleic.virtualstage/files/${StageConstants.DAEMON_APP_ENDPOINT_FILE}"
 
@@ -107,48 +109,73 @@ internal object DaemonClient {
         preferredBackendMode = mode
     }
 
-    fun cleanupUnusedBackend(newMode: BackendMode, rootAvailable: Boolean): Boolean {
+    fun queryOldBackendIdle(newMode: BackendMode, rootAvailable: Boolean): OldBackendCheck {
         return when (newMode) {
             BackendMode.SHIZUKU -> {
-                val rootStatusRaw = sendRootCommand("STATUS")
-                if (rootStatusRaw != null) {
-                    val status = DaemonStatus.fromJson(rootStatusRaw)
-                    if (status.connected && status.stagedTasks.isEmpty()) {
-                        sendRootCommand("SHUTDOWN") != null
-                    } else {
-                        false
-                    }
+                val rootStatusRaw = sendRootCommand("STATUS") ?: return OldBackendCheck.ALREADY_STOPPED
+                val status = DaemonStatus.fromJson(rootStatusRaw)
+                if (!status.connected) {
+                    OldBackendCheck.UNKNOWN_ALIVE_ERROR
+                } else if (status.stagedTasks.isEmpty()) {
+                    OldBackendCheck.IDLE_RUNNING
                 } else {
-                    false
+                    OldBackendCheck.BUSY_WITH_TASKS
                 }
             }
-            BackendMode.ROOT_LSPOSED -> {
-                if (ShizukuBridge.isBound()) {
-                    val szRaw = ShizukuBridge.executeCommand("STATUS")
-                    val szIdle = szRaw == null || DaemonStatus.fromJson(szRaw).stagedTasks.isEmpty()
-                    if (szIdle) {
-                        ShizukuBridge.unbind(destroy = true)
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    false
+            BackendMode.ROOT_LSPOSED -> queryShizukuIdleState()
+            BackendMode.AUTO -> if (rootAvailable) queryShizukuIdleState() else OldBackendCheck.ALREADY_STOPPED
+        }
+    }
+
+    private fun queryShizukuIdleState(): OldBackendCheck {
+        if (!ShizukuBridge.isBound()) return OldBackendCheck.ALREADY_STOPPED
+        val first = ShizukuBridge.executeCommand("STATUS")
+        val raw = first ?: if (ShizukuBridge.isBound()) ShizukuBridge.executeCommand("STATUS") else null
+        if (raw == null) {
+            if (!ShizukuBridge.isBound()) {
+                ShizukuBridge.unbind(destroy = false)
+                return OldBackendCheck.ALREADY_STOPPED
+            }
+            return OldBackendCheck.UNKNOWN_ALIVE_ERROR
+        }
+        val status = DaemonStatus.fromJson(raw)
+        return when {
+            !status.connected -> OldBackendCheck.UNKNOWN_ALIVE_ERROR
+            status.stagedTasks.isEmpty() -> OldBackendCheck.IDLE_RUNNING
+            else -> OldBackendCheck.BUSY_WITH_TASKS
+        }
+    }
+
+    fun cleanupUnusedBackend(newMode: BackendMode, rootAvailable: Boolean): Boolean {
+        val check = queryOldBackendIdle(newMode, rootAvailable)
+        if (check != OldBackendCheck.IDLE_RUNNING) return false
+        return when (newMode) {
+            BackendMode.SHIZUKU -> {
+                if (sendRootCommand("SHUTDOWN") == null) return false
+                waitUntilGone(timeoutMs = 1000L, stepMs = 80L) {
+                    sendRootCommand("PING") == null
                 }
             }
+            BackendMode.ROOT_LSPOSED,
             BackendMode.AUTO -> {
-                if (rootAvailable && ShizukuBridge.isBound()) {
-                    val szRaw = ShizukuBridge.executeCommand("STATUS")
-                    val szIdle = szRaw == null || DaemonStatus.fromJson(szRaw).stagedTasks.isEmpty()
-                    if (szIdle) {
-                        ShizukuBridge.unbind(destroy = true)
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    false
+                ShizukuBridge.unbind(destroy = true)
+                waitUntilGone(timeoutMs = 1000L, stepMs = 80L) {
+                    !ShizukuBridge.isBound()
                 }
+            }
+        }
+    }
+
+    private inline fun waitUntilGone(timeoutMs: Long, stepMs: Long, isGone: () -> Boolean): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            if (isGone()) return true
+            if (System.currentTimeMillis() >= deadline) return false
+            try {
+                Thread.sleep(stepMs)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return isGone()
             }
         }
     }
@@ -348,9 +375,25 @@ internal object DaemonClient {
         return DaemonStatus.fromJson(raw)
     }
 
-    fun fetchSessionHistory(): List<StageSessionRecord> {
-        val raw = sendCommand("HISTORY") ?: return emptyList()
-        return StageSessionRecord.listFromJson(raw)
+    fun fetchSessionHistory(): List<StageSessionRecord> =
+        fetchSessionHistoryOrNull() ?: emptyList()
+
+    fun fetchSessionHistoryOrNull(): List<StageSessionRecord>? {
+        val raw = sendCommand("HISTORY") ?: return null
+        if (raw.isBlank()) return null
+        return try {
+            val trimmed = raw.trimStart()
+            if (trimmed.startsWith("[")) {
+                StageSessionRecord.listFromJson(raw)
+            } else {
+                val obj = org.json.JSONObject(raw)
+                if (!obj.optBoolean("ok", true)) return null
+                if (!obj.has("sessions") || obj.isNull("sessions")) return null
+                StageSessionRecord.listFromJson(raw)
+            }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     fun clearSessionHistory(): Boolean {
@@ -364,27 +407,30 @@ internal object DaemonClient {
         preferredBackendMode = cfg.backendMode
 
         return when (cfg.backendMode) {
-            BackendMode.SHIZUKU -> ensureShizukuDaemonRunning(cfg)
+            BackendMode.SHIZUKU -> ensureShizukuDaemonRunning(context, cfg)
             BackendMode.ROOT_LSPOSED -> ensureRootDaemonRunning(context)
             BackendMode.AUTO -> {
                 if (ensureRootDaemonRunning(context)) {
                     true
                 } else {
-                    ensureShizukuDaemonRunning(cfg)
+                    ensureShizukuDaemonRunning(context, cfg)
                 }
             }
         }
     }
 
-    private fun ensureShizukuDaemonRunning(cfg: StageConfig): Boolean {
+    private fun ensureShizukuDaemonRunning(context: Context, cfg: StageConfig): Boolean {
         if (!ShizukuBridge.isReady()) return false
         if (!ShizukuBridge.ensureBound()) return false
         val ping = ShizukuBridge.executeCommand("PING") ?: return false
         val ok = runCatching { org.json.JSONObject(ping).optBoolean("ok", false) }.getOrDefault(false)
         if (ok) {
             lastTransport = "shizuku-binder"
-            val json = cfg.toJson()
-            ShizukuBridge.executeCommand("SAVE_CONFIG $json")
+            if (hasPendingGlobalSync(context)) {
+                saveConfigDetailed(context, cfg)
+            } else {
+                ShizukuBridge.executeCommand("SAVE_CONFIG ${cfg.toJson()}")
+            }
         }
         return ok
     }
@@ -397,6 +443,9 @@ internal object DaemonClient {
                 org.json.JSONObject(pingRaw).optString("apkPath", "")
             }.getOrDefault("")
             if (daemonApkPath == expectedApkPath) {
+                if (hasPendingGlobalSync(context)) {
+                    saveConfigDetailed(context, readConfig(context))
+                }
                 return true
             }
             val statusRaw = sendRootCommand("STATUS")
@@ -423,7 +472,12 @@ internal object DaemonClient {
         if (!launched) return false
         repeat(30) {
             Thread.sleep(200)
-            if (sendRootCommand("PING") != null) return true
+            if (sendRootCommand("PING") != null) {
+                if (hasPendingGlobalSync(context)) {
+                    saveConfigDetailed(context, readConfig(context))
+                }
+                return true
+            }
         }
         return false
     }
@@ -676,46 +730,83 @@ internal object DaemonClient {
         return StageBeacon.fromJson(raw)
     }
 
-    fun readConfig(context: Context): StageConfig {
+    fun hasPendingGlobalSync(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = Settings.Global.getString(context.contentResolver, StageConstants.SETTING_CONFIG)
-        val base = if (!raw.isNullOrBlank()) {
-            StageConfig.fromJson(raw)
-        } else {
-            StageConfig.fromJson(prefs.getString(PREF_CONFIG_JSON, null))
-        }
-        val modeRaw = prefs.getString(PREF_BACKEND_MODE, null)
-        return if (!modeRaw.isNullOrBlank()) {
-            base.copy(backendMode = BackendMode.fromRaw(modeRaw))
-        } else {
-            base
-        }
+        return prefs.getBoolean(PREF_PENDING_GLOBAL_SYNC, false)
     }
 
-    fun saveConfig(context: Context, config: StageConfig): Boolean {
+    fun readConfig(context: Context): StageConfig {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val globalJson = Settings.Global.getString(context.contentResolver, StageConstants.SETTING_CONFIG)
+        val localJson = prefs.getString(PREF_CONFIG_JSON, null)
+        val modeRaw = prefs.getString(PREF_BACKEND_MODE, null)
+        val pendingGlobalSync = prefs.getBoolean(PREF_PENDING_GLOBAL_SYNC, false)
+        return ConfigRepository.resolveEffectiveConfig(globalJson, localJson, modeRaw, pendingGlobalSync)
+    }
+
+    fun saveConfig(context: Context, config: StageConfig): Boolean =
+        saveConfigDetailed(context, config) != ConfigSaveStatus.LOCAL_ONLY_PENDING_SYNC
+
+    fun saveConfigDetailed(context: Context, config: StageConfig): ConfigSaveStatus {
         val json = config.toJson()
         preferredBackendMode = config.backendMode
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
             .putString(PREF_CONFIG_JSON, json)
             .putString(PREF_BACKEND_MODE, config.backendMode.name)
             .apply()
-        val ok = try {
+
+        fun markPending(pending: Boolean) {
+            prefs.edit().putBoolean(PREF_PENDING_GLOBAL_SYNC, pending).apply()
+        }
+
+        fun saveViaShizuku(): ConfigSaveStatus? {
+            if (!ShizukuBridge.isBound()) return null
+            val resp = ShizukuBridge.executeCommand("SAVE_CONFIG $json") ?: return null
+            val ack = StageResultParser.parseSaveConfigAck(resp).getOrNull() ?: return null
+            if (!ack.daemonApplied) return null
+            return if (ack.globalPersisted) {
+                markPending(false)
+                sendBlackoutBroadcast(context, StageConstants.ACTION_CONFIG_UPDATED, "config_saved")
+                ConfigSaveStatus.SYNCED
+            } else {
+                markPending(true)
+                ConfigSaveStatus.APPLIED_SHIZUKU_ONLY
+            }
+        }
+
+        val directOk = try {
             Settings.Global.putString(context.contentResolver, StageConstants.SETTING_CONFIG, json)
         } catch (_: SecurityException) {
             if (config.backendMode != BackendMode.ROOT_LSPOSED && ShizukuBridge.isBound()) {
-                ShizukuBridge.executeCommand("SAVE_CONFIG $json") != null
+                return saveViaShizuku() ?: run {
+                    markPending(true)
+                    ConfigSaveStatus.LOCAL_ONLY_PENDING_SYNC
+                }
+            }
+            val quoted = "'" + json.replace("'", "'\\''") + "'"
+            val rootOk = RootShellExecutor.default.executeCommand(
+                "settings put global ${StageConstants.SETTING_CONFIG} $quoted"
+            )
+            if (rootOk) {
+                true
             } else {
-                val quoted = "'" + json.replace("'", "'\\''") + "'"
-                val rootOk = RootShellExecutor.default.executeCommand("settings put global ${StageConstants.SETTING_CONFIG} $quoted")
-                rootOk || (config.backendMode == BackendMode.AUTO && ShizukuBridge.isBound() && ShizukuBridge.executeCommand("SAVE_CONFIG $json") != null)
+                if (config.backendMode == BackendMode.AUTO) {
+                    saveViaShizuku()?.let { return it }
+                }
+                false
             }
         }
-        if (ok) {
+
+        return if (directOk) {
+            markPending(false)
             sendBlackoutBroadcast(context, StageConstants.ACTION_CONFIG_UPDATED, "config_saved")
             sendCommand("SYNC_CONFIG $json")
+            ConfigSaveStatus.SYNCED
+        } else {
+            markPending(true)
+            ConfigSaveStatus.LOCAL_ONLY_PENDING_SYNC
         }
-        return true
     }
 
     fun sendBlackoutBroadcast(context: Context, action: String, reason: String = "ui") {

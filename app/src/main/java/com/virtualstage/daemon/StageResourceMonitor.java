@@ -128,19 +128,30 @@ final class StageResourceMonitor {
         }
     }
 
+    interface Clock {
+        long nowMs();
+    }
+
     private final String historyPath;
+    private final Clock clock;
     private final Map<Integer, ActiveSession> activeSessions = new HashMap<>();
     private final LinkedList<StageSessionRecord> history = new LinkedList<>();
+    private long historyRevision = 1L;
     private long lastSampleMs = 0L;
     private long prevTotalCpuTicks = -1L;
     private final Map<Integer, Long> prevUidCpuTicks = new HashMap<>();
 
     StageResourceMonitor() {
-        this(HISTORY_PATH);
+        this(HISTORY_PATH, System::currentTimeMillis);
     }
 
     StageResourceMonitor(String historyPath) {
+        this(historyPath, System::currentTimeMillis);
+    }
+
+    StageResourceMonitor(String historyPath, Clock clock) {
         this.historyPath = (historyPath != null && !historyPath.isEmpty()) ? historyPath : HISTORY_PATH;
+        this.clock = clock != null ? clock : System::currentTimeMillis;
         loadHistoryLocked();
     }
 
@@ -151,7 +162,7 @@ final class StageResourceMonitor {
             boolean forceSample,
             String explicitEndReason
     ) {
-        long now = System.currentTimeMillis();
+        long now = clock.nowMs();
         Map<Integer, TaskSampleInput> stagedById = new HashMap<>(staged.size());
         for (TaskSampleInput input : staged) {
             stagedById.put(input.taskId, input);
@@ -294,7 +305,7 @@ final class StageResourceMonitor {
 
     synchronized void finalizeAllSessions(DeviceBatteryInfo battery, String reason) {
         if (activeSessions.isEmpty()) return;
-        long now = System.currentTimeMillis();
+        long now = clock.nowMs();
         boolean changed = false;
         for (ActiveSession session : new ArrayList<>(activeSessions.values())) {
             if (finalizeSessionLocked(session, now, battery, reason)) {
@@ -312,7 +323,7 @@ final class StageResourceMonitor {
     synchronized JSONObject toMetricsJson(int taskId, boolean mutedFallback) {
         JSONObject obj = new JSONObject();
         ActiveSession session = activeSessions.get(taskId);
-        long now = System.currentTimeMillis();
+        long now = clock.nowMs();
         try {
             if (session == null) {
                 obj.put("muted", mutedFallback);
@@ -340,6 +351,7 @@ final class StageResourceMonitor {
         }
         try {
             root.put("ok", true);
+            root.put("historyRevision", historyRevision);
             root.put("sessions", arr);
         } catch (Throwable ignored) {
         }
@@ -348,11 +360,16 @@ final class StageResourceMonitor {
 
     synchronized void clearHistory() {
         history.clear();
+        historyRevision++;
         saveHistoryLocked();
     }
 
     synchronized int getHistoryCount() {
         return history.size();
+    }
+
+    synchronized long getHistoryRevision() {
+        return historyRevision;
     }
 
     private boolean finalizeSessionLocked(ActiveSession s, long endMs, DeviceBatteryInfo bat, String reason) {
@@ -390,6 +407,7 @@ final class StageResourceMonitor {
         while (history.size() > MAX_HISTORY) {
             history.removeLast();
         }
+        historyRevision++;
         return true;
     }
 
@@ -403,8 +421,14 @@ final class StageResourceMonitor {
             for (int i = 0; i < loaded.size() && i < MAX_HISTORY; i++) {
                 history.addLast(loaded.get(i));
             }
+            if (!history.isEmpty()) {
+                historyRevision++;
+            }
         } catch (Throwable t) {
-            Log.w(TAG, "loadHistory failed: " + t.getMessage());
+            try {
+                Log.w(TAG, "loadHistory failed: " + t.getMessage());
+            } catch (Throwable ignored) {
+            }
         }
     }
 
@@ -429,7 +453,10 @@ final class StageResourceMonitor {
                 tmp.delete();
             }
         } catch (Throwable t) {
-            Log.w(TAG, "saveHistory failed: " + t.getMessage());
+            try {
+                Log.w(TAG, "saveHistory failed: " + t.getMessage());
+            } catch (Throwable ignored) {
+            }
         }
     }
 
