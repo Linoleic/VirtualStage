@@ -42,10 +42,10 @@ flowchart LR
 ```
 
 ### Process Boundaries & Mode Switching
-- **App UI (`MainActivity` / `MainViewModel`)**: Talks to the active backend through `DaemonClient`; reads/writes `virtualstage_config` in `Settings.Global` (with `RootShellExecutor` / Shizuku fallback); observes `virtualstage_beacon` published by `system_server`.
-- **Root Daemon (`StageDaemon`)**: Launched via `su` as `CLASSPATH=<apk> /system/bin/app_process /system/bin com.virtualstage.daemon.StageDaemon`. Listens on abstract `LocalSocket` `@virtualstage_daemon_v1` (plus authenticated loopback fallback for restricted SELinux setups) with peer-UID verification (allowing only UID `0`, own UID, and target App UID). `PING` reports `apkPath` (`CLASSPATH`) so idle daemons auto-restart after APK upgrades. On `SHUTDOWN`, it responds `{"ok":true}` and calls `System.exit(0)` after a 120ms flush window to prevent lingering processes from holding sockets or Virtual ADB port `5556`.
+- **App UI (`MainActivity` / `MainViewModel`)**: Talks to the active backend through `DaemonClient` (backed by `DaemonTransport`, `BackendLifecycleManager`, and `ConfigRepository`). Persists `virtualstage_config` and companion `virtualstage_automation_config` (stored outside `HookContractModels.kt` to preserve `HOOK_CONTENT_HASH`) in `Settings.Global` with serialized `ConflatedConfigWriter` and local-mirror pending-sync recovery; observes `virtualstage_beacon` published by `system_server`.
+- **Root Daemon (`StageDaemon`)**: Launched via `su` as `CLASSPATH=<apk> /system/bin/app_process /system/bin com.virtualstage.daemon.StageDaemon`. Delegates transport, display pooling, migration, battery telemetry, Direct Surface handoff, and Virtual ADB management to focused pure-Java collaborators (`DaemonSocketServer`, `TaskMigrationController`, `TaskUnstageCoordinator`, `TaskStagingFilter`, `DirectSurfaceBridge`, `DeviceBatteryReader`, `VirtualAdbBridgeManager`, `VirtualAdbBridgeAdapter`, `AdbAutoBindCoordinator`). Listens on abstract `LocalSocket` `@virtualstage_daemon_v1` (plus authenticated loopback fallback) with peer-UID verification. `PING` reports `apkPath` (`CLASSPATH`) so idle daemons auto-restart after APK upgrades; `SHUTDOWN` responds `{"ok":true}` and calls `System.exit(0)` after a 120ms flush window.
 - **Shizuku Lite Daemon (`StageUserService`)**: Runs under `uid 2000` (shell) inside Shizuku's `UserService`. Control commands travel over Binder (`IStageUserService.executeCommand`), and binary streams (`PSV1`, `PSF1`, `INPUT_STREAM`) reuse the exact existing protocol over `ParcelFileDescriptor.createSocketPair()` (no endpoint files, no extra TCP ports).
-- **Mode Switching (`BackendModeSwitchPolicy`)**: When changing `BackendMode` (`AUTO` / `ROOT_LSPOSED` / `SHIZUKU`), the UI checks for active staged tasks and prompts to return all tasks first (`UNSTAGE_ALL`) before flipping the backend, cleans up the old backend, waits 250ms, and calls `DaemonClient.ensureDaemonRunning` to start the new backend automatically.
+- **Mode Switching (`BackendSwitchCoordinator` & `BackendModeSwitchPolicy`)**: Coordinates transitions across `AUTO` / `ROOT_LSPOSED` / `SHIZUKU` with staged-task confirmation (`UNSTAGE_ALL`), idle verification, rollback on failure, and automatic startup of the target backend.
 - **`system_server` Module (`VirtualStageModule`)**: Injected into System Framework via `libxposed` (API 101–102) without hooking target apps. All hooks use `ExceptionMode.PROTECTIVE` with ART `deoptimize`, and `BuildConfig.HOOK_CONTENT_HASH` detects system/app build mismatches (displayed in the diagnostics sheet when LSPosed/Root mode is active).
 
 ---
@@ -109,8 +109,9 @@ flowchart LR
 - **`InputInjectionService` & `PointerTracker`**: Injects pointer, key, and ASCII text (`INPUT_TEXT`) events into the target `VirtualDisplay` via `InputManagerGlobal.injectInputEvent` and `InputEvent.setDisplayId(int)`. `DaemonClient.InputSession` streams `T <action> <pointerId> <x> <y>`, `K <keyCode>`, and `R` over `INPUT_STREAM <displayId>`.
 - **`PreviewInputMapper` & `PreviewUi`**: Maps Compose pointer coordinates into rotated VirtualDisplay logical coordinates and drives both card and immersive fullscreen previews (plus Unicode clipboard + `KEYCODE_PASTE` text input).
 
-### 4.5 Virtual ADB Bridge (Background Automation)
-- **`VirtualAdbServer` & `VirtualAdbCommandRouter`**: Exposes an allowlisted ADB TCP protocol listener (default `127.0.0.1:5556`, optional LAN bind) using `new ServerSocket()` + `setReuseAddress(true)` before `bind(...)` and `retryIfNeeded` from the 5s daemon watchdog.
+### 4.5 Virtual ADB Bridge (Multi-Display Multi-Port)
+- **`VirtualAdbBridgeManager`, `VirtualAdbServer` & `VirtualAdbCommandRouter`**: Manages a lazy primary listener (default `127.0.0.1:5556`, optional LAN bind) plus up to 4 dedicated per-display TCP listeners (`ADB_BIND <displayId> [port]` / `ADB_UNBIND <displayId>`) backed by shared bounded client/stream executors (`2..16` / `2..32`). Uses `new ServerSocket()` + `setReuseAddress(true)` before `bind(...)` and `retryIfNeeded` from the 5s watchdog, and auto-prunes dead display bindings.
+- **`VirtualAdbBridgeAdapter` & `AdbAutoBindCoordinator`**: Isolates fixed-display backends so each port exposes strictly one VirtualDisplay (never hijacking or spawning another slot). `AdbAutoBindCoordinator` reads `AppAutomationConfig` (`virtualstage_automation_config`) to auto-bind fixed or dynamic ports when matching apps enter a VirtualDisplay, while respecting manual `ADB_UNBIND` for that display's lifetime.
 - Supports `shell_v2`, zero-Bitmap RGBA `screencap | gzip -1` (`RawWithGzip`), in-memory `sync:`, `MaaTouch` / `input` injection, and rejects arbitrary shell execution (`su` returns exit code `126`).
 
 ---
@@ -129,20 +130,26 @@ VirtualStage/
 │       │   ├── java/com/virtualstage/
 │       │   │   ├── MainActivity.kt
 │       │   │   ├── daemon/              # StageDaemon, StageUserService, ShizukuBridge, DaemonClient,
-│       │   │   │                        # VirtualDisplayPool, DirectSurface{LeaseManager,Provider,State},
-│       │   │   │                        # ExternalProviderCaller, EglSurfaceScaler, H264/JPEG, InputInjection,
-│       │   │   │                        # VirtualAdb{Server,CommandRouter,ProtocolHelper}
+│       │   │   │                        # DaemonTransport, Backend{LifecycleManager,SwitchCoordinator}, ConfigRepository,
+│       │   │   │                        # DaemonSocketServer, DaemonSettingsBridge, TaskMigrationController,
+│       │   │   │                        # Task{StagingFilter,UnstageCoordinator}, DeviceBatteryReader, VirtualDisplayPool,
+│       │   │   │                        # DirectSurface{Bridge,LeaseManager,Provider,State}, ExternalProviderCaller,
+│       │   │   │                        # EglSurfaceScaler, H264/JPEG, InputInjection, AdbAutoBindCoordinator,
+│       │   │   │                        # VirtualAdb{BridgeManager,BridgeAdapter,Server,CommandRouter,ProtocolHelper}
 │       │   │   ├── hook/                # LockScreenKeepAliveHooks, TaskRelaunchGuardHooks, TaskReturnHooks,
 │       │   │   │                        # HyperOsKeepAliveHooks, ColorOsKeepAliveHooks, DisplayBlackoutController
-│       │   │   ├── model/               # StageModels, ConfigBackupCodec, DaemonLoopbackAuth, HookContractModels
+│       │   │   ├── model/               # StageModels, StageResult, AppAutomationConfig, ConfigBackupCodec,
+│       │   │   │                        # DaemonLoopbackAuth, HookContractModels
 │       │   │   ├── receiver/            # BootCompletedReceiver, StageNotification{ActionReceiver,Formatter,Helper}
-│       │   │   ├── service/             # FloatingPreview{Service,Math,Preferences,TouchMode}, QS tiles
-│       │   │   ├── ui/                  # ConsoleTab, AppsTab, RulesTab, PreviewUi, DirectSurfacePreviewPlayer,
-│       │   │   │                        # H264PreviewPlayer, BackendModeSwitchPolicy, DiagnosticLogsDialog, etc.
+│       │   │   ├── service/             # FloatingPreview{Service,StreamController,Math,Preferences,TouchMode},
+│       │   │   │                        # FloatingOverlay{ViewHolder,Gestures}, QS tiles
+│       │   │   ├── ui/                  # ConsoleTab (+ ui/console/), AppsTab, RulesTab (+ ui/rules/),
+│       │   │   │                        # PreviewUi (+ ui/preview/), ExpressiveControls, DirectSurfacePreviewPlayer,
+│       │   │   │                        # H264PreviewPlayer, SingleFlightRefreshRunner, BackendModeSwitchPolicy
 │       │   │   └── util/                # RootShellExecutor, SuHelper, AppLocaleHelper, DiagnosticReportCollector, UpdateChecker
 │       │   └── resources/META-INF/xposed/
-│       └── test/java/com/virtualstage/  # 150 JVM unit tests covering daemon, Direct Surface, Virtual ADB,
-│                                        # hooks, models, floating preview math, notifications, and UI policies
+│       └── test/java/com/virtualstage/  # 49 suites / 189 JVM unit tests covering daemon, auto-bind,
+│                                        # Direct Surface, multi-port Virtual ADB, hooks, models, and UI policies
 └── tools/probe/                         # Standalone test probe app (ProbeActivity)
 ```
 
@@ -156,6 +163,7 @@ If the app cannot be opened or you need to inspect/clean up `StageDaemon` or `sy
 # Inspect system_server beacon and global config
 adb shell settings get global virtualstage_beacon
 adb shell settings get global virtualstage_config
+adb shell settings get global virtualstage_automation_config
 
 # Check StageDaemon / Shizuku UserService processes and logs
 adb shell "su -c 'ps -ef | grep -i virtualstage | grep -v grep'"

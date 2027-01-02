@@ -5,6 +5,46 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first, grouped under ### 新增 / ### 变更 / ### 修复 and ### Added / ### Changed / ### Fixed.
 -->
 
+## v0.5.0 - 2027-01-02
+
+**中文**
+
+### 新增
+
+- 支持多屏多端口 Virtual ADB 映射，可为多个后台虚拟屏同时绑定彼此隔离的独立端口并在任务退出后自动回收。
+- 支持按应用配置自动绑定固定或动态 Virtual ADB 端口，并提供主端口与跨应用端口冲突实时校验。
+- 新增批量挂起弹窗与「一键挂起预设」按钮，支持记住常用组合、跳过已挂起应用并按剩余数量动态更新按钮状态。
+
+### 变更
+
+- 将设置页与应用策略弹窗中的并列单选控件统一升级为 Material 3 Expressive 连接式按钮组。
+- 优化诊断底栏与控制台排版：操作按钮自动换行避免截断，顶部 ADB 桥接条改为两行并支持点击复制，强化端口芯片与状态图标对比度，并平衡平板双栏视觉高度。
+- 完成守护进程、控制台、设置页、预览界面与悬浮小窗的内部模块化拆分，清理全部编译废弃警告且无需重启设备。
+
+### 修复
+
+- 修复竖屏布局下设置页多屏端口映射列表的解绑按钮无响应的问题。
+- 修复主端口处于按需模式时顶部徽章少计 1 个额外独立端口的问题。
+
+**English**
+
+### Added
+
+- Added multi-display per-port Virtual ADB mapping so multiple staged virtual displays can bind isolated dedicated ports that are automatically reclaimed when tasks exit.
+- Added per-app auto-binding for fixed or dynamic Virtual ADB ports with live conflict checks against the primary port and other apps.
+- Added a batch staging dialog and one-tap preset button that remembers favorite app sets, skips already-staged apps, and updates its label and enabled state dynamically.
+
+### Changed
+
+- Upgraded parallel single-choice selectors across Settings and per-app policy dialogs to Material 3 Expressive connected button groups.
+- Polished Diagnostics and Console layouts with wrapping action buttons, a two-line tappable ADB bridge badge, clearer port-copy and active-state contrast, and a balanced tablet dual-column layout.
+- Modularized daemon, console, settings, preview, and floating overlay internals while clearing all Kotlin deprecation warnings without requiring a reboot.
+
+### Fixed
+
+- Fixed the ADB port unbind action in Settings doing nothing in portrait layouts.
+- Fixed the Console header badge undercounting extra dedicated ports by one when the primary port is unbound or on-demand.
+
 ## v0.4.1 - 2027-01-02
 
 **中文**

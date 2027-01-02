@@ -42,10 +42,10 @@ flowchart LR
 ```
 
 ### 各进程职责边界与模式切换
-- **App UI（`MainActivity` / `MainViewModel`）**：通过 `DaemonClient` 与当前活跃后端交互；读写 `Settings.Global` 中的 `virtualstage_config`（无 `WRITE_SECURE_SETTINGS` 时通过 `RootShellExecutor` 或 Shizuku 兜底）；监听并读取 `system_server` 写入的 `virtualstage_beacon` 状态信标。
-- **Root 守护进程（`StageDaemon`）**：由 App 通过 `su` 以 `CLASSPATH=<apk> /system/bin/app_process /system/bin com.virtualstage.daemon.StageDaemon` 拉起，监听抽象命名空间 `LocalSocket` `@virtualstage_daemon_v1`（受限 SELinux 环境下自动回退至带 Token 鉴权的本地 Loopback TCP），按对端 UID 鉴权（仅允许 `0`、自身 UID 与目标 App UID）。`PING` 返回当前 `apkPath` 以便升级后自动热重启；`SHUTDOWN` 在返回 `{"ok":true}` 后延时 120ms 调用 `System.exit(0)`，防止阻塞的 `accept()` 或非守护线程残留进程占用端口 `5556`。
+- **App UI（`MainActivity` / `MainViewModel`）**：通过 `DaemonClient`（底层由 `DaemonTransport`、`BackendLifecycleManager` 与 `ConfigRepository` 协作）与当前活跃后端交互；通过 `ConflatedConfigWriter` 串行写入 `Settings.Global` 中的 `virtualstage_config` 与独立的 `virtualstage_automation_config`（置于 `HookContractModels.kt` 之外，保持 `HOOK_CONTENT_HASH` 不变），支持本地镜像待同步恢复；监听并读取 `system_server` 写入的 `virtualstage_beacon` 状态信标。
+- **Root 守护进程（`StageDaemon`）**：由 App 通过 `su` 以 `CLASSPATH=<apk> /system/bin/app_process /system/bin com.virtualstage.daemon.StageDaemon` 拉起，将通信、虚拟屏池、任务迁移、电量采集、Binder 直传与 Virtual ADB 管理拆分至纯 Java 协作者（`DaemonSocketServer`、`TaskMigrationController`、`TaskUnstageCoordinator`、`TaskStagingFilter`、`DirectSurfaceBridge`、`DeviceBatteryReader`、`VirtualAdbBridgeManager`、`VirtualAdbBridgeAdapter`、`AdbAutoBindCoordinator`）。监听抽象命名空间 `LocalSocket` `@virtualstage_daemon_v1`（受限 SELinux 自动回退至带 Token 鉴权的 Loopback TCP）并按对端 UID 鉴权；`PING` 返回当前 `apkPath` 以便升级后热重启，`SHUTDOWN` 在返回 `{"ok":true}` 后延时 120ms 调用 `System.exit(0)`。
 - **Shizuku 轻量守护进程（`StageUserService`）**：运行在 Shizuku `UserService`（`uid 2000`）进程中。控制命令走 Binder（`IStageUserService.executeCommand`），二进制流（`PSV1`、`PSF1`、`INPUT_STREAM`）通过 `ParcelFileDescriptor.createSocketPair()` 直接复用现有协议（零文件落盘、零额外端口）。
-- **模式切换策略（`BackendModeSwitchPolicy`）**：在 `AUTO` / `ROOT_LSPOSED` / `SHIZUKU` 之间切换时，若当前后端仍有活跃挂机应用，UI 先弹窗确认「全部归还并切换」（先向旧后端发送 `UNSTAGE_ALL`），随后清理旧后端、等待 250ms 并自动调用 `DaemonClient.ensureDaemonRunning` 拉起目标后端。
+- **模式切换策略（`BackendSwitchCoordinator` & `BackendModeSwitchPolicy`）**：在 `AUTO` / `ROOT_LSPOSED` / `SHIZUKU` 之间执行带事务确认与失败回滚的切换（含挂机应用确认 `UNSTAGE_ALL`、旧后端空闲校验与目标后端自动拉起）。
 - **`system_server` 模块（`VirtualStageModule`）**：通过 `libxposed`（API 101–102）注入系统框架，不加载到第三方目标应用。所有 Hook 均启用 `ExceptionMode.PROTECTIVE` 并配合 ART `deoptimize`，并通过 `BuildConfig.HOOK_CONTENT_HASH` 检测系统侧代码是否需要重启同步（仅在 LSPosed/Root 模式下于右上角诊断面板提示）。
 
 ---
@@ -109,8 +109,9 @@ flowchart LR
 - **`InputInjectionService` & `PointerTracker`**：通过 `InputManagerGlobal.injectInputEvent` 与 `InputEvent.setDisplayId(int)` 将触控、按键和 ASCII 文字（`INPUT_TEXT`）注入目标 `VirtualDisplay`。`DaemonClient.InputSession` 通过 `INPUT_STREAM <displayId>` 发送 `T` / `K` / `R` 指令。
 - **`PreviewInputMapper` & `PreviewUi`**：完成 Compose 指针坐标与虚拟屏逻辑坐标映射，支撑卡片弹窗与沉浸式全屏预览（Unicode 文本通过剪贴板 + `KEYCODE_PASTE` 注入）。
 
-### 4.5 后台自动化桥接（Virtual ADB Bridge）
-- **`VirtualAdbServer` & `VirtualAdbCommandRouter`**：监听白名单制虚拟 ADB TCP 端口（默认 `127.0.0.1:5556`，可选局域网），在 `bind(...)` 前使用 `new ServerSocket()` + `setReuseAddress(true)` 并由 5s 看门狗触发 `retryIfNeeded` 自动重试。
+### 4.5 后台自动化桥接（Virtual ADB Bridge，多屏多端口）
+- **`VirtualAdbBridgeManager`、`VirtualAdbServer` & `VirtualAdbCommandRouter`**：管理 1 个按需主监听（默认 `127.0.0.1:5556`，可选局域网）与最多 4 个独立虚拟屏端口监听（`ADB_BIND <displayId> [port]` / `ADB_UNBIND <displayId>`），共用有界线程池（client `2..16` / stream `2..32`）。在 `bind(...)` 前使用 `new ServerSocket()` + `setReuseAddress(true)`，配合 5s 看门狗 `retryIfNeeded` 自动重试并在虚拟屏销毁时回收绑定。
+- **`VirtualAdbBridgeAdapter` & `AdbAutoBindCoordinator`**：为独立端口隔离固定 `displayId` 后端（不抢占或新建其他槽位）；`AdbAutoBindCoordinator` 读取 `AppAutomationConfig`（`virtualstage_automation_config`），在应用挂起时自动绑定固定或动态端口，同时在当前虚拟屏存活期内尊重用户的手动 `ADB_UNBIND`。
 - 支持 `shell_v2`、零 Bitmap 拷贝 `screencap | gzip -1`（`RawWithGzip`）、内存 `sync:` 与 `MaaTouch` / `input` 注入，拦截任意系统 Shell 执行（`su` 返回退出码 `126`）。
 
 ---
@@ -129,20 +130,26 @@ VirtualStage/
 │       │   ├── java/com/virtualstage/
 │       │   │   ├── MainActivity.kt
 │       │   │   ├── daemon/              # StageDaemon、StageUserService、ShizukuBridge、DaemonClient、
-│       │   │   │                        # VirtualDisplayPool、DirectSurface{LeaseManager,Provider,State}、
-│       │   │   │                        # ExternalProviderCaller、EglSurfaceScaler、H264/JPEG、InputInjection、
-│       │   │   │                        # VirtualAdb{Server,CommandRouter,ProtocolHelper}
+│       │   │   │                        # DaemonTransport、Backend{LifecycleManager,SwitchCoordinator}、ConfigRepository、
+│       │   │   │                        # DaemonSocketServer、DaemonSettingsBridge、TaskMigrationController、
+│       │   │   │                        # Task{StagingFilter,UnstageCoordinator}、DeviceBatteryReader、VirtualDisplayPool、
+│       │   │   │                        # DirectSurface{Bridge,LeaseManager,Provider,State}、ExternalProviderCaller、
+│       │   │   │                        # EglSurfaceScaler、H264/JPEG、InputInjection、AdbAutoBindCoordinator、
+│       │   │   │                        # VirtualAdb{BridgeManager,BridgeAdapter,Server,CommandRouter,ProtocolHelper}
 │       │   │   ├── hook/                # LockScreenKeepAliveHooks、TaskRelaunchGuardHooks、TaskReturnHooks、
 │       │   │   │                        # HyperOsKeepAliveHooks、ColorOsKeepAliveHooks、DisplayBlackoutController
-│       │   │   ├── model/               # StageModels、ConfigBackupCodec、DaemonLoopbackAuth、HookContractModels
+│       │   │   ├── model/               # StageModels、StageResult、AppAutomationConfig、ConfigBackupCodec、
+│       │   │   │                        # DaemonLoopbackAuth、HookContractModels
 │       │   │   ├── receiver/            # BootCompletedReceiver、StageNotification{ActionReceiver,Formatter,Helper}
-│       │   │   ├── service/             # FloatingPreview{Service,Math,Preferences,TouchMode}、快捷磁贴
-│       │   │   ├── ui/                  # ConsoleTab、AppsTab、RulesTab、PreviewUi、DirectSurfacePreviewPlayer、
-│       │   │   │                        # H264PreviewPlayer、BackendModeSwitchPolicy、DiagnosticLogsDialog 等
+│       │   │   ├── service/             # FloatingPreview{Service,StreamController,Math,Preferences,TouchMode}、
+│       │   │   │                        # FloatingOverlay{ViewHolder,Gestures}、快捷磁贴
+│       │   │   ├── ui/                  # ConsoleTab（+ ui/console/）、AppsTab、RulesTab（+ ui/rules/）、
+│       │   │   │                        # PreviewUi（+ ui/preview/）、ExpressiveControls、DirectSurfacePreviewPlayer、
+│       │   │   │                        # H264PreviewPlayer、SingleFlightRefreshRunner、BackendModeSwitchPolicy
 │       │   │   └── util/                # RootShellExecutor、SuHelper、AppLocaleHelper、DiagnosticReportCollector、UpdateChecker
 │       │   └── resources/META-INF/xposed/
-│       └── test/java/com/virtualstage/  # 150 项 JVM 单测（覆盖守护进程、Binder 直传、Virtual ADB、
-│                                        # Hook、模型、悬浮窗计算、通知与模式切换策略）
+│       └── test/java/com/virtualstage/  # 49 组 / 189 项 JVM 单测（覆盖守护进程、自动绑定、Binder 直传、
+│                                        # 多屏 Virtual ADB、Hook、模型与 UI 策略）
 └── tools/probe/                         # 辅助测试探针应用（ProbeActivity）
 ```
 
@@ -156,6 +163,7 @@ VirtualStage/
 # 查看当前 system_server 信标与全局配置
 adb shell settings get global virtualstage_beacon
 adb shell settings get global virtualstage_config
+adb shell settings get global virtualstage_automation_config
 
 # 查看 StageDaemon / Shizuku UserService 进程与日志
 adb shell "su -c 'ps -ef | grep -i virtualstage | grep -v grep'"

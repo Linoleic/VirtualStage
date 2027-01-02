@@ -27,7 +27,7 @@
   - In-app fullscreen preview with auto system-bar hiding, orientation matching, a draggable auto-dimming edge pill handle, and system Back forwarding—without reconnecting the stream.
   - Floating overlay with top-bar fullscreen button, touch-on-open toggle, corner resizing, and **over-drag-to-fullscreen** expansion.
 - **Remote Input & Task Recovery**: Multi-touch passthrough, Back, Volume ±, and remote text input (ASCII direct injection + Unicode clipboard paste, Paste/Enter/Backspace). Includes `RESUME_TASK` backgrounded-task detection/relaunch overlay and automatic reaping of exited virtual display slots.
-- **Virtual ADB Bridge (Background Automation)**: Exposes an isolated virtual display over an allowlisted Virtual ADB TCP listener (defaults to `127.0.0.1:5556`, optional LAN bind) with `SO_REUSEADDR` and watchdog bind recovery for tools like MAA / MaaFramework (`shell_v2`, fast `screencap | gzip -1` `RawWithGzip`, in-memory `sync:`, touch/key injection). Arbitrary shell execution is blocked (`su` returns exit code `126`).
+- **Virtual ADB Bridge (Background Automation)**: Exposes isolated virtual displays over an allowlisted Virtual ADB TCP listener (defaults to `127.0.0.1:5556`, optional LAN bind) with **multi-display per-port mapping** and **per-app fixed-port auto-binding** for concurrent automation tools like MAA / MaaFramework (`shell_v2`, fast `screencap | gzip -1` `RawWithGzip`, in-memory `sync:`, touch/key injection). Arbitrary shell execution is blocked (`su` returns exit code `126`).
 - **True Lock-Screen Keep-Alive (Full Mode)**: Keeps isolated virtual displays awake and rendering while Display 0 sleeps behind Keyguard, with automatic Doze and background network exemptions, power-key auto-stage & lock, and `autoStageOnLeave`.
 - **Relaunch Guard & Native Resolution Preservation**: Suppresses destructive Activity recreation in full mode; virtual displays default to **matching the main screen's native resolution and DPI**, with 3 presets, custom width/height/DPI, and per-app overrides.
 - **Quick Tiles & Diagnostics**: Includes **Quick Stage** and **Screen Blackout** Quick Settings tiles (mode-aware) and one-tap diagnostic report copy/export/share.
@@ -98,22 +98,22 @@ VirtualStage provides three main tabs (**Console**, **Apps**, and **Settings**),
 
 ### 1. Console
 - **Status & Service Controls**: Keeps the status card minimal when healthy, surfacing specific pills only when Root, System Hook, Shizuku, Background Service, Lock Guards, or Battery thresholds require attention.
-- **Staged in Background**: Lists active VirtualDisplay tasks with live thumbnails and *Backgrounded* status badges (one-tap relaunch if dismissed via Back). Tap a card or **Preview** to interact via touch, fullscreen, remote input/volume, rotate, pause/resume, Back, Floating PiP, or **Return** to the main screen.
+- **Staged in Background**: Lists active VirtualDisplay tasks with live thumbnails, one-tap batch staging presets with dynamic state, copyable per-display ADB port chips, and *Backgrounded* status badges (one-tap relaunch if dismissed via Back). Tap a card or **Preview** to interact via touch, fullscreen, remote input/volume, rotate, pause/resume, Back, Floating PiP, or **Return** to the main screen.
 - **Active Apps on Main Screen**: Lists eligible foreground tasks on Display 0 for one-tap manual staging.
-- **Diagnostics & Advanced Controls**: Pre-create or clear idle displays and view/export diagnostic reports.
+- **Diagnostics & Advanced Controls**: Pre-create or clear idle displays and view/export diagnostic reports; on tablets, recent session history balances the left column.
 
 ### 2. Apps
 - Search installed apps by label or package name, filter by **All / Managed / System & Hidden**, and clear the Managed List in bulk.
 - Tap the **Play** button on any row to cold-launch it directly onto a virtual display (`LAUNCH_PKG`).
-- Toggle the right switch to add an app to the Managed List (participating in power-key auto-stage & lock, `autoStageOnLeave`, and HyperOS anti-freeze exemptions), or tap the row to configure per-app resolution/DPI/mute/auto-stage policies (full-mode-only toggles are disabled in lite mode).
+- Toggle the right switch to add an app to the Managed List (participating in power-key auto-stage & lock, `autoStageOnLeave`, and HyperOS anti-freeze exemptions), or tap the row to configure per-app resolution/DPI/mute/auto-stage policies and **fixed or auto-assigned Virtual ADB port auto-binding** (full-mode-only toggles are disabled in lite mode).
 
 ### 3. Settings
 - **Backend Mode**: Switch between **Auto / Root+Xposed / Shizuku**, inspect Shizuku authorization/connection status, automatically restart the target daemon, and confirm returning active staged tasks before switching backends.
 - **Lock Screen & Background Keep-Alive**: Configure locked rendering, power-key auto-stage & lock, `autoStageOnLeave`, automatic muting, and persistent notifications (full-mode-only toggles are disabled in lite mode).
 - **Screen-Off Only (Compatibility Mode)**: Active when power-key auto-stage & lock is disabled, with blackout timeout, low-battery restore, panel-off toggle, and a 5-second test action.
 - **Virtual Display & Floating Preview**: Defaults to **Match Main Screen**, with 3 presets, custom width/height/DPI, and floating preview touch-on-open.
-- **Automation Bridge (Virtual ADB)**: Toggle the allowlisted listener (`127.0.0.1:5556` by default, optional LAN bind), pick resolution, and copy the endpoint or `adb forward` command.
-- **Safety, Appearance & About**: Low-battery/thermal auto-unstage, theme & dynamic color, English/简体中文 language switcher, backup import/export, update checks, and license info.
+- **Automation Bridge (Virtual ADB)**: Toggle the allowlisted listener (`127.0.0.1:5556` by default, optional LAN bind), pick resolution, copy the endpoint or `adb forward` command, and manage or unbind active multi-display port bindings.
+- **Safety, Appearance & About**: Low-battery/thermal auto-unstage, Material 3 Expressive connected selectors for mode/theme/language, backup import/export including automation rules and presets, update checks, and license info.
 
 ---
 
