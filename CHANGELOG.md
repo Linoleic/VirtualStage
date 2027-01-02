@@ -5,6 +5,30 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first, grouped under ### 新增 / ### 变更 / ### 修复 and ### Added / ### Changed / ### Fixed.
 -->
 
+## v0.4.1 - 2027-01-02
+
+**中文**
+
+### 修复
+
+- 修复配置保存失败时仍提示成功以及连续修改设置可能互相覆盖的问题，本地未同步的配置将在权限或后台服务就绪后自动补齐。
+- 优化运行模式切换的可靠性：旧模式归还任务失败或状态异常时自动保留原模式，目标服务尚未授权或启动时给出准确提示而非误报完成。
+- 修复挂机历史记录达到 50 条上限后列表不再自动刷新，以及偶发读取失败时清空已有记录的问题。
+- 修复应用归还失败时提前释放虚拟屏及部分操作失败仍提示成功的问题，确保各控制按钮反馈真实执行结果。
+- 合并高频并发的状态刷新请求，避免页面偶发被较旧状态回写闪烁。
+- 过滤系统气泡、分屏与画中画等特殊窗口，避免将其误列为可挂起应用或强行迁移至虚拟屏。
+
+**English**
+
+### Fixed
+
+- Fixed failed setting saves reporting success and rapid consecutive edits overwriting each other; unsynced local changes now sync automatically once permission or the background service is ready.
+- Hardened runtime mode switching to safely keep the previous mode if returning staged apps fails or the current service is unresponsive, and to clearly indicate when the target mode still needs authorization or startup.
+- Fixed the session history list stopping auto-updates after reaching the 50-item cap and clearing existing entries on transient read failures.
+- Fixed virtual displays being released prematurely when returning an app fails, and ensured console actions report actual success or failure instead of always showing success.
+- Coalesced overlapping status refresh requests to prevent older snapshots from briefly overwriting newer UI state.
+- Excluded system bubbles, split-screen, and picture-in-picture windows from staging candidates so system-managed windows are not accidentally migrated to virtual displays.
+
 ## v0.4.0 - 2026-12-27
 
 **中文**
