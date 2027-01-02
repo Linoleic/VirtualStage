@@ -1268,7 +1268,7 @@ public final class StageDaemon {
     private int stageTopTaskOnDisplay0() throws Exception {
         List<TaskSummary> tasks = queryTasksOnDisplay(0);
         for (TaskSummary t : tasks) {
-            if (!t.isHome && !APP_PACKAGE.equals(t.packageName) && !"com.android.systemui".equals(t.packageName)) {
+            if (TaskStagingFilter.isDisplay0TaskStageable(t.windowingMode, t.isHome, t.packageName, APP_PACKAGE)) {
                 return stageTask(t.taskId);
             }
         }
@@ -1294,7 +1294,8 @@ public final class StageDaemon {
         // 2. Already running on Display #0 -> migrate existing task
         try {
             for (TaskSummary t : queryTasksOnDisplay(0)) {
-                if (pkg.equals(t.packageName) && t.userId == userId) {
+                if (pkg.equals(t.packageName) && t.userId == userId
+                        && !TaskStagingFilter.isExcludedDisplay0WindowingMode(t.windowingMode)) {
                     return stageTask(t.taskId, false);
                 }
             }
@@ -1342,7 +1343,8 @@ public final class StageDaemon {
                     }
                 }
                 for (TaskSummary t : queryTasksOnDisplay(0)) {
-                    if (pkg.equals(t.packageName) && (userId == 0 || t.userId == userId)) {
+                    if (pkg.equals(t.packageName) && (userId == 0 || t.userId == userId)
+                            && !TaskStagingFilter.isExcludedDisplay0WindowingMode(t.windowingMode)) {
                         moveRootTaskMethod.invoke(atm, t.taskId, targetVd);
                         displayPool.bindSlotOwner(targetVd, t.taskId);
                         reconcileResourceAndMuteState(readConfig(), readDeviceBatteryInfo(), false, null);
@@ -1366,7 +1368,7 @@ public final class StageDaemon {
     private int stagePackage(String pkg) throws Exception {
         List<TaskSummary> tasks = queryTasksOnDisplay(0);
         for (TaskSummary t : tasks) {
-            if (pkg.equals(t.packageName)) {
+            if (pkg.equals(t.packageName) && !TaskStagingFilter.isExcludedDisplay0WindowingMode(t.windowingMode)) {
                 return stageTask(t.taskId);
             }
         }
@@ -1390,16 +1392,23 @@ public final class StageDaemon {
         Boolean preferLandscape = null;
         String targetPkg = null;
         boolean visibleOnD0 = false;
+        int windowingMode = TaskStagingFilter.WINDOWING_MODE_UNDEFINED;
         try {
             for (TaskSummary t : queryTasksOnDisplay(0)) {
                 if (t.taskId == taskId) {
                     preferLandscape = t.isLandscape;
                     targetPkg = t.packageName;
                     visibleOnD0 = t.visible;
+                    windowingMode = t.windowingMode;
                     break;
                 }
             }
         } catch (Throwable ignored) {
+        }
+        if (TaskStagingFilter.isExcludedDisplay0WindowingMode(windowingMode)) {
+            Log.i(TAG, "Skipped staging multi-window/pinned task #" + taskId
+                    + " (pkg=" + targetPkg + ", mode=" + windowingMode + ")");
+            return -1;
         }
         if (onlyIfBackground && visibleOnD0) {
             Log.i(TAG, "Skipped stale auto-stage for #" + taskId + " (visible on D#0)");
@@ -1969,6 +1978,12 @@ public final class StageDaemon {
         }
         List<TaskSummary> d0 = queryTasksOnDisplay(0);
         reconcileWithTasks(staged, d0, cfg, bat, true, null);
+        List<TaskSummary> d0Stageable = new ArrayList<>(d0.size());
+        for (TaskSummary t : d0) {
+            if (!TaskStagingFilter.isExcludedDisplay0WindowingMode(t.windowingMode)) {
+                d0Stageable.add(t);
+            }
+        }
 
         JSONObject root = new JSONObject()
                 .put("ok", true)
@@ -1988,7 +2003,7 @@ public final class StageDaemon {
                 .put("inputReady", inputService.isReady())
                 .put("inputBackend", inputService.getBackendName())
                 .put("stagedTasks", toJsonArray(staged, true))
-                .put("display0Tasks", toJsonArray(d0, false))
+                .put("display0Tasks", toJsonArray(d0Stageable, false))
                 .put("adbBridge", virtualAdbServer.buildStatusJson());
         if (Float.isFinite(bat.tempC)) {
             root.put("batteryTempC", bat.tempC);
@@ -2053,6 +2068,7 @@ public final class StageDaemon {
             }
             boolean isHome = false;
             Boolean isLandscape = null;
+            int windowingMode = TaskStagingFilter.WINDOWING_MODE_UNDEFINED;
             try {
                 Object cfg = c.getField("configuration").get(obj);
                 int orient = cfg.getClass().getField("orientation").getInt(cfg);
@@ -2064,6 +2080,10 @@ public final class StageDaemon {
                 Object winCfg = cfg.getClass().getField("windowConfiguration").get(cfg);
                 int actType = (int) winCfg.getClass().getMethod("getActivityType").invoke(winCfg);
                 isHome = (actType == 2 || actType == 3); // ACTIVITY_TYPE_HOME or RECENTS
+                try {
+                    windowingMode = (int) winCfg.getClass().getMethod("getWindowingMode").invoke(winCfg);
+                } catch (Throwable ignored) {
+                }
                 if (isLandscape == null) {
                     android.graphics.Rect bounds = (android.graphics.Rect) winCfg.getClass().getMethod("getBounds").invoke(winCfg);
                     if (bounds != null && !bounds.isEmpty()) {
@@ -2073,7 +2093,7 @@ public final class StageDaemon {
             } catch (Throwable ignored) {
             }
             if (!pkg.isEmpty()) {
-                out.add(new TaskSummary(taskId, pkg, topStr, dId, userId, visible, isRunning, isHome, isLandscape));
+                out.add(new TaskSummary(taskId, pkg, topStr, dId, userId, visible, isRunning, isHome, isLandscape, windowingMode));
             }
         }
         return out;
@@ -2097,10 +2117,15 @@ public final class StageDaemon {
         final boolean isRunning;
         final boolean isHome;
         final Boolean isLandscape;
+        final int windowingMode;
         long slotFrames = 0L;
         int uid = -1;
 
         TaskSummary(int taskId, String packageName, String topActivity, int displayId, int userId, boolean visible, boolean isRunning, boolean isHome, Boolean isLandscape) {
+            this(taskId, packageName, topActivity, displayId, userId, visible, isRunning, isHome, isLandscape, TaskStagingFilter.WINDOWING_MODE_UNDEFINED);
+        }
+
+        TaskSummary(int taskId, String packageName, String topActivity, int displayId, int userId, boolean visible, boolean isRunning, boolean isHome, Boolean isLandscape, int windowingMode) {
             this.taskId = taskId;
             this.packageName = packageName;
             this.topActivity = topActivity;
@@ -2110,6 +2135,7 @@ public final class StageDaemon {
             this.isRunning = isRunning;
             this.isHome = isHome;
             this.isLandscape = isLandscape;
+            this.windowingMode = windowingMode;
         }
     }
 }
