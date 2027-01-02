@@ -2,6 +2,7 @@ package com.virtualstage.daemon
 
 import android.content.Context
 import android.provider.Settings
+import com.virtualstage.model.AppAutomationConfig
 import com.virtualstage.model.BackendMode
 import com.virtualstage.model.StageConfig
 import com.virtualstage.model.StageConstants
@@ -97,6 +98,8 @@ internal object ConfigRepository {
     private const val PREF_CONFIG_JSON = "config_json"
     private const val PREF_BACKEND_MODE = "backend_mode"
     private const val PREF_PENDING_GLOBAL_SYNC = "pending_global_sync"
+    private const val PREF_AUTOMATION_CONFIG_JSON = "automation_config_json"
+    private const val PREF_PENDING_AUTOMATION_GLOBAL_SYNC = "pending_automation_global_sync"
 
     fun hasPendingGlobalSync(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -110,6 +113,76 @@ internal object ConfigRepository {
         val modeRaw = prefs.getString(PREF_BACKEND_MODE, null)
         val pendingGlobalSync = prefs.getBoolean(PREF_PENDING_GLOBAL_SYNC, false)
         return resolveEffectiveConfig(globalJson, localJson, modeRaw, pendingGlobalSync)
+    }
+
+    fun readAutomationConfig(context: Context): AppAutomationConfig {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val globalJson = Settings.Global.getString(context.contentResolver, AppAutomationConfig.SETTING_KEY)
+        val localJson = prefs.getString(PREF_AUTOMATION_CONFIG_JSON, null)
+        val pendingSync = prefs.getBoolean(PREF_PENDING_AUTOMATION_GLOBAL_SYNC, false)
+        return resolveEffectiveAutomationConfig(globalJson, localJson, pendingSync)
+    }
+
+    fun saveAutomationConfigDetailed(
+        context: Context,
+        automationConfig: AppAutomationConfig,
+        backendMode: BackendMode
+    ): ConfigSaveStatus {
+        val json = automationConfig.toJson()
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(PREF_AUTOMATION_CONFIG_JSON, json)
+            .apply()
+
+        fun markPending(pending: Boolean) {
+            prefs.edit().putBoolean(PREF_PENDING_AUTOMATION_GLOBAL_SYNC, pending).apply()
+        }
+
+        fun saveViaShizuku(): ConfigSaveStatus? {
+            if (!ShizukuBridge.isBound()) return null
+            val resp = ShizukuBridge.executeCommand("SAVE_AUTOMATION_CONFIG $json") ?: return null
+            val ack = StageResultParser.parseSaveConfigAck(resp).getOrNull() ?: return null
+            if (!ack.daemonApplied) return null
+            return if (ack.globalPersisted) {
+                markPending(false)
+                ConfigSaveStatus.SYNCED
+            } else {
+                markPending(true)
+                ConfigSaveStatus.APPLIED_SHIZUKU_ONLY
+            }
+        }
+
+        val directOk = try {
+            Settings.Global.putString(context.contentResolver, AppAutomationConfig.SETTING_KEY, json)
+        } catch (_: SecurityException) {
+            if (backendMode != BackendMode.ROOT_LSPOSED && ShizukuBridge.isBound()) {
+                return saveViaShizuku() ?: run {
+                    markPending(true)
+                    ConfigSaveStatus.LOCAL_ONLY_PENDING_SYNC
+                }
+            }
+            val quoted = "'" + json.replace("'", "'\\''") + "'"
+            val rootOk = RootShellExecutor.default.executeCommand(
+                "settings put global ${AppAutomationConfig.SETTING_KEY} $quoted"
+            )
+            if (rootOk) {
+                true
+            } else {
+                if (backendMode == BackendMode.AUTO) {
+                    saveViaShizuku()?.let { return it }
+                }
+                false
+            }
+        }
+
+        return if (directOk) {
+            markPending(false)
+            DaemonTransport.sendCommand("SYNC_AUTOMATION_CONFIG $json")
+            ConfigSaveStatus.SYNCED
+        } else {
+            markPending(true)
+            ConfigSaveStatus.LOCAL_ONLY_PENDING_SYNC
+        }
     }
 
     fun saveConfigDetailed(
@@ -199,5 +272,15 @@ internal object ConfigRepository {
         } else {
             base
         }
+    }
+
+    fun resolveEffectiveAutomationConfig(
+        globalJson: String?,
+        localJson: String?,
+        pendingGlobalSync: Boolean
+    ): AppAutomationConfig = when {
+        pendingGlobalSync && !localJson.isNullOrBlank() -> AppAutomationConfig.fromJson(localJson)
+        !globalJson.isNullOrBlank() -> AppAutomationConfig.fromJson(globalJson)
+        else -> AppAutomationConfig.fromJson(localJson)
     }
 }

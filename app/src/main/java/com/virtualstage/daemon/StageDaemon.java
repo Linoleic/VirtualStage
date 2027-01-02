@@ -13,6 +13,7 @@ import android.os.PowerManager;
 import android.os.Process;
 import android.util.Log;
 import android.view.Surface;
+import com.virtualstage.model.AppAutomationConfig;
 import com.virtualstage.model.StageConfig;
 import com.virtualstage.model.StageConstants;
 import java.io.File;
@@ -60,6 +61,7 @@ public final class StageDaemon {
     private final StageResourceMonitor resourceMonitor;
     private final TaskMigrationController taskController;
     private final VirtualAdbBridgeManager adbBridgeManager;
+    private final AdbAutoBindCoordinator adbAutoBindCoordinator = new AdbAutoBindCoordinator();
     private final DaemonSocketServer socketServer;
     private final StageSafetyPolicy safetyPolicy = new StageSafetyPolicy();
     private final Map<String, Integer> uidCache = new HashMap<>();
@@ -452,6 +454,29 @@ public final class StageDaemon {
                     adbBridgeManager.reconfigure(cfg);
                     return buildStatusJson().toString();
                 }
+                case "SAVE_AUTOMATION_CONFIG": {
+                    String payload = cmdLine.length() > 22 ? cmdLine.substring(22).trim() : "";
+                    if (!payload.startsWith("{")) return errorJson("invalid automation config json");
+                    AppAutomationConfig autoCfg = AppAutomationConfig.Companion.fromJson(payload);
+                    settingsBridge.updateAutomationConfigCache(autoCfg, payload);
+                    boolean globalPersisted = settingsBridge.writeGlobalAutomationConfigViaCli(payload, 2000L);
+                    reconcileResourceAndMuteState(readConfig(), DeviceBatteryReader.read(systemContext), false, null);
+                    return buildStatusJson()
+                            .put("daemonApplied", true)
+                            .put("globalPersisted", globalPersisted)
+                            .toString();
+                }
+                case "SYNC_AUTOMATION_CONFIG": {
+                    String payload = cmdLine.length() > 22 ? cmdLine.substring(22).trim() : "";
+                    if (payload.startsWith("{")) {
+                        AppAutomationConfig autoCfg = AppAutomationConfig.Companion.fromJson(payload);
+                        settingsBridge.updateAutomationConfigCache(autoCfg, payload);
+                    } else {
+                        settingsBridge.readAutomationConfig(true);
+                    }
+                    reconcileResourceAndMuteState(readConfig(), DeviceBatteryReader.read(systemContext), false, null);
+                    return buildStatusJson().toString();
+                }
                 case "ADB_BIND": {
                     DaemonCommandParser.AdbBindRequest req = DaemonCommandParser.parseAdbBind(cmdLine);
                     if (req == null) return errorJson("invalid ADB_BIND args");
@@ -466,6 +491,7 @@ public final class StageDaemon {
                 case "ADB_UNBIND": {
                     int did = DaemonCommandParser.parseAdbUnbindDisplayId(cmdLine);
                     if (did <= 0) return errorJson("invalid ADB_UNBIND args");
+                    adbAutoBindCoordinator.onManualUnbind(did);
                     boolean unbound = adbBridgeManager.unbindDisplay(did);
                     return buildStatusJson()
                             .put("unbound", unbound)
@@ -541,6 +567,7 @@ public final class StageDaemon {
     }
 
     private void performTeardown() {
+        adbAutoBindCoordinator.resetAll();
         adbBridgeManager.shutdown();
         directSurfaceBridge.releaseAll();
         displayPool.unpinAllBridgeSlots();
@@ -724,6 +751,19 @@ public final class StageDaemon {
             uidInfos.add(new StagedAudioMuteManager.TaskUidInfo(t.taskId, t.uid, t.packageName));
         }
         muteManager.syncStagedTasks(uidInfos, cfg);
+
+        List<AdbAutoBindCoordinator.StagedDisplayTask> autoBindTasks = new ArrayList<>(staged.size());
+        for (TaskSummary t : staged) {
+            if (t.displayId > 0 && t.packageName != null && !t.packageName.isEmpty()) {
+                autoBindTasks.add(new AdbAutoBindCoordinator.StagedDisplayTask(t.displayId, t.packageName));
+            }
+        }
+        adbAutoBindCoordinator.reconcile(
+                autoBindTasks,
+                cfg,
+                settingsBridge.readAutomationConfig(false),
+                adbBridgeManager::bindDisplay
+        );
 
         Set<Integer> d0Ids = new HashSet<>(d0.size());
         for (TaskSummary t : d0) {

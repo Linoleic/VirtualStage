@@ -18,7 +18,8 @@ object ConfigBackupCodec {
     data class DecodedBackup(
         val config: StageConfig,
         val appVersion: String,
-        val exportedAtMs: Long
+        val exportedAtMs: Long,
+        val automationConfig: AppAutomationConfig = AppAutomationConfig()
     )
 
     sealed interface DecodeResult {
@@ -29,7 +30,8 @@ object ConfigBackupCodec {
     fun encode(
         config: StageConfig,
         appVersion: String,
-        exportedAtMs: Long = System.currentTimeMillis()
+        exportedAtMs: Long = System.currentTimeMillis(),
+        automationConfig: AppAutomationConfig = AppAutomationConfig()
     ): String {
         val root = JSONObject().apply {
             put("format", FORMAT_ID)
@@ -37,6 +39,9 @@ object ConfigBackupCodec {
             put("exportedAtMs", exportedAtMs)
             put("appVersion", appVersion)
             put("config", JSONObject(config.toJson()))
+            if (!automationConfig.isEmpty()) {
+                put("automation", JSONObject(automationConfig.toJson()))
+            }
         }
         return root.toString(2)
     }
@@ -59,11 +64,13 @@ object ConfigBackupCodec {
                 val cfgObj = obj.optJSONObject("config")
                     ?: return DecodeResult.Error("Missing config object")
                 val cfg = StageConfig.fromJson(cfgObj.toString())
+                val automation = AppAutomationConfig.fromJson(obj.optJSONObject("automation")?.toString())
                 DecodeResult.Success(
                     DecodedBackup(
                         config = cfg,
                         appVersion = obj.optString("appVersion", ""),
-                        exportedAtMs = obj.optLong("exportedAtMs", 0L)
+                        exportedAtMs = obj.optLong("exportedAtMs", 0L),
+                        automationConfig = automation
                     )
                 )
             } else if (KNOWN_CONFIG_KEYS.any { obj.has(it) }) {

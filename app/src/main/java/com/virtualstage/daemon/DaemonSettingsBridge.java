@@ -3,6 +3,7 @@ package com.virtualstage.daemon;
 import android.content.Context;
 import android.provider.Settings;
 import android.util.Log;
+import com.virtualstage.model.AppAutomationConfig;
 import com.virtualstage.model.StageConfig;
 import com.virtualstage.model.StageConstants;
 import java.io.ByteArrayOutputStream;
@@ -28,6 +29,7 @@ final class DaemonSettingsBridge {
     private static final long CONFIG_CACHE_TTL_MS = 3000L;
     private static final long BEACON_CACHE_TTL_MS = 1500L;
     private static final String DEFAULT_CONFIG_BACKUP_PATH = "/data/local/tmp/virtualstage_config.json";
+    private static final String DEFAULT_AUTOMATION_BACKUP_PATH = "/data/local/tmp/virtualstage_automation_config.json";
 
     interface DirectReader {
         String read(String key) throws Throwable;
@@ -52,12 +54,15 @@ final class DaemonSettingsBridge {
     private final CmdReader cmdReader;
     private final Clock clock;
     private final File configBackupFile;
+    private final File automationBackupFile;
 
     private volatile boolean directBlocked = false;
     private volatile boolean loggedFallback = false;
 
     private StageConfig cachedConfig = null;
     private long cachedConfigAtMs = 0L;
+    private AppAutomationConfig cachedAutomationConfig = null;
+    private long cachedAutomationConfigAtMs = 0L;
     private String cachedBeaconRaw = null;
     private long cachedBeaconAtMs = 0L;
 
@@ -87,6 +92,16 @@ final class DaemonSettingsBridge {
         this.cmdReader = cmdReader;
         this.clock = clock;
         this.configBackupFile = configBackupFile;
+        if (configBackupFile == null) {
+            this.automationBackupFile = null;
+        } else if (DEFAULT_CONFIG_BACKUP_PATH.equals(configBackupFile.getPath())) {
+            this.automationBackupFile = new File(DEFAULT_AUTOMATION_BACKUP_PATH);
+        } else {
+            File parent = configBackupFile.getParentFile();
+            this.automationBackupFile = parent != null
+                    ? new File(parent, "virtualstage_automation_config.json")
+                    : new File("virtualstage_automation_config.json");
+        }
     }
 
     static String normalizeSettingsOutput(String raw) {
@@ -123,8 +138,62 @@ final class DaemonSettingsBridge {
             this.cachedConfigAtMs = clock.nowMs();
         }
         if (rawJson != null && !rawJson.isEmpty()) {
-            writeBackupFile(rawJson);
+            writeBackupFile(configBackupFile, rawJson);
         }
+    }
+
+    synchronized void updateAutomationConfigCache(AppAutomationConfig cfg, String rawJson) {
+        if (cfg != null) {
+            this.cachedAutomationConfig = cfg;
+            this.cachedAutomationConfigAtMs = clock.nowMs();
+        }
+        if (rawJson != null && !rawJson.isEmpty()) {
+            writeBackupFile(automationBackupFile, rawJson);
+        }
+    }
+
+    synchronized AppAutomationConfig readAutomationConfig(boolean forceRefresh) {
+        long now = clock.nowMs();
+        if (!directBlocked) {
+            try {
+                String raw = directReader.read(AppAutomationConfig.SETTING_KEY);
+                AppAutomationConfig parsed = AppAutomationConfig.Companion.fromJson(raw);
+                cachedAutomationConfig = parsed;
+                cachedAutomationConfigAtMs = now;
+                return parsed;
+            } catch (Throwable t) {
+                markDirectBlocked(t);
+            }
+        }
+
+        if (!forceRefresh && cachedAutomationConfig != null && (now - cachedAutomationConfigAtMs) < CONFIG_CACHE_TTL_MS) {
+            return cachedAutomationConfig;
+        }
+
+        try {
+            String raw = normalizeSettingsOutput(cmdReader.read(AppAutomationConfig.SETTING_KEY));
+            if (raw != null) {
+                AppAutomationConfig parsed = AppAutomationConfig.Companion.fromJson(raw);
+                cachedAutomationConfig = parsed;
+                cachedAutomationConfigAtMs = now;
+                writeBackupFile(automationBackupFile, raw);
+                return parsed;
+            }
+        } catch (Throwable ignored) {
+        }
+
+        if (cachedAutomationConfig != null) {
+            return cachedAutomationConfig;
+        }
+
+        String backup = readBackupFile(automationBackupFile);
+        if (backup != null) {
+            AppAutomationConfig parsed = AppAutomationConfig.Companion.fromJson(backup);
+            cachedAutomationConfig = parsed;
+            cachedAutomationConfigAtMs = now;
+            return parsed;
+        }
+        return new AppAutomationConfig();
     }
 
     synchronized StageConfig readConfig(boolean forceRefresh) {
@@ -151,7 +220,7 @@ final class DaemonSettingsBridge {
                 StageConfig parsed = StageConfig.Companion.fromJson(raw);
                 cachedConfig = parsed;
                 cachedConfigAtMs = now;
-                writeBackupFile(raw);
+                writeBackupFile(configBackupFile, raw);
                 return parsed;
             }
         } catch (Throwable ignored) {
@@ -161,7 +230,7 @@ final class DaemonSettingsBridge {
             return cachedConfig;
         }
 
-        String backup = readBackupFile();
+        String backup = readBackupFile(configBackupFile);
         if (backup != null) {
             StageConfig parsed = StageConfig.Companion.fromJson(backup);
             cachedConfig = parsed;
@@ -209,25 +278,29 @@ final class DaemonSettingsBridge {
         }
     }
 
-    private String readBackupFile() {
-        if (configBackupFile == null || !configBackupFile.isFile()) return null;
+    private String readBackupFile(File targetFile) {
+        if (targetFile == null || !targetFile.isFile()) return null;
         try {
-            return normalizeSettingsOutput(new String(Files.readAllBytes(configBackupFile.toPath()), StandardCharsets.UTF_8));
+            return normalizeSettingsOutput(new String(Files.readAllBytes(targetFile.toPath()), StandardCharsets.UTF_8));
         } catch (Throwable ignored) {
             return null;
         }
     }
 
-    private void writeBackupFile(String rawJson) {
-        if (configBackupFile == null) return;
+    private void writeBackupFile(File targetFile, String rawJson) {
+        if (targetFile == null) return;
         try {
-            Files.write(configBackupFile.toPath(), rawJson.getBytes(StandardCharsets.UTF_8));
+            Files.write(targetFile.toPath(), rawJson.getBytes(StandardCharsets.UTF_8));
         } catch (Throwable ignored) {
         }
     }
 
     boolean writeGlobalConfigViaCli(String payload, long timeoutMs) {
         return writeGlobalStringViaCli(DEFAULT_PROCESS_STARTER, StageConstants.SETTING_CONFIG, payload, timeoutMs);
+    }
+
+    boolean writeGlobalAutomationConfigViaCli(String payload, long timeoutMs) {
+        return writeGlobalStringViaCli(DEFAULT_PROCESS_STARTER, AppAutomationConfig.SETTING_KEY, payload, timeoutMs);
     }
 
     static boolean writeGlobalStringViaCli(ProcessStarter starter, String key, String value, long timeoutMs) {

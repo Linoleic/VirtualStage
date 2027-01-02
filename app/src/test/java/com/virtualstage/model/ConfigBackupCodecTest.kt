@@ -25,11 +25,18 @@ class ConfigBackupCodecTest {
                 )
             )
         )
-        val encoded = ConfigBackupCodec.encode(original, "0.2.0", 1700000000000L)
+        val automation = AppAutomationConfig(
+            adbPortRules = mapOf(
+                "com.example.game" to AppAdbPortRule(autoBind = true, preferredPort = 5557)
+            ),
+            batchStagePackages = listOf("com.example.game", "com.example.chat")
+        )
+        val encoded = ConfigBackupCodec.encode(original, "0.2.0", 1700000000000L, automation)
         val res = ConfigBackupCodec.decode(encoded)
         assertTrue(res is ConfigBackupCodec.DecodeResult.Success)
         val decoded = (res as ConfigBackupCodec.DecodeResult.Success).backup
         assertEquals(original, decoded.config)
+        assertEquals(automation, decoded.automationConfig)
         assertEquals("0.2.0", decoded.appVersion)
         assertEquals(1700000000000L, decoded.exportedAtMs)
     }

@@ -1,5 +1,7 @@
 package com.virtualstage.daemon
 
+import com.virtualstage.model.AppAdbPortRule
+import com.virtualstage.model.AppAutomationConfig
 import com.virtualstage.model.BackendMode
 import com.virtualstage.model.StageConfig
 import java.util.Collections
@@ -69,5 +71,31 @@ class ConfigRepositoryTest {
         assertEquals(ConflatedWriteOutcome.Superseded, d4.await())
         assertEquals(ConflatedWriteOutcome.Applied(5), d5.await())
         assertEquals(listOf(1, 5), executed)
+    }
+
+    @Test
+    fun resolveEffectiveAutomationConfigPrefersLocalWhenPendingGlobalSync() {
+        val staleGlobal = AppAutomationConfig(
+            batchStagePackages = listOf("com.example.old")
+        ).toJson()
+        val newerLocal = AppAutomationConfig(
+            adbPortRules = mapOf("com.example.new" to AppAdbPortRule(true, 5557)),
+            batchStagePackages = listOf("com.example.new")
+        ).toJson()
+
+        val whenPending = ConfigRepository.resolveEffectiveAutomationConfig(
+            globalJson = staleGlobal,
+            localJson = newerLocal,
+            pendingGlobalSync = true
+        )
+        assertEquals(listOf("com.example.new"), whenPending.batchStagePackages)
+        assertEquals(AppAdbPortRule(true, 5557), whenPending.getAdbPortRule("com.example.new"))
+
+        val whenSynced = ConfigRepository.resolveEffectiveAutomationConfig(
+            globalJson = staleGlobal,
+            localJson = newerLocal,
+            pendingGlobalSync = false
+        )
+        assertEquals(listOf("com.example.old"), whenSynced.batchStagePackages)
     }
 }

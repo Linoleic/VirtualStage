@@ -9,6 +9,7 @@ import android.os.Process
 import android.provider.Settings
 import android.util.Log
 import android.view.Surface
+import com.virtualstage.model.AppAutomationConfig
 import com.virtualstage.model.BackendMode
 import com.virtualstage.model.DaemonStatus
 import com.virtualstage.model.PreviewPacketCodec
@@ -384,6 +385,16 @@ internal object DaemonClient {
 
     fun readConfig(context: Context): StageConfig =
         ConfigRepository.readConfig(context)
+
+    fun readAutomationConfig(context: Context): AppAutomationConfig =
+        ConfigRepository.readAutomationConfig(context)
+
+    fun saveAutomationConfigDetailed(
+        context: Context,
+        automationConfig: AppAutomationConfig,
+        backendMode: BackendMode
+    ): ConfigSaveStatus =
+        ConfigRepository.saveAutomationConfigDetailed(context, automationConfig, backendMode)
 
     fun saveConfig(context: Context, config: StageConfig): Boolean =
         saveConfigDetailed(context, config) != ConfigSaveStatus.LOCAL_ONLY_PENDING_SYNC
