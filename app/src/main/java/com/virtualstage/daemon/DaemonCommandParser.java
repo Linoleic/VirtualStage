@@ -279,6 +279,33 @@ final class DaemonCommandParser {
         return new SnapshotRequest(displayId, maxEdge, quality, knownSeq);
     }
 
+    static final class AdbBindRequest {
+        final int displayId;
+        final int port;
+
+        AdbBindRequest(int displayId, int port) {
+            this.displayId = displayId;
+            this.port = port;
+        }
+    }
+
+    static AdbBindRequest parseAdbBind(String cmdLine) {
+        String[] parts = splitTokens(cmdLine);
+        if (parts.length < 2) return null;
+        int displayId = parseIntOrDefault(parts, 1, -1);
+        if (displayId <= 0) return null;
+        int port = parts.length >= 3 ? parseIntOrDefault(parts, 2, 0) : 0;
+        if (port != 0 && (port < 1024 || port > 65535)) return null;
+        return new AdbBindRequest(displayId, port);
+    }
+
+    static int parseAdbUnbindDisplayId(String cmdLine) {
+        String[] parts = splitTokens(cmdLine);
+        if (parts.length < 2) return -1;
+        int displayId = parseIntOrDefault(parts, 1, -1);
+        return displayId > 0 ? displayId : -1;
+    }
+
     static StreamRequest parseStreamRequest(String cmdLine) {
         String[] parts = splitTokens(cmdLine);
         int displayId = parseIntOrDefault(parts, 1, -1);

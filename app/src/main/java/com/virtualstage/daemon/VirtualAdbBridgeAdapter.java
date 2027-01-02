@@ -27,6 +27,7 @@ final class VirtualAdbBridgeAdapter implements VirtualAdbCommandRouter.BridgeBac
     private final IntSupplier boundDisplayIdGetter;
     private final IntConsumer boundDisplayIdSetter;
     private final Runnable postLaunchReconcile;
+    private final int fixedDisplayId;
 
     VirtualAdbBridgeAdapter(
             Context systemContext,
@@ -39,6 +40,32 @@ final class VirtualAdbBridgeAdapter implements VirtualAdbCommandRouter.BridgeBac
             IntConsumer boundDisplayIdSetter,
             Runnable postLaunchReconcile
     ) {
+        this(
+                systemContext,
+                displayPool,
+                captureService,
+                inputService,
+                taskController,
+                configSupplier,
+                boundDisplayIdGetter,
+                boundDisplayIdSetter,
+                postLaunchReconcile,
+                -1
+        );
+    }
+
+    VirtualAdbBridgeAdapter(
+            Context systemContext,
+            VirtualDisplayPool displayPool,
+            FrameCaptureService captureService,
+            InputInjectionService inputService,
+            TaskMigrationController taskController,
+            Supplier<StageConfig> configSupplier,
+            IntSupplier boundDisplayIdGetter,
+            IntConsumer boundDisplayIdSetter,
+            Runnable postLaunchReconcile,
+            int fixedDisplayId
+    ) {
         this.systemContext = systemContext;
         this.displayPool = displayPool;
         this.captureService = captureService;
@@ -48,10 +75,14 @@ final class VirtualAdbBridgeAdapter implements VirtualAdbCommandRouter.BridgeBac
         this.boundDisplayIdGetter = boundDisplayIdGetter;
         this.boundDisplayIdSetter = boundDisplayIdSetter;
         this.postLaunchReconcile = postLaunchReconcile;
+        this.fixedDisplayId = fixedDisplayId;
     }
 
     @Override
     public int ensureBridgeDisplay() {
+        if (fixedDisplayId > 0) {
+            return displayPool.hasActiveSlot(fixedDisplayId) ? fixedDisplayId : -1;
+        }
         StageConfig cfg = configSupplier.get();
         int pref = boundDisplayIdGetter.getAsInt();
         int id = displayPool.ensureBridgeVirtualDisplay(

@@ -202,4 +202,24 @@ class DaemonCommandParserTest {
         assertNull(DaemonCommandParser.parseInputText("INPUT_TEXT 5 $encTooLong"))
         assertNull(DaemonCommandParser.parseInputText("INPUT_TEXT 5 !!!bad_base64!!!"))
     }
+
+    @Test
+    fun parseAdbBindAndUnbind_validAndInvalid() {
+        val bAuto = DaemonCommandParser.parseAdbBind("ADB_BIND 12")!!
+        assertEquals(12, bAuto.displayId)
+        assertEquals(0, bAuto.port)
+
+        val bPort = DaemonCommandParser.parseAdbBind("ADB_BIND 12 5560")!!
+        assertEquals(12, bPort.displayId)
+        assertEquals(5560, bPort.port)
+
+        assertNull(DaemonCommandParser.parseAdbBind("ADB_BIND"))
+        assertNull(DaemonCommandParser.parseAdbBind("ADB_BIND 0"))
+        assertNull(DaemonCommandParser.parseAdbBind("ADB_BIND 12 80"))
+        assertNull(DaemonCommandParser.parseAdbBind("ADB_BIND 12 70000"))
+
+        assertEquals(12, DaemonCommandParser.parseAdbUnbindDisplayId("ADB_UNBIND 12"))
+        assertEquals(-1, DaemonCommandParser.parseAdbUnbindDisplayId("ADB_UNBIND"))
+        assertEquals(-1, DaemonCommandParser.parseAdbUnbindDisplayId("ADB_UNBIND 0"))
+    }
 }

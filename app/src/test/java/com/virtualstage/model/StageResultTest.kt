@@ -99,4 +99,40 @@ class StageResultTest {
 
         assertNull(StageResultParser.parseSaveConfigAck(null).getOrNull())
     }
+
+    @Test
+    fun parseAdbBindAndUnbindAndStatusBindings() {
+        val raw = """
+            {
+              "ok": true,
+              "bound": true,
+              "boundDisplayId": 12,
+              "boundPort": 5557,
+              "adbBridge": {
+                "running": true,
+                "port": 5556,
+                "bindings": [
+                  {"displayId": 12, "port": 5557, "bindHost": "127.0.0.1", "allowLan": false, "activeClients": 1, "primary": false, "packageName": "com.demo"}
+                ]
+              }
+            }
+        """.trimIndent()
+        val bindRes = StageResultParser.parseAdbBindResult(raw).getOrNull()!!
+        assertTrue(bindRes.ok)
+        assertEquals(12, bindRes.displayId)
+        assertEquals(5557, bindRes.port)
+        assertEquals(1, bindRes.status.adbBridge.bindings.size)
+        val b = bindRes.status.adbBridge.bindings.single()
+        assertEquals(12, b.displayId)
+        assertEquals(5557, b.port)
+        assertEquals("com.demo", b.packageName)
+        assertEquals(1, b.activeClients)
+        assertFalse(b.primary)
+
+        val unbindRes = StageResultParser.parseAdbUnbindResult(
+            """{"ok":true,"unbound":true,"unboundDisplayId":12}"""
+        ).getOrNull()!!
+        assertTrue(unbindRes.ok)
+        assertEquals(12, unbindRes.displayId)
+    }
 }

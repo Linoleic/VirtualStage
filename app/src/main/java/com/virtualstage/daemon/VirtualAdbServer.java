@@ -41,16 +41,9 @@ final class VirtualAdbServer {
 
     private final VirtualAdbCommandRouter.BridgeBackend backend;
     private final VirtualAdbCommandRouter router;
-    private final ExecutorService clientExecutor = Executors.newCachedThreadPool(r -> {
-        Thread t = new Thread(r, "VirtualStage-VirtualAdbClient");
-        t.setDaemon(true);
-        return t;
-    });
-    private final ExecutorService streamExecutor = Executors.newCachedThreadPool(r -> {
-        Thread t = new Thread(r, "VirtualStage-VirtualAdbStream");
-        t.setDaemon(true);
-        return t;
-    });
+    private final ExecutorService clientExecutor;
+    private final ExecutorService streamExecutor;
+    private final boolean ownsExecutors;
     private final Set<Socket> activeSockets = ConcurrentHashMap.newKeySet();
     private final AtomicInteger activeClients = new AtomicInteger(0);
     private final Runnable onBridgeDisabled;
@@ -65,9 +58,34 @@ final class VirtualAdbServer {
     private volatile String lastError = "";
 
     VirtualAdbServer(VirtualAdbCommandRouter.BridgeBackend backend, Runnable onBridgeDisabled) {
+        this(backend, onBridgeDisabled, null, null);
+    }
+
+    VirtualAdbServer(
+            VirtualAdbCommandRouter.BridgeBackend backend,
+            Runnable onBridgeDisabled,
+            ExecutorService sharedClientExecutor,
+            ExecutorService sharedStreamExecutor
+    ) {
         this.backend = backend;
         this.router = new VirtualAdbCommandRouter(backend);
         this.onBridgeDisabled = onBridgeDisabled;
+        boolean owns = (sharedClientExecutor == null || sharedStreamExecutor == null);
+        this.ownsExecutors = owns;
+        this.clientExecutor = sharedClientExecutor != null
+                ? sharedClientExecutor
+                : Executors.newCachedThreadPool(r -> {
+                    Thread t = new Thread(r, "VirtualStage-VirtualAdbClient");
+                    t.setDaemon(true);
+                    return t;
+                });
+        this.streamExecutor = sharedStreamExecutor != null
+                ? sharedStreamExecutor
+                : Executors.newCachedThreadPool(r -> {
+                    Thread t = new Thread(r, "VirtualStage-VirtualAdbStream");
+                    t.setDaemon(true);
+                    return t;
+                });
     }
 
     int getBoundDisplayId() {
@@ -112,10 +130,22 @@ final class VirtualAdbServer {
         }
     }
 
+    synchronized boolean startFixed(int targetPort, boolean targetAllowLan, int fixedDisplayId) {
+        stopInternal();
+        this.boundDisplayId = fixedDisplayId;
+        startInternal(targetPort, targetAllowLan);
+        if (!running) {
+            this.boundDisplayId = -1;
+        }
+        return running;
+    }
+
     synchronized void shutdown() {
         stopInternal();
-        clientExecutor.shutdownNow();
-        streamExecutor.shutdownNow();
+        if (ownsExecutors) {
+            clientExecutor.shutdownNow();
+            streamExecutor.shutdownNow();
+        }
     }
 
     private void startInternal(int targetPort, boolean targetAllowLan) {
@@ -188,6 +218,22 @@ final class VirtualAdbServer {
         return running;
     }
 
+    int getActiveClients() {
+        return activeClients.get();
+    }
+
+    String getBindHost() {
+        return bindHost;
+    }
+
+    boolean isAllowLan() {
+        return allowLan;
+    }
+
+    String getLastError() {
+        return lastError != null ? lastError : "";
+    }
+
     JSONObject buildStatusJson() {
         JSONObject obj = new JSONObject();
         try {
@@ -204,7 +250,7 @@ final class VirtualAdbServer {
         return obj;
     }
 
-    private static String findBestLanIpv4() {
+    static String findBestLanIpv4() {
         try {
             Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
             if (ifaces == null) return "";

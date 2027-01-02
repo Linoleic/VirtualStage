@@ -47,6 +47,36 @@ data class StagedTaskInfo(
     val metrics: TaskResourceMetrics = TaskResourceMetrics()
 )
 
+data class AdbBridgeBinding(
+    val displayId: Int,
+    val port: Int,
+    val bindHost: String = "127.0.0.1",
+    val allowLan: Boolean = false,
+    val activeClients: Int = 0,
+    val primary: Boolean = false,
+    val packageName: String = "",
+    val error: String = ""
+) {
+    companion object {
+        fun fromJson(obj: JSONObject?): AdbBridgeBinding? {
+            if (obj == null) return null
+            val did = obj.optInt("displayId", -1)
+            val port = obj.optInt("port", -1)
+            if (did <= 0 || port <= 0) return null
+            return AdbBridgeBinding(
+                displayId = did,
+                port = port,
+                bindHost = obj.optString("bindHost", "127.0.0.1"),
+                allowLan = obj.optBoolean("allowLan", false),
+                activeClients = obj.optInt("activeClients", 0).coerceAtLeast(0),
+                primary = obj.optBoolean("primary", false),
+                packageName = obj.optString("packageName", ""),
+                error = obj.optString("error", "")
+            )
+        }
+    }
+}
+
 data class AdbBridgeStatus(
     val running: Boolean = false,
     val bindHost: String = "127.0.0.1",
@@ -55,11 +85,19 @@ data class AdbBridgeStatus(
     val allowLan: Boolean = false,
     val boundDisplayId: Int = -1,
     val activeClients: Int = 0,
-    val error: String = ""
+    val error: String = "",
+    val bindings: List<AdbBridgeBinding> = emptyList()
 ) {
     companion object {
         fun fromJson(obj: JSONObject?): AdbBridgeStatus {
             if (obj == null) return AdbBridgeStatus()
+            val bindingsList = mutableListOf<AdbBridgeBinding>()
+            val arr = obj.optJSONArray("bindings")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    AdbBridgeBinding.fromJson(arr.optJSONObject(i))?.let { bindingsList.add(it) }
+                }
+            }
             return AdbBridgeStatus(
                 running = obj.optBoolean("running", false),
                 bindHost = obj.optString("bindHost", "127.0.0.1"),
@@ -68,7 +106,8 @@ data class AdbBridgeStatus(
                 allowLan = obj.optBoolean("allowLan", false),
                 boundDisplayId = obj.optInt("boundDisplayId", -1),
                 activeClients = obj.optInt("activeClients", 0).coerceAtLeast(0),
-                error = obj.optString("error", "")
+                error = obj.optString("error", ""),
+                bindings = bindingsList
             )
         }
     }

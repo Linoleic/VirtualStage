@@ -36,6 +36,14 @@ data class SaveConfigDaemonAck(
     val globalPersisted: Boolean
 )
 
+data class AdbBindOutcome(
+    val status: DaemonStatus,
+    val ok: Boolean,
+    val displayId: Int,
+    val port: Int,
+    val operationError: String = ""
+)
+
 object StageResultParser {
 
     private fun parseJsonEnvelope(raw: String?): StageResult<JSONObject> {
@@ -167,6 +175,36 @@ object StageResultParser {
                         globalPersisted = globalPersisted
                     )
                 )
+            }
+            is StageResult.Failure -> env
+            StageResult.Timeout -> StageResult.Timeout
+            StageResult.Disconnected -> StageResult.Disconnected
+        }
+
+    fun parseAdbBindResult(raw: String?): StageResult<AdbBindOutcome> =
+        when (val env = parseJsonEnvelope(raw)) {
+            is StageResult.Success -> {
+                val obj = env.value
+                val status = DaemonStatus.fromJson(raw)
+                val bound = obj.optBoolean("bound", false)
+                val did = obj.optInt("boundDisplayId", -1)
+                val port = obj.optInt("boundPort", -1)
+                val opErr = obj.optString("operationError", "")
+                StageResult.Success(AdbBindOutcome(status, bound, did, port, opErr))
+            }
+            is StageResult.Failure -> env
+            StageResult.Timeout -> StageResult.Timeout
+            StageResult.Disconnected -> StageResult.Disconnected
+        }
+
+    fun parseAdbUnbindResult(raw: String?): StageResult<AdbBindOutcome> =
+        when (val env = parseJsonEnvelope(raw)) {
+            is StageResult.Success -> {
+                val obj = env.value
+                val status = DaemonStatus.fromJson(raw)
+                val unbound = obj.optBoolean("unbound", false)
+                val did = obj.optInt("unboundDisplayId", -1)
+                StageResult.Success(AdbBindOutcome(status, unbound, did, -1, ""))
             }
             is StageResult.Failure -> env
             StageResult.Timeout -> StageResult.Timeout

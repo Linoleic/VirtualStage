@@ -338,14 +338,15 @@ final class VirtualDisplayPool {
                 }
             }
             for (StageSlot slot : slots.values()) {
-                if (!slot.frameHolder.released && slot.width == safeW && slot.height == safeH && slot.dpi == safeDpi) {
+                if (!slot.frameHolder.released && !slot.pinnedByBridge
+                        && slot.width == safeW && slot.height == safeH && slot.dpi == safeDpi) {
                     slot.pinnedByBridge = true;
                     slot.emptySinceMs = 0L;
                     return slot.displayId;
                 }
             }
             for (StageSlot slot : slots.values()) {
-                if (!slot.frameHolder.released && slot.ownerTaskId > 0) {
+                if (!slot.frameHolder.released && !slot.pinnedByBridge && slot.ownerTaskId > 0) {
                     slot.pinnedByBridge = true;
                     slot.emptySinceMs = 0L;
                     return slot.displayId;
@@ -363,6 +364,38 @@ final class VirtualDisplayPool {
             awaitNewlyCreatedDisplaySettled(newlyCreated);
         }
         return allocatedDisplayId;
+    }
+
+    boolean hasActiveSlot(int displayId) {
+        synchronized (vdLock) {
+            StageSlot slot = slots.get(displayId);
+            return slot != null && !slot.frameHolder.released;
+        }
+    }
+
+    boolean pinBridgeSlot(int displayId) {
+        synchronized (vdLock) {
+            StageSlot slot = slots.get(displayId);
+            if (slot == null || slot.frameHolder.released) {
+                return false;
+            }
+            slot.pinnedByBridge = true;
+            slot.emptySinceMs = 0L;
+            return true;
+        }
+    }
+
+    void unpinBridgeSlot(int displayId) {
+        long now = System.currentTimeMillis();
+        synchronized (vdLock) {
+            StageSlot slot = slots.get(displayId);
+            if (slot != null && slot.pinnedByBridge) {
+                slot.pinnedByBridge = false;
+                if (slot.ownerTaskId <= 0 && slot.emptySinceMs == 0L) {
+                    slot.emptySinceMs = now;
+                }
+            }
+        }
     }
 
     void unpinAllBridgeSlots() {

@@ -435,6 +435,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun bindAdbBridgeDisplay(displayId: Int, port: Int = 0) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val cmd = if (port > 0) "ADB_BIND $displayId $port" else "ADB_BIND $displayId"
+                StageResultParser.parseAdbBindResult(DaemonClient.sendCommand(cmd))
+            }
+            val outcome = result.getOrNull()
+            if (outcome != null && outcome.status.connected) {
+                _uiState.update { it.copy(daemonStatus = outcome.status) }
+            }
+            emitToast(if (outcome?.ok == true) R.string.msg_adb_bind_ok else R.string.msg_adb_bind_failed)
+            refreshAll()
+        }
+    }
+
+    fun unbindAdbBridgeDisplay(displayId: Int) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                StageResultParser.parseAdbUnbindResult(DaemonClient.sendCommand("ADB_UNBIND $displayId"))
+            }
+            val outcome = result.getOrNull()
+            if (outcome != null && outcome.status.connected) {
+                _uiState.update { it.copy(daemonStatus = outcome.status) }
+            }
+            emitToast(if (outcome?.ok == true) R.string.msg_adb_unbind_ok else R.string.msg_adb_unbind_failed)
+            refreshAll()
+        }
+    }
+
     fun clearSessionHistory() {
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) {

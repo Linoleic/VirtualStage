@@ -1,5 +1,8 @@
 package com.virtualstage.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -81,6 +84,7 @@ import com.virtualstage.BuildConfig
 import com.virtualstage.PendingFullscreenPreviewRequest
 import com.virtualstage.R
 import com.virtualstage.model.BackendMode
+import com.virtualstage.model.AdbBridgeBinding
 import com.virtualstage.model.DaemonStatus
 import com.virtualstage.model.RuntimeMode
 import com.virtualstage.model.StageBeacon
@@ -118,6 +122,8 @@ fun ConsoleTab(
     onUnstageAll: () -> Unit,
     onResumeTask: (Int, Int) -> Unit = { _, _ -> },
     onToggleTaskMute: (Int, Boolean) -> Unit,
+    onBindAdbDisplay: (Int) -> Unit = {},
+    onUnbindAdbDisplay: (Int) -> Unit = {},
     onClearSessionHistory: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     pendingFullscreenRequest: PendingFullscreenPreviewRequest? = null,
@@ -275,7 +281,9 @@ fun ConsoleTab(
                         onToggleFloating = launchFloatingForTask,
                         onUnstageTask = { tid -> onUnstageTask(tid, false) },
                         onUnstageAll = onUnstageAll,
-                        onToggleTaskMute = onToggleTaskMute
+                        onToggleTaskMute = onToggleTaskMute,
+                        onBindAdbDisplay = onBindAdbDisplay,
+                        onUnbindAdbDisplay = onUnbindAdbDisplay
                     )
                 }
                 item {
@@ -330,7 +338,9 @@ fun ConsoleTab(
                     onToggleFloating = launchFloatingForTask,
                     onUnstageTask = { tid -> onUnstageTask(tid, false) },
                     onUnstageAll = onUnstageAll,
-                    onToggleTaskMute = onToggleTaskMute
+                    onToggleTaskMute = onToggleTaskMute,
+                    onBindAdbDisplay = onBindAdbDisplay,
+                    onUnbindAdbDisplay = onUnbindAdbDisplay
                 )
             }
             item {
@@ -567,6 +577,12 @@ private fun HeroStatusCard(
                 } else {
                     stringResource(R.string.adb_bridge_vd_lazy, bridge.activeClients)
                 }
+                val extraPorts = bridge.bindings.count { !it.primary }
+                val extraSuffix = if (extraPorts > 0) {
+                    " · ${stringResource(R.string.adb_bridge_extra_ports_suffix, extraPorts)}"
+                } else {
+                    ""
+                }
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.2f),
@@ -583,7 +599,7 @@ private fun HeroStatusCard(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "${stringResource(R.string.console_adb_bridge_badge, endpoint)} · $detail",
+                            text = "${stringResource(R.string.console_adb_bridge_badge, endpoint)} · $detail$extraSuffix",
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -699,7 +715,9 @@ private fun StagedTasksCard(
     onToggleFloating: (StagedTaskInfo, String) -> Unit,
     onUnstageTask: (Int) -> Unit,
     onUnstageAll: () -> Unit,
-    onToggleTaskMute: (Int, Boolean) -> Unit
+    onToggleTaskMute: (Int, Boolean) -> Unit,
+    onBindAdbDisplay: (Int) -> Unit = {},
+    onUnbindAdbDisplay: (Int) -> Unit = {}
 ) {
     val statusPalette = LocalStatusPalette.current
     val chargingLabel = stringResource(R.string.device_charging)
@@ -776,15 +794,22 @@ private fun StagedTasksCard(
                 daemonStatus.stagedTasks.forEachIndexed { idx, task ->
                     if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     val taskLabel = rememberAppMeta(task.packageName).label
+                    val adbBinding = daemonStatus.adbBridge.bindings.firstOrNull { it.displayId == task.displayId }
+                    val adbLanIp = daemonStatus.adbBridge.lanIp
                     StagedTaskRow(
                         task = task,
                         okContainer = statusPalette.okContainer,
                         onOkContainer = statusPalette.onOkContainer,
                         isFloating = floatingDisplayId == task.displayId,
+                        adbBridgeRunning = daemonStatus.adbBridge.running,
+                        adbBinding = adbBinding,
+                        adbLanIp = adbLanIp,
                         onPreview = { onPreviewTask(task) },
                         onToggleFloating = { onToggleFloating(task, taskLabel) },
                         onUnstage = { onUnstageTask(task.taskId) },
-                        onToggleMute = { onToggleTaskMute(task.taskId, !task.metrics.muted) }
+                        onToggleMute = { onToggleTaskMute(task.taskId, !task.metrics.muted) },
+                        onBindAdbDisplay = { onBindAdbDisplay(task.displayId) },
+                        onUnbindAdbDisplay = { onUnbindAdbDisplay(task.displayId) }
                     )
                 }
             }
@@ -799,11 +824,18 @@ private fun StagedTaskRow(
     okContainer: Color,
     onOkContainer: Color,
     isFloating: Boolean,
+    adbBridgeRunning: Boolean = false,
+    adbBinding: AdbBridgeBinding? = null,
+    adbLanIp: String = "",
     onPreview: () -> Unit,
     onToggleFloating: () -> Unit,
     onUnstage: () -> Unit,
-    onToggleMute: () -> Unit
+    onToggleMute: () -> Unit,
+    onBindAdbDisplay: () -> Unit = {},
+    onUnbindAdbDisplay: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val copiedMsg = stringResource(R.string.adb_bridge_copied)
     val meta = rememberAppMeta(task.packageName)
     val metrics = task.metrics
     val liveResourceText = remember(metrics) {
@@ -893,6 +925,26 @@ private fun StagedTaskRow(
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                     )
                 }
+                if (adbBinding != null) {
+                    val host = if (adbBinding.allowLan && adbLanIp.isNotEmpty()) adbLanIp else "127.0.0.1"
+                    val addr = "$host:${adbBinding.port}"
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.clickable {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Virtual ADB", addr))
+                            Toast.makeText(context, copiedMsg, Toast.LENGTH_SHORT).show()
+                        }
+                    ) {
+                        Text(
+                            text = stringResource(R.string.adb_bridge_chip_port, adbBinding.port),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
             }
             StagedTaskThumbnail(
                 displayId = task.displayId,
@@ -955,6 +1007,35 @@ private fun StagedTaskRow(
                         imageVector = Icons.Rounded.PictureInPictureAlt,
                         contentDescription = floatingLabel
                     )
+                }
+            }
+            if (adbBridgeRunning) {
+                val isBound = adbBinding != null
+                val adbLabel = stringResource(
+                    if (isBound) R.string.adb_bridge_action_unbind else R.string.adb_bridge_action_bind
+                )
+                TooltipBox(
+                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                    tooltip = { PlainTooltip { Text(adbLabel) } },
+                    state = rememberTooltipState()
+                ) {
+                    FilledTonalIconButton(
+                        onClick = if (isBound) onUnbindAdbDisplay else onBindAdbDisplay,
+                        modifier = Modifier.size(40.dp),
+                        colors = if (isBound) {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        } else {
+                            IconButtonDefaults.filledTonalIconButtonColors()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Terminal,
+                            contentDescription = adbLabel
+                        )
+                    }
                 }
             }
             val muteLabel = stringResource(

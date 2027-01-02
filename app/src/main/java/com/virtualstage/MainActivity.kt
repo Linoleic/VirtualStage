@@ -399,6 +399,8 @@ private fun VirtualStageScreen(
                             onUnstageAll = vm::unstageAll,
                             onResumeTask = vm::resumeStagedTask,
                             onToggleTaskMute = vm::toggleTaskMute,
+                            onBindAdbDisplay = { did -> vm.bindAdbBridgeDisplay(did) },
+                            onUnbindAdbDisplay = vm::unbindAdbBridgeDisplay,
                             onClearSessionHistory = vm::clearSessionHistory,
                             onOpenDiagnostics = { showDiagnostics = true },
                             pendingFullscreenRequest = pendingFullscreenRequest,
@@ -442,7 +444,8 @@ private fun VirtualStageScreen(
                             onTestBlackout5s = vm::testBlackout5s,
                             onToggleBlackout = vm::toggleBlackout,
                             onRequestShizukuPermission = vm::requestShizukuPermission,
-                            onNotificationPermissionGranted = vm::triggerRefresh
+                            onNotificationPermissionGranted = vm::triggerRefresh,
+                            onUnbindAdbDisplay = vm::unbindAdbBridgeDisplay
                         )
                     }
                 }

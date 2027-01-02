@@ -369,6 +369,18 @@
     <string name="adb_bridge_preset_1080p">1920×1080 Land</string>
     <string name="adb_bridge_preset_custom">Custom</string>
     <string name="console_adb_bridge_badge">ADB Bridge · %1$s</string>
+    <string name="adb_bridge_extra_ports_suffix">+%1$d port(s)</string>
+    <string name="adb_bridge_chip_port">ADB :%1$d</string>
+    <string name="adb_bridge_action_bind">Bind ADB port</string>
+    <string name="adb_bridge_action_unbind">Unbind ADB port</string>
+    <string name="adb_bridge_bindings_title">Active Display Bindings (%1$d)</string>
+    <string name="adb_bridge_binding_primary">Primary</string>
+    <string name="adb_bridge_binding_extra">Dedicated</string>
+    <string name="adb_bridge_binding_clients">%1$d client(s)</string>
+    <string name="msg_adb_bind_ok">Bound virtual display to ADB port</string>
+    <string name="msg_adb_bind_failed">Failed to bind ADB port</string>
+    <string name="msg_adb_unbind_ok">Unbound ADB port</string>
+    <string name="msg_adb_unbind_failed">Failed to unbind ADB port</string>
 
     <string name="rules_section_backend">Backend Mode</string>
     <string name="backend_mode_auto">Auto</string>

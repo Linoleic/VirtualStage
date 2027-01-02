@@ -68,6 +68,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -169,7 +170,8 @@ fun RulesTab(
     onTestBlackout5s: () -> Unit = {},
     onToggleBlackout: () -> Unit = {},
     onRequestShizukuPermission: () -> Unit = {},
-    onNotificationPermissionGranted: () -> Unit = {}
+    onNotificationPermissionGranted: () -> Unit = {},
+    onUnbindAdbDisplay: (Int) -> Unit = {}
 ) {
     var showResetDialog by remember { mutableStateOf(false) }
 
@@ -252,7 +254,8 @@ fun RulesTab(
                     AdbBridgeCard(
                         config = config,
                         status = adbBridgeStatus,
-                        onChange = onChange
+                        onChange = onChange,
+                        onUnbindDisplay = onUnbindAdbDisplay
                     )
                 }
                 item { AppearanceCard() }
@@ -1593,7 +1596,8 @@ private fun ConfigManagementCard(
 private fun AdbBridgeCard(
     config: StageConfig,
     status: AdbBridgeStatus,
-    onChange: (StageConfig) -> Unit
+    onChange: (StageConfig) -> Unit,
+    onUnbindDisplay: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
     var showLanWarnDialog by remember { mutableStateOf(false) }
@@ -1756,6 +1760,66 @@ private fun AdbBridgeCard(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                        }
+                        if (status.bindings.isNotEmpty()) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            Text(
+                                text = stringResource(R.string.adb_bridge_bindings_title, status.bindings.size),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                status.bindings.forEach { binding ->
+                                    val host = if (binding.allowLan && status.lanIp.isNotEmpty()) status.lanIp else "127.0.0.1"
+                                    val addr = "$host:${binding.port}"
+                                    val roleLabel = stringResource(
+                                        if (binding.primary) R.string.adb_bridge_binding_primary else R.string.adb_bridge_binding_extra
+                                    )
+                                    val clientLabel = stringResource(R.string.adb_bridge_binding_clients, binding.activeClients)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "VD #${binding.displayId} · $addr",
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "$roleLabel · $clientLabel" +
+                                                    if (binding.packageName.isNotEmpty()) " · ${binding.packageName}" else "",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(onClick = { copyText("Virtual ADB", addr) }) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ContentCopy,
+                                                contentDescription = stringResource(R.string.adb_bridge_copy_addr),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = { onUnbindDisplay(binding.displayId) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.adb_bridge_action_unbind),
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

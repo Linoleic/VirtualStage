@@ -369,6 +369,18 @@
     <string name="adb_bridge_preset_1080p">1920×1080 横屏</string>
     <string name="adb_bridge_preset_custom">自定义</string>
     <string name="console_adb_bridge_badge">ADB 桥接 · %1$s</string>
+    <string name="adb_bridge_extra_ports_suffix">+%1$d 端口</string>
+    <string name="adb_bridge_chip_port">ADB :%1$d</string>
+    <string name="adb_bridge_action_bind">绑定独立 ADB 端口</string>
+    <string name="adb_bridge_action_unbind">解绑 ADB 端口</string>
+    <string name="adb_bridge_bindings_title">当前多屏端口映射 (%1$d)</string>
+    <string name="adb_bridge_binding_primary">主端口</string>
+    <string name="adb_bridge_binding_extra">独立端口</string>
+    <string name="adb_bridge_binding_clients">%1$d 个连接</string>
+    <string name="msg_adb_bind_ok">已为该虚拟屏绑定独立 ADB 端口</string>
+    <string name="msg_adb_bind_failed">绑定 ADB 端口失败</string>
+    <string name="msg_adb_unbind_ok">已解绑该虚拟屏的 ADB 端口</string>
+    <string name="msg_adb_unbind_failed">解绑 ADB 端口失败</string>
 
     <string name="rules_section_backend">运行模式</string>
     <string name="backend_mode_auto">自动</string>

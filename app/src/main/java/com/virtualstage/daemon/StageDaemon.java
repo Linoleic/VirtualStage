@@ -59,7 +59,7 @@ public final class StageDaemon {
     private final StagedAudioMuteManager muteManager;
     private final StageResourceMonitor resourceMonitor;
     private final TaskMigrationController taskController;
-    private final VirtualAdbServer virtualAdbServer;
+    private final VirtualAdbBridgeManager adbBridgeManager;
     private final DaemonSocketServer socketServer;
     private final StageSafetyPolicy safetyPolicy = new StageSafetyPolicy();
     private final Map<String, Integer> uidCache = new HashMap<>();
@@ -131,27 +131,83 @@ public final class StageDaemon {
                     }
                 }
         );
-        this.virtualAdbServer = new VirtualAdbServer(
-                new VirtualAdbBridgeAdapter(
+        this.adbBridgeManager = new VirtualAdbBridgeManager(createBridgeDisplayOps(ctx));
+        this.socketServer = new DaemonSocketServer(ctx, APP_PACKAGE, running, this::handleClientStream);
+        this.muteManager.recoverStaleMutes(Collections.emptySet());
+        this.socketServer.refreshAppUid();
+        this.adbBridgeManager.reconfigure(readConfig());
+    }
+
+    private VirtualAdbBridgeManager.DisplayOps createBridgeDisplayOps(Context ctx) {
+        Runnable postLaunchReconcile = () -> {
+            reconcileResourceAndMuteState(readConfig(), DeviceBatteryReader.read(systemContext), false, null);
+            syncWakeLock();
+        };
+        return new VirtualAdbBridgeManager.DisplayOps() {
+            @Override
+            public VirtualAdbCommandRouter.BridgeBackend createPrimaryBackend(
+                    java.util.function.IntSupplier boundDisplayIdGetter,
+                    java.util.function.IntConsumer boundDisplayIdSetter
+            ) {
+                return new VirtualAdbBridgeAdapter(
                         ctx,
                         displayPool,
                         captureService,
                         inputService,
                         taskController,
-                        this::readConfig,
-                        () -> StageDaemon.this.virtualAdbServer.getBoundDisplayId(),
-                        id -> StageDaemon.this.virtualAdbServer.setBoundDisplayId(id),
-                        () -> {
-                            reconcileResourceAndMuteState(readConfig(), DeviceBatteryReader.read(systemContext), false, null);
-                            syncWakeLock();
-                        }
-                ),
-                displayPool::unpinAllBridgeSlots
-        );
-        this.socketServer = new DaemonSocketServer(ctx, APP_PACKAGE, running, this::handleClientStream);
-        this.muteManager.recoverStaleMutes(Collections.emptySet());
-        this.socketServer.refreshAppUid();
-        this.virtualAdbServer.reconfigure(readConfig());
+                        StageDaemon.this::readConfig,
+                        boundDisplayIdGetter,
+                        boundDisplayIdSetter,
+                        postLaunchReconcile
+                );
+            }
+
+            @Override
+            public VirtualAdbCommandRouter.BridgeBackend createFixedDisplayBackend(int displayId) {
+                return new VirtualAdbBridgeAdapter(
+                        ctx,
+                        displayPool,
+                        captureService,
+                        inputService,
+                        taskController,
+                        StageDaemon.this::readConfig,
+                        () -> displayId,
+                        ignored -> {},
+                        postLaunchReconcile,
+                        displayId
+                );
+            }
+
+            @Override
+            public boolean pinDisplay(int displayId) {
+                return displayPool.pinBridgeSlot(displayId);
+            }
+
+            @Override
+            public void unpinDisplay(int displayId) {
+                displayPool.unpinBridgeSlot(displayId);
+            }
+
+            @Override
+            public void unpinAllDisplays() {
+                displayPool.unpinAllBridgeSlots();
+            }
+
+            @Override
+            public boolean isDisplayAlive(int displayId) {
+                return displayPool.hasActiveSlot(displayId);
+            }
+
+            @Override
+            public String getDisplayPackageName(int displayId) {
+                try {
+                    List<TaskSummary> tasks = taskController.queryTasksOnDisplay(displayId);
+                    return tasks.isEmpty() ? "" : tasks.get(0).packageName;
+                } catch (Throwable ignored) {
+                    return "";
+                }
+            }
+        };
     }
 
     public static void main(String[] args) throws Exception {
@@ -195,7 +251,7 @@ public final class StageDaemon {
                     Thread.sleep(5000L);
                     if (!running.get()) break;
                     StageConfig cfg = readConfig();
-                    virtualAdbServer.retryIfNeeded(cfg);
+                    adbBridgeManager.retryIfNeeded(cfg);
                     StageResourceMonitor.DeviceBatteryInfo bat = DeviceBatteryReader.read(systemContext);
                     int pct = bat.percent;
                     if (pct >= 0 && cfg.getMinBatteryPercent() > 0 && pct <= cfg.getMinBatteryPercent()) {
@@ -377,7 +433,7 @@ public final class StageDaemon {
                     settingsBridge.updateConfigCache(cfg, payload);
                     boolean globalPersisted = settingsBridge.writeGlobalConfigViaCli(payload, 2000L);
                     reconcileResourceAndMuteState(cfg, DeviceBatteryReader.read(systemContext), false, null);
-                    virtualAdbServer.reconfigure(cfg);
+                    adbBridgeManager.reconfigure(cfg);
                     return buildStatusJson()
                             .put("daemonApplied", true)
                             .put("globalPersisted", globalPersisted)
@@ -393,8 +449,28 @@ public final class StageDaemon {
                         cfg = settingsBridge.readConfig(true);
                     }
                     reconcileResourceAndMuteState(cfg, DeviceBatteryReader.read(systemContext), false, null);
-                    virtualAdbServer.reconfigure(cfg);
+                    adbBridgeManager.reconfigure(cfg);
                     return buildStatusJson().toString();
+                }
+                case "ADB_BIND": {
+                    DaemonCommandParser.AdbBindRequest req = DaemonCommandParser.parseAdbBind(cmdLine);
+                    if (req == null) return errorJson("invalid ADB_BIND args");
+                    VirtualAdbBridgeManager.BindResult res = adbBridgeManager.bindDisplay(req.displayId, req.port, readConfig());
+                    return buildStatusJson()
+                            .put("bound", res.ok)
+                            .put("boundDisplayId", res.displayId)
+                            .put("boundPort", res.port)
+                            .put("operationError", res.error)
+                            .toString();
+                }
+                case "ADB_UNBIND": {
+                    int did = DaemonCommandParser.parseAdbUnbindDisplayId(cmdLine);
+                    if (did <= 0) return errorJson("invalid ADB_UNBIND args");
+                    boolean unbound = adbBridgeManager.unbindDisplay(did);
+                    return buildStatusJson()
+                            .put("unbound", unbound)
+                            .put("unboundDisplayId", did)
+                            .toString();
                 }
                 case "BLACKOUT": {
                     String mode = parts.length >= 2 ? parts[1].toLowerCase() : "toggle";
@@ -465,7 +541,7 @@ public final class StageDaemon {
     }
 
     private void performTeardown() {
-        virtualAdbServer.shutdown();
+        adbBridgeManager.shutdown();
         directSurfaceBridge.releaseAll();
         displayPool.unpinAllBridgeSlots();
         taskController.unstageAllTasks("shutdown", true);
@@ -707,6 +783,7 @@ public final class StageDaemon {
 
     private JSONObject buildStatusJson() throws Exception {
         displayPool.reapDeadSlots(taskController.asTaskQuery());
+        adbBridgeManager.pruneDeadDisplayBindings();
         StageConfig cfg = readConfig();
         StageResourceMonitor.DeviceBatteryInfo bat = DeviceBatteryReader.read(systemContext);
         List<VirtualDisplayPool.StageSlot> activeSlots = displayPool.snapshotSlots();
@@ -750,7 +827,7 @@ public final class StageDaemon {
                 .put("inputBackend", inputService.getBackendName())
                 .put("stagedTasks", toJsonArray(staged, true))
                 .put("display0Tasks", toJsonArray(d0Stageable, false))
-                .put("adbBridge", virtualAdbServer.buildStatusJson());
+                .put("adbBridge", adbBridgeManager.buildStatusJson());
         if (Float.isFinite(bat.tempC)) {
             root.put("batteryTempC", bat.tempC);
         }
