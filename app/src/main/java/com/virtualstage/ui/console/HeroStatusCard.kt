@@ -1,7 +1,12 @@
 package com.virtualstage.ui.console
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Terminal
@@ -259,31 +265,69 @@ internal fun HeroStatusCard(
                     stringResource(R.string.adb_bridge_vd_lazy, bridge.activeClients)
                 }
                 val extraPorts = bridge.bindings.count { !it.primary }
-                val extraSuffix = if (extraPorts > 0) {
-                    " · ${stringResource(R.string.adb_bridge_extra_ports_suffix, extraPorts)}"
-                } else {
-                    ""
-                }
+                val copiedMsg = stringResource(R.string.adb_bridge_copied)
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.2f),
-                    contentColor = contentColor
+                    contentColor = contentColor,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Virtual ADB", endpoint))
+                            Toast.makeText(context, copiedMsg, Toast.LENGTH_SHORT).show()
+                        }
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Terminal,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Terminal,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.console_adb_bridge_badge, endpoint),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (extraPorts > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = contentColor.copy(alpha = 0.14f),
+                                    contentColor = contentColor
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.adb_bridge_extra_ports_suffix, extraPorts),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = stringResource(R.string.adb_bridge_copy_addr),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                         Text(
-                            text = "${stringResource(R.string.console_adb_bridge_badge, endpoint)} · $detail$extraSuffix",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = detail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = contentColor.copy(alpha = 0.8f),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 22.dp)
                         )
                     }
                 }

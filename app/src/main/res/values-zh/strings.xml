@@ -420,6 +420,8 @@
 
     <string name="action_batch_stage">批量挂起</string>
     <string name="action_batch_stage_preset">一键挂起预设 (%1$d)</string>
+    <string name="action_batch_stage_remaining">挂起剩余预设 (%1$d/%2$d)</string>
+    <string name="action_batch_stage_all_running">预设已全部挂起 (%1$d)</string>
     <string name="action_batch_stage_edit_cd">配置批量挂起预设</string>
     <string name="batch_stage_dialog_title">批量挂起应用</string>
     <string name="batch_stage_save_preset">记住为一键挂起预设</string>

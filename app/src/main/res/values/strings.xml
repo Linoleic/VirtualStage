@@ -420,6 +420,8 @@
 
     <string name="action_batch_stage">Batch Stage</string>
     <string name="action_batch_stage_preset">One-Tap Stage (%1$d)</string>
+    <string name="action_batch_stage_remaining">Stage remaining (%1$d/%2$d)</string>
+    <string name="action_batch_stage_all_running">All preset apps staged (%1$d)</string>
     <string name="action_batch_stage_edit_cd">Configure batch stage preset</string>
     <string name="batch_stage_dialog_title">Batch Stage Apps</string>
     <string name="batch_stage_save_preset">Remember as one-tap preset</string>

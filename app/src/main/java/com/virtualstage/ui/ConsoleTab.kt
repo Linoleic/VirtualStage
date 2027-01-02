@@ -95,6 +95,9 @@ fun ConsoleTab(
     val stagedPackages = remember(daemonStatus.stagedTasks) {
         daemonStatus.stagedTasks.map { it.packageName }.toSet()
     }
+    val batchPresetPendingCount = remember(automationConfig.batchStagePackages, stagedPackages) {
+        automationConfig.batchStagePackages.count { it !in stagedPackages }
+    }
 
     LaunchedEffect(pendingFullscreenRequest?.requestId) {
         val req = pendingFullscreenRequest ?: return@LaunchedEffect
@@ -245,6 +248,15 @@ fun ConsoleTab(
                         onOpenDiagnostics = onOpenDiagnostics
                     )
                 }
+                if (sessionHistory.isNotEmpty()) {
+                    item {
+                        SessionHistoryCard(
+                            records = sessionHistory,
+                            onViewAll = { showHistoryDialog = true },
+                            onRequestClear = { showClearHistoryConfirm = true }
+                        )
+                    }
+                }
             }
             LazyColumn(
                 modifier = Modifier.weight(1f),
@@ -256,6 +268,7 @@ fun ConsoleTab(
                         daemonStatus = daemonStatus,
                         floatingDisplayId = floatingDisplayId,
                         batchPresetCount = automationConfig.batchStagePackages.size,
+                        batchPresetPendingCount = batchPresetPendingCount,
                         canShowBatchStage = canShowBatchStage,
                         isBatchStaging = isBatchStaging,
                         onQuickBatchStage = { onBatchStage(automationConfig.batchStagePackages, false) },
@@ -277,15 +290,6 @@ fun ConsoleTab(
                         whitelist = config.whitelistPackages,
                         onStageTask = onStageTask
                     )
-                }
-                if (sessionHistory.isNotEmpty()) {
-                    item {
-                        SessionHistoryCard(
-                            records = sessionHistory,
-                            onViewAll = { showHistoryDialog = true },
-                            onRequestClear = { showClearHistoryConfirm = true }
-                        )
-                    }
                 }
             }
         }
@@ -318,6 +322,7 @@ fun ConsoleTab(
                     daemonStatus = daemonStatus,
                     floatingDisplayId = floatingDisplayId,
                     batchPresetCount = automationConfig.batchStagePackages.size,
+                    batchPresetPendingCount = batchPresetPendingCount,
                     canShowBatchStage = canShowBatchStage,
                     isBatchStaging = isBatchStaging,
                     onQuickBatchStage = { onBatchStage(automationConfig.batchStagePackages, false) },

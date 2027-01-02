@@ -648,26 +648,15 @@ private fun AppPolicyDialog(
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        FilterChip(
-                            selected = matchMainOverride == null,
-                            onClick = { matchMainOverride = null },
-                            label = { Text(stringResource(R.string.policy_follow_global)) }
-                        )
-                        FilterChip(
-                            selected = matchMainOverride == true,
-                            onClick = { matchMainOverride = true },
-                            label = { Text(stringResource(R.string.policy_display_match_main)) }
-                        )
-                        FilterChip(
-                            selected = matchMainOverride == false,
-                            onClick = { matchMainOverride = false },
-                            label = { Text(stringResource(R.string.policy_display_custom)) }
-                        )
-                    }
+                    ExpressiveChoiceButtonGroup(
+                        options = listOf(
+                            null to stringResource(R.string.policy_follow_global),
+                            true to stringResource(R.string.policy_display_match_main),
+                            false to stringResource(R.string.policy_display_custom)
+                        ),
+                        selected = matchMainOverride,
+                        onSelect = { matchMainOverride = it }
+                    )
                     if (matchMainOverride == false) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -732,28 +721,21 @@ private fun AppPolicyDialog(
                         )
                     }
                     if (adbAutoBind) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            FilterChip(
-                                selected = !adbUseFixedPort,
-                                onClick = { adbUseFixedPort = false },
-                                label = { Text(stringResource(R.string.policy_adb_port_auto)) }
-                            )
-                            FilterChip(
-                                selected = adbUseFixedPort,
-                                onClick = {
-                                    adbUseFixedPort = true
-                                    if (adbPortText.isBlank()) {
-                                        adbPortText = (globalConfig.adbBridgePort + 1)
-                                            .coerceIn(StageConfig.MIN_ADB_BRIDGE_PORT, StageConfig.MAX_ADB_BRIDGE_PORT)
-                                            .toString()
-                                    }
-                                },
-                                label = { Text(stringResource(R.string.policy_adb_port_fixed)) }
-                            )
-                        }
+                        ExpressiveChoiceButtonGroup(
+                            options = listOf(
+                                false to stringResource(R.string.policy_adb_port_auto),
+                                true to stringResource(R.string.policy_adb_port_fixed)
+                            ),
+                            selected = adbUseFixedPort,
+                            onSelect = { fixed ->
+                                adbUseFixedPort = fixed
+                                if (fixed && adbPortText.isBlank()) {
+                                    adbPortText = (globalConfig.adbBridgePort + 1)
+                                        .coerceIn(StageConfig.MIN_ADB_BRIDGE_PORT, StageConfig.MAX_ADB_BRIDGE_PORT)
+                                        .toString()
+                                }
+                            }
+                        )
                         if (adbUseFixedPort) {
                             val errorText = when {
                                 adbPortRangeInvalid -> stringResource(R.string.adb_bridge_port_invalid)
@@ -850,7 +832,6 @@ private fun AppPolicyDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PolicyTriStateRow(
     title: String,
@@ -865,28 +846,15 @@ private fun PolicyTriStateRow(
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.alpha(if (enabled) 1f else 0.55f)
         )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            FilterChip(
-                selected = value == null,
-                enabled = enabled,
-                onClick = { onChange(null) },
-                label = { Text(stringResource(R.string.policy_follow_global)) }
-            )
-            FilterChip(
-                selected = value == true,
-                enabled = enabled,
-                onClick = { onChange(true) },
-                label = { Text(stringResource(R.string.policy_force_on)) }
-            )
-            FilterChip(
-                selected = value == false,
-                enabled = enabled,
-                onClick = { onChange(false) },
-                label = { Text(stringResource(R.string.policy_force_off)) }
-            )
-        }
+        ExpressiveChoiceButtonGroup(
+            options = listOf(
+                null to stringResource(R.string.policy_follow_global),
+                true to stringResource(R.string.policy_force_on),
+                false to stringResource(R.string.policy_force_off)
+            ),
+            selected = value,
+            enabled = enabled,
+            onSelect = onChange
+        )
     }
 }

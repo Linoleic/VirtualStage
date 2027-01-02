@@ -38,9 +38,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,6 +67,7 @@ import com.virtualstage.R
 import com.virtualstage.model.AppAutomationConfig
 import com.virtualstage.model.ConfigBackupCodec
 import com.virtualstage.model.StageConfig
+import com.virtualstage.ui.ExpressiveChoiceButtonGroup
 import com.virtualstage.ui.theme.ThemeSettings
 import com.virtualstage.util.AppLocaleHelper
 import com.virtualstage.util.UpdateChecker
@@ -115,23 +113,12 @@ internal fun AppearanceCard() {
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.Medium
         )
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            themeOptions.forEachIndexed { index, (value, labelRes) ->
-                SegmentedButton(
-                    selected = themeMode == value,
-                    onClick = { ThemeSettings.setMode(context, value) },
-                    shape = SegmentedButtonDefaults.itemShape(index = index, count = themeOptions.size),
-                    label = {
-                        Text(
-                            text = stringResource(labelRes),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                )
-            }
-        }
+        val themeLabelled = themeOptions.map { (value, labelRes) -> value to stringResource(labelRes) }
+        ExpressiveChoiceButtonGroup(
+            options = themeLabelled,
+            selected = themeMode,
+            onSelect = { ThemeSettings.setMode(context, it) }
+        )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             SettingsDivider()
@@ -149,31 +136,20 @@ internal fun AppearanceCard() {
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.Medium
         )
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            languageOptions.forEachIndexed { index, (tag, labelRes) ->
-                SegmentedButton(
-                    selected = languageTag == tag,
-                    onClick = {
-                        if (languageTag != tag) {
-                            ThemeSettings.setLanguageTag(context, tag)
-                            AppLocaleHelper.applyLanguage(context, tag)
-                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                                (context as? Activity)?.recreate()
-                            }
-                        }
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(index = index, count = languageOptions.size),
-                    label = {
-                        Text(
-                            text = stringResource(labelRes),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
+        val languageLabelled = languageOptions.map { (tag, labelRes) -> tag to stringResource(labelRes) }
+        ExpressiveChoiceButtonGroup(
+            options = languageLabelled,
+            selected = languageTag,
+            onSelect = { tag ->
+                if (languageTag != tag) {
+                    ThemeSettings.setLanguageTag(context, tag)
+                    AppLocaleHelper.applyLanguage(context, tag)
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                        (context as? Activity)?.recreate()
                     }
-                )
+                }
             }
-        }
+        )
     }
 }
 

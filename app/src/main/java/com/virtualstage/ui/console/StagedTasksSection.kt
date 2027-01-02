@@ -18,6 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Terminal
@@ -68,6 +70,7 @@ internal fun StagedTasksCard(
     daemonStatus: DaemonStatus,
     floatingDisplayId: Int?,
     batchPresetCount: Int = 0,
+    batchPresetPendingCount: Int = batchPresetCount,
     canShowBatchStage: Boolean = false,
     isBatchStaging: Boolean = false,
     onQuickBatchStage: () -> Unit = {},
@@ -130,24 +133,29 @@ internal fun StagedTasksCard(
             }
 
             if (daemonStatus.connected && canShowBatchStage) {
+                val allPresetStaged = batchPresetCount > 0 && batchPresetPendingCount == 0
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilledTonalButton(
-                        enabled = !isBatchStaging,
+                        enabled = !isBatchStaging && !allPresetStaged,
                         onClick = if (batchPresetCount > 0) onQuickBatchStage else onOpenBatchStageDialog,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        if (isBatchStaging) {
-                            CircularProgressIndicator(
+                        when {
+                            isBatchStaging -> CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp
                             )
-                        } else {
-                            Icon(
+                            allPresetStaged -> Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            else -> Icon(
                                 imageVector = Icons.Rounded.RocketLaunch,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
@@ -155,10 +163,12 @@ internal fun StagedTasksCard(
                         }
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (batchPresetCount > 0) {
-                                stringResource(R.string.action_batch_stage_preset, batchPresetCount)
-                            } else {
-                                stringResource(R.string.action_batch_stage)
+                            text = when {
+                                allPresetStaged -> stringResource(R.string.action_batch_stage_all_running, batchPresetCount)
+                                batchPresetCount > 0 && batchPresetPendingCount < batchPresetCount ->
+                                    stringResource(R.string.action_batch_stage_remaining, batchPresetPendingCount, batchPresetCount)
+                                batchPresetCount > 0 -> stringResource(R.string.action_batch_stage_preset, batchPresetCount)
+                                else -> stringResource(R.string.action_batch_stage)
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -341,18 +351,28 @@ private fun StagedTaskRow(
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.clickable {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                             cm?.setPrimaryClip(ClipData.newPlainText("Virtual ADB", addr))
                             Toast.makeText(context, copiedMsg, Toast.LENGTH_SHORT).show()
                         }
                     ) {
-                        Text(
-                            text = stringResource(R.string.adb_bridge_chip_port, adbBinding.port),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.adb_bridge_chip_port, adbBinding.port),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace)
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = stringResource(R.string.adb_bridge_copy_addr),
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -410,7 +430,10 @@ private fun StagedTaskRow(
                             contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     } else {
-                        IconButtonDefaults.filledTonalIconButtonColors()
+                        IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 ) {
                     Icon(
@@ -434,11 +457,14 @@ private fun StagedTaskRow(
                         modifier = Modifier.size(40.dp),
                         colors = if (isBound) {
                             IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         } else {
-                            IconButtonDefaults.filledTonalIconButtonColors()
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     ) {
                         Icon(
@@ -458,7 +484,18 @@ private fun StagedTaskRow(
             ) {
                 FilledTonalIconButton(
                     onClick = onToggleMute,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(40.dp),
+                    colors = if (metrics.muted) {
+                        IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    } else {
+                        IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 ) {
                     Icon(
                         imageVector = if (metrics.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,

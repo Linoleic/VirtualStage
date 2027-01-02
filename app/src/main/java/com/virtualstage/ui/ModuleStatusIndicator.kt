@@ -2,6 +2,8 @@ package com.virtualstage.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -203,7 +205,7 @@ internal fun ModuleStatusButton(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun ModuleDiagnosticsOverlay(
     state: MainUiState,
@@ -288,45 +290,64 @@ internal fun ModuleDiagnosticsOverlay(
                     }
                 }
                 item {
-                    if (beacon == null) {
-                        Text(
-                            text = stringResource(R.string.diag_sys_waiting),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    } else {
-                        Text(
-                            text = "SysServer pid=${beacon.systemPid} | build=${beacon.buildId} | hash=${beacon.hookHash.ifEmpty { "-" }} | stage=${beacon.stage}\n" +
-                                "powerKey=${beacon.powerKeyHooked} sleep=${beacon.goToSleepHooked} freezer=${beacon.freezerHooked} dispCtrl=${beacon.displayControlReady} audioFocus=${beacon.audioFocusHooked}\n" +
-                                "oemHooks=${beacon.oemHooksCount} lockHooks=${beacon.lockScreenHooksCount} blackout=${beacon.blackoutActive} staged=${beacon.stagedCount}",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (beacon == null) {
+                            Text(
+                                text = stringResource(R.string.diag_sys_waiting),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        } else {
+                            Text(
+                                text = "SysServer pid=${beacon.systemPid} | build=${beacon.buildId} | hash=${beacon.hookHash.ifEmpty { "-" }} | stage=${beacon.stage}\n" +
+                                    "powerKey=${beacon.powerKeyHooked} sleep=${beacon.goToSleepHooked} freezer=${beacon.freezerHooked} dispCtrl=${beacon.displayControlReady} audioFocus=${beacon.audioFocusHooked}\n" +
+                                    "oemHooks=${beacon.oemHooksCount} lockHooks=${beacon.lockScreenHooksCount} blackout=${beacon.blackoutActive} staged=${beacon.stagedCount}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
                     }
                 }
                 item {
                     val vdLabel = if (daemonStatus.vdIds.isEmpty()) "-" else daemonStatus.vdIds.joinToString(",")
                     val modeLabel = daemonStatus.mode.ifEmpty { state.activeRuntimeMode.name.lowercase() }
-                    Text(
-                        text = "Mode: $modeLabel | Shizuku=${if (state.shizukuAvailable) "alive(auth=${state.shizukuPermissionGranted},bound=${state.shizukuBound})" else "off"}\n" +
-                            "Daemon: ${if (daemonStatus.connected) "UP (pid=${daemonStatus.pid}, uid=${daemonStatus.uid})" else "DOWN"} | VDs=${daemonStatus.vdCount} [$vdLabel]\n" +
-                            "Frames=${daemonStatus.frameCount} | WakeLock=${daemonStatus.wakeLockHeld} | Bat=${daemonStatus.batteryPercent}%",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Mode: $modeLabel | Shizuku=${if (state.shizukuAvailable) "alive(auth=${state.shizukuPermissionGranted},bound=${state.shizukuBound})" else "off"}\n" +
+                                "Daemon: ${if (daemonStatus.connected) "UP (pid=${daemonStatus.pid}, uid=${daemonStatus.uid})" else "DOWN"} | VDs=${daemonStatus.vdCount} [$vdLabel]\n" +
+                                "Frames=${daemonStatus.frameCount} | WakeLock=${daemonStatus.wakeLockHeld} | Bat=${daemonStatus.batteryPercent}%",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
                 }
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onStartDaemon, modifier = Modifier.weight(1f)) {
-                            Text(stringResource(R.string.action_start_daemon), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(onClick = onStartDaemon) {
+                            Text(stringResource(R.string.action_start_daemon), maxLines = 1)
                         }
-                        OutlinedButton(onClick = onEnsureVd, modifier = Modifier.weight(1f)) {
-                            Text(stringResource(R.string.action_create_vd), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        OutlinedButton(onClick = onEnsureVd) {
+                            Text(stringResource(R.string.action_create_vd), maxLines = 1)
                         }
-                        OutlinedButton(onClick = onReleaseVd, modifier = Modifier.weight(1f)) {
-                            Text(stringResource(R.string.action_release_vd), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        OutlinedButton(onClick = onReleaseVd) {
+                            Text(stringResource(R.string.action_release_vd), maxLines = 1)
                         }
                     }
                 }

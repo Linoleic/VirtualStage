@@ -31,9 +31,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,6 +59,7 @@ import com.virtualstage.model.RuntimeMode
 import com.virtualstage.model.StageConfig
 import com.virtualstage.receiver.StageNotificationHelper
 import com.virtualstage.ui.BackendModeSwitchPolicy
+import com.virtualstage.ui.ExpressiveChoiceButtonGroup
 
 @Composable
 internal fun BackendModeCard(
@@ -109,37 +107,28 @@ internal fun BackendModeCard(
             containerColor = MaterialTheme.colorScheme.secondaryContainer,
             iconTint = MaterialTheme.colorScheme.onSecondaryContainer
         )
-        val modes = BackendMode.entries
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            modes.forEachIndexed { index, mode ->
-                val label = when (mode) {
-                    BackendMode.AUTO -> stringResource(R.string.backend_mode_auto)
-                    BackendMode.ROOT_LSPOSED -> stringResource(R.string.backend_mode_root)
-                    BackendMode.SHIZUKU -> stringResource(R.string.backend_mode_shizuku)
-                }
-                SegmentedButton(
-                    selected = config.backendMode == mode,
-                    enabled = !isSwitchingBackend,
-                    onClick = {
-                        if (mode == config.backendMode) return@SegmentedButton
-                        if (stagedTaskCount > 0 && BackendModeSwitchPolicy.wouldChangeActiveBackend(
-                                activeRuntimeMode = activeRuntimeMode,
-                                targetMode = mode,
-                                rootAvailable = rootAvailable
-                            )
-                        ) {
-                            pendingSwitchMode = mode
-                        } else {
-                            onSwitchBackendMode(mode, false)
-                        }
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
-                    icon = {}
+        val modeOptions = listOf(
+            BackendMode.AUTO to stringResource(R.string.backend_mode_auto),
+            BackendMode.ROOT_LSPOSED to stringResource(R.string.backend_mode_root),
+            BackendMode.SHIZUKU to stringResource(R.string.backend_mode_shizuku)
+        )
+        ExpressiveChoiceButtonGroup(
+            options = modeOptions,
+            selected = config.backendMode,
+            enabled = !isSwitchingBackend,
+            onSelect = { mode ->
+                if (stagedTaskCount > 0 && BackendModeSwitchPolicy.wouldChangeActiveBackend(
+                        activeRuntimeMode = activeRuntimeMode,
+                        targetMode = mode,
+                        rootAvailable = rootAvailable
+                    )
                 ) {
-                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    pendingSwitchMode = mode
+                } else {
+                    onSwitchBackendMode(mode, false)
                 }
             }
-        }
+        )
         val statusText = when {
             shizukuBound -> stringResource(R.string.shizuku_status_connected)
             shizukuAvailable && shizukuPermissionGranted -> stringResource(R.string.shizuku_status_ready)
